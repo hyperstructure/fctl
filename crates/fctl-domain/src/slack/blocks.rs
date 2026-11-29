@@ -457,15 +457,20 @@ pub fn link_account(link: &str, waiting: &str) -> Value {
 /// Asks someone whose Slack link a workspace's own sign-in requirement
 /// doesn't meet (it was made signed in another way) to link it again,
 /// signed in as the requirement asks: `words` say what it requires, as
-/// escaped mrkdwn, and their request starts by itself once they do.
-pub fn link_again(link: &str, words: &str) -> Value {
+/// escaped mrkdwn. `kept`: fctl keeps what they asked, which goes on by
+/// itself once they do; a form's isn't.
+pub fn link_again(link: &str, words: &str, kept: bool) -> Value {
     json!([
         section(&format!(":lock: {words}")),
         { "type": "actions", "elements": [{
             "type": "button", "text": plain("Link your Slack account again"), "action_id": act::LINK,
             "url": link, "style": "primary"
         }] },
-        context("Only you see this. fctl keeps your request for an hour, and reacts to it once it starts."),
+        context(if kept {
+            "Only you see this. fctl keeps what you asked for an hour, and reacts to it once it goes on."
+        } else {
+            "Only you see this. Once you've linked it again, ask again."
+        }),
     ])
 }
 
@@ -856,6 +861,23 @@ mod tests {
                 checks: Some((11, 1, 0)),
             }],
         }
+    }
+
+    #[test]
+    fn linking_again_says_what_waits_only_where_something_does() {
+        let shown = |kept| {
+            link_again(
+                "https://fctl.acme.dev/api/v1/slack/link",
+                "Acme requires…",
+                kept,
+            )
+            .to_string()
+        };
+        assert!(shown(true).contains("fctl keeps what you asked for an hour"));
+        let form = shown(false);
+        assert!(!form.contains("keeps"), "{form}");
+        assert!(form.contains("ask again"), "{form}");
+        assert!(form.contains("Link your Slack account again"));
     }
 
     #[test]

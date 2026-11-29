@@ -828,7 +828,7 @@ async fn take_up(
                 slack,
                 &ask,
                 &words,
-                &blocks::link_again(&link, &text::escape(&words)),
+                &blocks::link_again(&link, &text::escape(&words), true),
             )
             .await;
             return Ok(());
@@ -1457,12 +1457,20 @@ async fn reply(
         return Ok(());
     };
     if !may_message(db, &user, session_id).await? {
+        // What asks the agent something: a mention of fctl, or a reply of
+        // the person whose thread it is. Anything else stays information.
+        let asks = m.mentions(&slack.bot_user) || t.slack_user_id.as_deref() == Some(author);
         // Their link doesn't meet the session's workspace's own sign-in
-        // requirement: their reply waits for them to link again, signed in
-        // as it asks, and reaches the agent then.
-        if let Some(words) =
-            session_closed_by_sign_in(db, &user, session_id, ", and your reply reaches its agent")
-                .await?
+        // requirement: what they ask waits for them to link again, signed
+        // in as it asks, and reaches the agent then.
+        if asks
+            && let Some(words) = session_closed_by_sign_in(
+                db,
+                &user,
+                session_id,
+                ", and your reply reaches its agent",
+            )
+            .await?
         {
             keep_pending(db, t, author, m, now).await?;
             let link = link_url(cfg, &slack.team, &t.id);
@@ -1472,12 +1480,12 @@ async fn reply(
                     author,
                     Some(&t.thread_ts),
                     &words,
-                    &blocks::link_again(&link, &text::escape(&words)),
+                    &blocks::link_again(&link, &text::escape(&words), true),
                 )
                 .await;
             return Ok(());
         }
-        if m.mentions(&slack.bot_user) || t.slack_user_id.as_deref() == Some(author) {
+        if asks {
             let _ = slack
                 .ephemeral(
                     &m.channel,
@@ -2192,7 +2200,8 @@ async fn start_form(
         let dm = slack.open_dm(user).await?;
         let (words, shown) = match closed_by_sign_in(db, slack, &person, "").await? {
             Some(w) => {
-                let b = blocks::link_again(&link_url(cfg, &slack.team, ""), &text::escape(&w));
+                let b =
+                    blocks::link_again(&link_url(cfg, &slack.team, ""), &text::escape(&w), false);
                 (w, b)
             }
             None => {
@@ -2265,7 +2274,11 @@ async fn send_form(
         if let Some(r) = response_url {
             let (words, shown) = match closed_by_sign_in(db, slack, &person, "").await? {
                 Some(w) => {
-                    let b = blocks::link_again(&link_url(cfg, &slack.team, ""), &text::escape(&w));
+                    let b = blocks::link_again(
+                        &link_url(cfg, &slack.team, ""),
+                        &text::escape(&w),
+                        false,
+                    );
                     (w, b)
                 }
                 None => (

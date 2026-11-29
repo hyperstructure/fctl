@@ -100,8 +100,9 @@ link`.
   workspace requires its members at your domain to sign in with Google
   ([For organizations](organizations.md#a-workspace-of-your-organizations)),
   link it while signed in that way. fctl asks you in Slack to link again
-  where your link doesn't meet such a rule, and your request starts once
-  you do. Whatever signs you out everywhere (a new password, a reset)
+  where your link doesn't meet such a rule, and what you asked by
+  mentioning fctl, writing to it or replying in its thread goes on once
+  you do; a form's you ask again. Whatever signs you out everywhere (a new password, a reset)
   unlinks it too.
 
 **Matching by address.** An address in Slack proves nothing to fctl: a
@@ -373,7 +374,7 @@ wrote, its replies in Slack included, stays.
 | "you can't message this session in fctl" | You may not steer it | Its owners share it with you |
 | "The fctl session failed, so your reply didn't reach its agent" | It failed | Resume it in fctl |
 | "Slack's guests can't use fctl's agents here" | You're a guest of the Slack workspace | A member asks instead |
-| "… requires its members to sign in with Google as their … address" | You linked your Slack account signed in to fctl another way, or fctl knows you by your address | Sign out of fctl, sign in with Google as that address, then **Link your Slack account again**: your request starts then |
+| "… requires its members to sign in with Google as their … address" | You linked your Slack account signed in to fctl another way, or fctl knows you by your address | Sign out of fctl, sign in with Google as that address, then **Link your Slack account again**: what you asked by mentioning fctl, writing to it or replying goes on then, and a form's you ask again |
 | "fctl doesn't work in channels shared with other organizations (Slack Connect) yet" | A Slack Connect channel | Ask in one of your own channels, or in your messages with fctl |
 | "fctl can't see this conversation" | A private channel fctl isn't in, or someone else's direct messages: fctl can't tell whether it's shared with another organization, so it takes nothing from it | Invite fctl to the channel (`/invite @fctl`), or write to fctl in your messages with it |
 | "fctl couldn't post the agent's reply in the thread…", in your messages with fctl | fctl was removed from the channel, or the channel was archived, after the session started there | Invite fctl again to carry on in the thread; meanwhile the session's replies and questions come to you |

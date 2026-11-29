@@ -1071,9 +1071,13 @@ Cloudflare does around the Worker, its server (`deploy/standalone`) does:
   connects only the fctl workspace it is installed from. A delegation waiting for someone to link their account keeps what
   Linear sent for an hour, and which Linear agent session reached which
   fctl session goes with the session.
-- A Slack account people link, or that a workspace matched by address,
-  stays until they unlink it (Settings, or `fctl account slack unlink`)
-  or delete their fctl account. fctl's bot token in a Slack workspace
+- A Slack account people link, with how the sign-in that linked it was
+  made (`slack_accounts.auth_method`, `auth_domain`), stays until they
+  unlink it (Settings, or `fctl account slack unlink`), delete their fctl
+  account, or something signs them out everywhere (a new password, a
+  reset), or until the instance's sign-in rules no longer let that
+  sign-in in. One a workspace matched by address stays while matching is
+  allowed there, and while no sign-in rule covers them. fctl's bot token in a Slack workspace
   stays while an fctl workspace is connected to it; once none is, fctl
   uninstalls its app there and deletes it (the hourly job catches deleted
   workspaces), and it forgets the token as soon as Slack says the app was

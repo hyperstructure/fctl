@@ -167,8 +167,10 @@ installs and Slack Connect channels wait.
   installation: installing the app again replaces the token for all of
   them, and Slack revoking it, also as its installer leaves the Slack
   workspace or becomes a guest there, ends every connection.
-- Each person links their Slack account once, on app.fctl.sh always.
-  People a workspace matched by address stay known until they unlink.
+- Each person links their Slack account once, on app.fctl.sh always,
+  and again where the sign-in that linked it no longer meets a rule.
+  People a workspace matched by address stay known while matching is
+  allowed there and no sign-in rule covers them.
 - Agents never hold a Slack token, and read their own thread and the
   readable channels alone; a project can keep its agents to their thread.
 - The card changes in place, and the thread gets one reply per turn.
