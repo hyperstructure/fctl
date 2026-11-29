@@ -690,6 +690,17 @@ pub(crate) async fn candidate_views(
         .collect())
 }
 
+/// What a workspace's own sign-in requirement says to `user` in Slack, as
+/// tests see it.
+#[cfg(all(test, target_arch = "wasm32"))]
+pub(crate) async fn closed_view(
+    db: &D1Database,
+    slack: &Slack,
+    user: &UserRow,
+) -> AppResult<Option<String>> {
+    closed_by_sign_in(db, slack, user, ", and fctl starts on this").await
+}
+
 /// Why fctl starts nothing from a channel shared with another
 /// organization.
 const SHARED: &str =
@@ -805,6 +816,23 @@ async fn take_up(
     let candidates = candidates(db, slack, &user, &ask).await?;
     let usable: Vec<&Candidate> = candidates.iter().collect();
     if usable.is_empty() {
+        // A workspace's own sign-in requirement holds their link as it would
+        // the sign-in that made it: they link again, signed in as it asks,
+        // and the request starts then.
+        if let Some(words) =
+            closed_by_sign_in(db, slack, &user, ", and fctl starts on this").await?
+        {
+            wait(db, &id, "link", &ask, now).await?;
+            let link = link_url(cfg, &slack.team, &id);
+            tell(
+                slack,
+                &ask,
+                &words,
+                &blocks::link_again(&link, &text::escape(&words)),
+            )
+            .await;
+            return Ok(());
+        }
         return refuse(nothing_to_start(
             &user,
             &ask,
@@ -1020,6 +1048,74 @@ async fn take_up(
     slack.react(&ask.channel, &ask.message_ts, "eyes").await;
     outbound::started(env, slack, db, &id, session_id.as_str(), &ask.user).await;
     Ok(())
+}
+
+/// Why someone can start nothing from Slack's forms.
+const NO_PROJECT: &str = "There's no fctl project here you can start sessions in: a workspace connected to this Slack workspace makes you an editor of one.";
+
+/// What the first of `rows` whose workspace keeps it from `user` for how
+/// their Slack link was made requires, and that they link again, `then`.
+fn first_closed(rows: &[ProjectRow], user: &UserRow, then: &str) -> Option<String> {
+    rows.iter()
+        .find(|r| user.sign_in_blocked(r.workspace.workspace_sign_in.as_deref()))
+        .map(|r| {
+            crate::workspaces::sign_in_refusal(
+                r.workspace
+                    .workspace_name
+                    .as_deref()
+                    .unwrap_or("Its workspace"),
+                r.workspace.workspace_sign_in.as_deref(),
+                &format!("link your Slack account to fctl again{then}"),
+            )
+        })
+}
+
+/// [`closed_by_sign_in`] for the workspace of session `session_id`.
+async fn session_closed_by_sign_in(
+    db: &D1Database,
+    user: &UserRow,
+    session_id: &str,
+    then: &str,
+) -> AppResult<Option<String>> {
+    let rows: Vec<ProjectRow> = q(
+        db,
+        &format!("{PROJECT_SELECT} WHERE p.id = (SELECT project_id FROM sessions WHERE id = ?2)"),
+        &[s(&user.id), s(session_id)],
+    )?
+    .all()
+    .await?;
+    Ok(first_closed(&rows, user, then))
+}
+
+/// Where a workspace connected to this Slack workspace keeps its projects
+/// from `user` for how their Slack link was made (its own sign-in
+/// requirement, which the sign-in that linked it doesn't meet): what it
+/// requires, and that they link again, `then` (", and fctl starts on
+/// this"). `None` where none does.
+async fn closed_by_sign_in(
+    db: &D1Database,
+    slack: &Slack,
+    user: &UserRow,
+    then: &str,
+) -> AppResult<Option<String>> {
+    let workspaces: Vec<String> = super::connected(db, &slack.team)
+        .await?
+        .into_iter()
+        .map(|c| c.workspace_id)
+        .collect();
+    if workspaces.is_empty() {
+        return Ok(None);
+    }
+    let rows: Vec<ProjectRow> = q(
+        db,
+        &format!(
+            "{PROJECT_SELECT} WHERE p.archived_at IS NULL AND p.workspace_id IN (SELECT value FROM json_each(?2)) ORDER BY p.name"
+        ),
+        &[s(&user.id), s(&serde_json::to_string(&workspaces)?)],
+    )?
+    .all()
+    .await?;
+    Ok(first_closed(&rows, user, then))
 }
 
 /// Why nothing can start for them, in words.
@@ -1361,6 +1457,26 @@ async fn reply(
         return Ok(());
     };
     if !may_message(db, &user, session_id).await? {
+        // Their link doesn't meet the session's workspace's own sign-in
+        // requirement: their reply waits for them to link again, signed in
+        // as it asks, and reaches the agent then.
+        if let Some(words) =
+            session_closed_by_sign_in(db, &user, session_id, ", and your reply reaches its agent")
+                .await?
+        {
+            keep_pending(db, t, author, m, now).await?;
+            let link = link_url(cfg, &slack.team, &t.id);
+            let _ = slack
+                .ephemeral(
+                    &m.channel,
+                    author,
+                    Some(&t.thread_ts),
+                    &words,
+                    &blocks::link_again(&link, &text::escape(&words)),
+                )
+                .await;
+            return Ok(());
+        }
         if m.mentions(&slack.bot_user) || t.slack_user_id.as_deref() == Some(author) {
             let _ = slack
                 .ephemeral(
@@ -2074,15 +2190,18 @@ async fn start_form(
     let choices = choices(db, slack, &person, SlackPlace::Dm, channel.unwrap_or("")).await?;
     if choices.is_empty() {
         let dm = slack.open_dm(user).await?;
-        let words = "There's no fctl project here you can start sessions in: a workspace connected to this Slack workspace makes you an editor of one.";
-        let _ = slack
-            .post(
-                &dm,
-                None,
-                words,
-                Some(&blocks::only_you(":no_entry_sign:", words)),
-            )
-            .await;
+        let (words, shown) = match closed_by_sign_in(db, slack, &person, "").await? {
+            Some(w) => {
+                let b = blocks::link_again(&link_url(cfg, &slack.team, ""), &text::escape(&w));
+                (w, b)
+            }
+            None => {
+                let w = NO_PROJECT.to_owned();
+                let b = blocks::only_you(":no_entry_sign:", NO_PROJECT);
+                (w, b)
+            }
+        };
+        let _ = slack.post(&dm, None, &words, Some(&shown)).await;
         return Ok(());
     }
     let kept = dm_project(db, &person.id, &slack.team).await?;
@@ -2144,10 +2263,19 @@ async fn send_form(
     let choices = choices(db, slack, &person, place, channel).await?;
     if choices.is_empty() {
         if let Some(r) = response_url {
-            let words = "There's no fctl project here you can start sessions in: a workspace connected to this Slack workspace makes you an editor of one.";
+            let (words, shown) = match closed_by_sign_in(db, slack, &person, "").await? {
+                Some(w) => {
+                    let b = blocks::link_again(&link_url(cfg, &slack.team, ""), &text::escape(&w));
+                    (w, b)
+                }
+                None => (
+                    NO_PROJECT.to_owned(),
+                    blocks::only_you(":no_entry_sign:", NO_PROJECT),
+                ),
+            };
             super::respond(
                 r,
-                json!({ "response_type": "ephemeral", "text": words, "blocks": blocks::only_you(":no_entry_sign:", words) }),
+                json!({ "response_type": "ephemeral", "text": words, "blocks": shown }),
             )
             .await;
         }

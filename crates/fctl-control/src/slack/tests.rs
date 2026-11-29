@@ -148,6 +148,7 @@ async fn a_slack_account_is_one_persons() -> AppResult<()> {
         Some("acme"),
         &who("U_ADA", "Ada"),
         SlackVia::Linked,
+        Some(&fctl_domain::sign_in::SignedIn::password()),
         NOW,
     )
     .await?;
@@ -168,6 +169,7 @@ async fn a_slack_account_is_one_persons() -> AppResult<()> {
         None,
         &who("U_ADA", "Ada"),
         SlackVia::Linked,
+        Some(&fctl_domain::sign_in::SignedIn::password()),
         NOW,
     )
     .await?;
@@ -187,6 +189,7 @@ async fn a_slack_account_is_one_persons() -> AppResult<()> {
         None,
         &who("U_GRACE", "Grace"),
         SlackVia::Linked,
+        Some(&fctl_domain::sign_in::SignedIn::password()),
         NOW,
     )
     .await?;
@@ -445,6 +448,7 @@ async fn an_address_match_counts_while_it_is_allowed() -> AppResult<()> {
         None,
         &grace,
         SlackVia::Email,
+        None,
         NOW,
     )
     .await?;
@@ -487,6 +491,7 @@ async fn an_address_match_counts_while_it_is_allowed() -> AppResult<()> {
         None,
         &grace,
         SlackVia::Linked,
+        Some(&fctl_domain::sign_in::SignedIn::password()),
         NOW,
     )
     .await?;
@@ -497,5 +502,142 @@ async fn an_address_match_counts_while_it_is_allowed() -> AppResult<()> {
     assert!(!super::may_match(&db, "usr_grace", "T1").await?);
     assert!(super::may_match(&db, "usr_grace", "T2").await?);
     assert!(super::may_match(&db, "usr_ada", "T1").await?);
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn a_slack_link_is_held_to_the_sign_in_that_made_it() -> AppResult<()> {
+    use fctl_domain::sign_in::{Method, SignedIn};
+    let db = crate::testing::database();
+    world(&db).await?;
+    let slack = bot();
+    let ids = |c: Vec<inbound::CandidateView>| c.into_iter().map(|c| c.id).collect::<Vec<_>>();
+    let google = SignedIn {
+        method: Some(Method::Provider("google".into())),
+        domain: Some("acme.dev".into()),
+    };
+    // Acme requires its members at acme.dev to sign in with Google.
+    q(
+        &db,
+        "UPDATE workspaces SET sign_in = ? WHERE id = 'wsp_acme'",
+        &[s(
+            r#"{"domains":["acme.dev"],"provider":"google","passkeys":false}"#,
+        )],
+    )?
+    .run()
+    .await?;
+    let grace_there = who("U_GRACE", "Grace");
+    // Grace linked Slack signed in with a password: Acme's projects are
+    // closed to her requests from Slack, and fctl says why.
+    super::keep_account(
+        &db,
+        "usr_grace",
+        "T1",
+        "Acme",
+        None,
+        &grace_there,
+        SlackVia::Linked,
+        Some(&SignedIn::password()),
+        NOW,
+    )
+    .await?;
+    let grace = super::who(&db, &slack, "U_GRACE", NOW)
+        .await?
+        .ok_or_else(missing)?;
+    assert_eq!(grace.request_sign_in, Some(SignedIn::password()));
+    let dm = ask("D1", SlackPlace::Dm);
+    assert!(
+        inbound::candidate_views(&db, &slack, &grace, &dm)
+            .await?
+            .is_empty()
+    );
+    let why = inbound::closed_view(&db, &slack, &grace)
+        .await?
+        .ok_or_else(missing)?;
+    assert!(
+        why.starts_with(
+            "Acme requires its members to sign in with Google as their acme.dev address"
+        ),
+        "{why}"
+    );
+    // Linked again signed in with Google as her acme.dev address: open.
+    super::keep_account(
+        &db,
+        "usr_grace",
+        "T1",
+        "Acme",
+        None,
+        &grace_there,
+        SlackVia::Linked,
+        Some(&google),
+        NOW,
+    )
+    .await?;
+    let grace = super::who(&db, &slack, "U_GRACE", NOW)
+        .await?
+        .ok_or_else(missing)?;
+    assert_eq!(
+        ids(inbound::candidate_views(&db, &slack, &grace, &dm).await?),
+        vec!["prj_web"]
+    );
+    assert!(inbound::closed_view(&db, &slack, &grace).await?.is_none());
+    // An address match is no sign-in: it meets no rule.
+    super::keep_account(
+        &db,
+        "usr_grace",
+        "T1",
+        "Acme",
+        None,
+        &grace_there,
+        SlackVia::Email,
+        None,
+        NOW,
+    )
+    .await?;
+    let mut matched = user(&db, "usr_grace").await?;
+    matched.request_sign_in = Some(SignedIn::default());
+    assert!(
+        inbound::candidate_views(&db, &slack, &matched, &dm)
+            .await?
+            .is_empty()
+    );
+    // The instance's own rules end a link they don't let in, as they end
+    // such tokens: its person links again.
+    super::keep_account(
+        &db,
+        "usr_grace",
+        "T1",
+        "Acme",
+        None,
+        &grace_there,
+        SlackVia::Linked,
+        Some(&SignedIn::password()),
+        NOW,
+    )
+    .await?;
+    let mut settings = crate::instance::settings(&db).await?;
+    settings.sign_in = vec![fctl_proto::api::SignInRule {
+        domains: vec!["acme.dev".into()],
+        provider: "google".into(),
+        passkeys: false,
+    }];
+    crate::instance::save(&db, &settings).await?;
+    assert!(super::who(&db, &slack, "U_GRACE", NOW).await?.is_none());
+    assert!(super::person(&db, "T1", "U_GRACE").await?.is_none());
+    // Saving rules ends the links they don't meet at once, as tokens.
+    super::keep_account(
+        &db,
+        "usr_grace",
+        "T1",
+        "Acme",
+        None,
+        &grace_there,
+        SlackVia::Linked,
+        Some(&SignedIn::password()),
+        NOW,
+    )
+    .await?;
+    crate::db::batch(&db, crate::sign_in::revoke_unmet(&db, &settings.sign_in)?).await?;
+    assert!(super::person(&db, "T1", "U_GRACE").await?.is_none());
     Ok(())
 }

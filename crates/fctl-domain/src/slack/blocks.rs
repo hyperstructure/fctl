@@ -454,6 +454,21 @@ pub fn link_account(link: &str, waiting: &str) -> Value {
     ])
 }
 
+/// Asks someone whose Slack link a workspace's own sign-in requirement
+/// doesn't meet (it was made signed in another way) to link it again,
+/// signed in as the requirement asks: `words` say what it requires, as
+/// escaped mrkdwn, and their request starts by itself once they do.
+pub fn link_again(link: &str, words: &str) -> Value {
+    json!([
+        section(&format!(":lock: {words}")),
+        { "type": "actions", "elements": [{
+            "type": "button", "text": plain("Link your Slack account again"), "action_id": act::LINK,
+            "url": link, "style": "primary"
+        }] },
+        context("Only you see this. fctl keeps your request for an hour, and reacts to it once it starts."),
+    ])
+}
+
 /// A project to choose, by its id, with what it shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {

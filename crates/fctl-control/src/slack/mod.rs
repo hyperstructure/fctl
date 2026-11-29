@@ -981,6 +981,8 @@ pub async fn person(db: &D1Database, team: &str, slack_user: &str) -> AppResult<
 
 /// Keeps who someone is in Slack workspace `team` for fctl account
 /// `user`, in place of whoever had that Slack account: one person each.
+/// `how`: how the sign-in that linked it was made, which its requests are
+/// held to (`None` for an address match, which meets no sign-in rule).
 #[allow(clippy::too_many_arguments)]
 pub async fn keep_account(
     db: &D1Database,
@@ -990,12 +992,17 @@ pub async fn keep_account(
     team_domain: Option<&str>,
     who: &sl::User,
     via: fctl_proto::slack::SlackVia,
+    how: Option<&fctl_domain::sign_in::SignedIn>,
     now: i64,
 ) -> AppResult<()> {
     let via = match via {
         fctl_proto::slack::SlackVia::Linked => "linked",
         fctl_proto::slack::SlackVia::Email => "email",
     };
+    let method = how
+        .and_then(|h| h.method.as_ref())
+        .map(|m| m.as_str().to_owned());
+    let domain = how.and_then(|h| h.domain.clone());
     crate::db::batch(
         db,
         vec![
@@ -1006,10 +1013,11 @@ pub async fn keep_account(
             )?,
             q(
                 db,
-                "INSERT INTO slack_accounts (user_id, team_id, team_name, team_domain, slack_user_id, name, email, avatar_url, via, linked_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, team_id) DO UPDATE SET team_name = excluded.team_name, \
-                 team_domain = excluded.team_domain, slack_user_id = excluded.slack_user_id, name = excluded.name, email = excluded.email, \
-                 avatar_url = excluded.avatar_url, via = excluded.via, linked_at = excluded.linked_at",
+                "INSERT INTO slack_accounts (user_id, team_id, team_name, team_domain, slack_user_id, name, email, avatar_url, via, \
+                 auth_method, auth_domain, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, team_id) DO UPDATE SET \
+                 team_name = excluded.team_name, team_domain = excluded.team_domain, slack_user_id = excluded.slack_user_id, \
+                 name = excluded.name, email = excluded.email, avatar_url = excluded.avatar_url, via = excluded.via, \
+                 auth_method = excluded.auth_method, auth_domain = excluded.auth_domain, linked_at = excluded.linked_at",
                 &[
                     s(user),
                     s(team),
@@ -1020,6 +1028,8 @@ pub async fn keep_account(
                     os(who.email.as_deref()),
                     os(who.avatar_url.as_deref()),
                     s(via),
+                    os(method.as_deref()),
+                    os(domain.as_deref()),
                     n(now),
                 ],
             )?,
@@ -1063,7 +1073,8 @@ pub async fn match_email(
     slack_user: &str,
     now: i64,
 ) -> AppResult<Option<UserRow>> {
-    if !crate::instance::settings(db).await?.slack_match_email {
+    let instance = crate::instance::settings(db).await?;
+    if !instance.slack_match_email {
         return Ok(None);
     }
     let workspaces: Vec<String> = connected(db, &slack.team)
@@ -1100,10 +1111,13 @@ pub async fn match_email(
     )?
     .first()
     .await?;
-    let Some(user) = user else {
+    let Some(mut user) = user else {
         return Ok(None);
     };
-    if !may_match(db, &user.id, &slack.team).await? {
+    // An address match is no sign-in: it meets no sign-in rule of the
+    // instance's, so nobody they cover is known by address.
+    let how = fctl_domain::sign_in::SignedIn::default();
+    if !may_match(db, &user.id, &slack.team).await? || user.admits(&instance, &how).is_err() {
         return Ok(None);
     }
     keep_account(
@@ -1114,9 +1128,11 @@ pub async fn match_email(
         slack.domain.as_deref(),
         &who,
         fctl_proto::slack::SlackVia::Email,
+        None,
         now,
     )
     .await?;
+    user.request_sign_in = Some(how);
     Ok(Some(user))
 }
 
@@ -1149,23 +1165,39 @@ pub async fn who(
     #[derive(Deserialize)]
     struct Via {
         via: String,
+        auth_method: Option<String>,
+        auth_domain: Option<String>,
     }
-    let Some(user) = person(db, &slack.team, slack_user).await? else {
+    let Some(mut user) = person(db, &slack.team, slack_user).await? else {
         return match_email(db, slack, slack_user, now).await;
     };
     let via: Option<Via> = q(
         db,
-        "SELECT via FROM slack_accounts WHERE team_id = ? AND slack_user_id = ?",
+        "SELECT via, auth_method, auth_domain FROM slack_accounts WHERE team_id = ? AND slack_user_id = ?",
         &[s(&slack.team), s(slack_user)],
     )?
     .first()
     .await?;
-    if via.is_none_or(|v| v.via != "email") || email_allowed(db, &slack.team, &user.id).await? {
+    let matched = via.as_ref().is_some_and(|v| v.via == "email");
+    // Its requests are held to the sign-in that linked it, as an access
+    // token's are to the one that made it: an address match is none.
+    let how = match &via {
+        Some(v) if !matched => {
+            fctl_domain::sign_in::SignedIn::read(v.auth_method.as_deref(), v.auth_domain.as_deref())
+        }
+        _ => fctl_domain::sign_in::SignedIn::default(),
+    };
+    let allowed = !matched || email_allowed(db, &slack.team, &user.id).await?;
+    // The instance's sign-in rules end a link they don't let in, as they
+    // end such tokens: its person links again, signed in as they ask.
+    let settings = crate::instance::settings(db).await?;
+    if allowed && user.admits(&settings, &how).is_ok() {
+        user.request_sign_in = Some(how);
         return Ok(Some(user));
     }
     q(
         db,
-        "DELETE FROM slack_accounts WHERE team_id = ? AND slack_user_id = ? AND via = 'email'",
+        "DELETE FROM slack_accounts WHERE team_id = ? AND slack_user_id = ?",
         &[s(&slack.team), s(slack_user)],
     )?
     .run()

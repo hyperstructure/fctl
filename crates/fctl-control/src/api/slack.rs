@@ -648,6 +648,9 @@ async fn link_account(ctx: &mut Ctx, code: &str, sign_in: &SignIn) -> AppResult<
         tz: None,
     };
     let team_name = who.team_name.clone().unwrap_or_else(|| "Slack".into());
+    // The link carries how this browser signed in, which its requests from
+    // Slack are held to, as an access token's are to the sign-in that made it.
+    let how = ctx.auth.as_ref().map(|a| a.signed_in_with.clone());
     slack::keep_account(
         &ctx.db,
         &user.id,
@@ -656,6 +659,7 @@ async fn link_account(ctx: &mut Ctx, code: &str, sign_in: &SignIn) -> AppResult<
         who.team_domain.as_deref(),
         &person,
         SlackVia::Linked,
+        how.as_ref(),
         ctx.now,
     )
     .await?;

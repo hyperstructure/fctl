@@ -48,6 +48,10 @@ CREATE INDEX IF NOT EXISTS workspace_slack_team ON workspace_slack (team_id);
 -- there runs as them. One account per person and Slack workspace, and one
 -- person per Slack account. `dm_project_id` is the project their direct
 -- messages with the app start sessions in, when they chose to keep it.
+-- `auth_method` and `auth_domain` say how the sign-in that linked it was
+-- made, as tokens keep it (ADR 0099): its requests are held to the
+-- instance's sign-in rules and a workspace's own requirement as that
+-- sign-in would be. NULL for an address match, which meets no rule.
 CREATE TABLE IF NOT EXISTS slack_accounts (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   team_id TEXT NOT NULL,
@@ -58,6 +62,8 @@ CREATE TABLE IF NOT EXISTS slack_accounts (
   email TEXT,
   avatar_url TEXT,
   via TEXT NOT NULL DEFAULT 'linked',
+  auth_method TEXT,
+  auth_domain TEXT,
   dm_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
   linked_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, team_id)

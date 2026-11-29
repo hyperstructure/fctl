@@ -363,8 +363,8 @@ pub async fn unlink(db: &D1Database, user_id: &str, provider: &str) -> AppResult
 
 /// What deletes, once `rules` are saved, the sign-ins of the accounts they
 /// cover that they don't meet: browser sessions, CLI sign-ins, access
-/// tokens and admin tokens made another way, those from before fctl kept
-/// how included. They no longer let anyone in, and none comes back when a
+/// tokens, admin tokens and Slack links made another way, those from
+/// before fctl kept how included. They no longer let anyone in, and none comes back when a
 /// rule goes. The primary instance owner keeps theirs. One statement for
 /// each table, whatever the number of people.
 pub fn revoke_unmet(db: &D1Database, rules: &[SignInRule]) -> AppResult<Vec<crate::db::Query>> {
@@ -377,7 +377,9 @@ pub fn revoke_unmet(db: &D1Database, rules: &[SignInRule]) -> AppResult<Vec<crat
         )
     };
     let mut statements = Vec::new();
-    for table in ["tokens", "admin_tokens"] {
+    // Slack links too, held to the sign-in that made them (an address
+    // match meets no rule).
+    for table in ["tokens", "admin_tokens", "slack_accounts"] {
         statements.push(q(
             db,
             &format!(
