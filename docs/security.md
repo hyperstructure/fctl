@@ -131,8 +131,8 @@ owner and purpose), so a value copied between rows does not decrypt.
   an address there that it vouches for: Google only where it hosts the
   address (a Google Workspace account's, never a personal account's that
   shows it). Each browser session keeps how it was made, and a CLI's, an
-  access token's and an admin token's take it from the sign-in that made
-  them, so that every request checks it: passwords, passkeys alone
+  access token's, an admin token's and a Slack link's take it from the
+  sign-in that made them, so that every request checks it: passwords, passkeys alone
   (unless the admins allow them) and reset links stop working, and saving
   the rule deletes the sign-ins made otherwise, before it too. A covered
   account's first whole sign-in with the provider takes its password; a
@@ -167,7 +167,9 @@ owner and purpose), so a value copied between rows does not decrypt.
   request with a sign-in made another way, a password's or a personal
   Google account's, finds the workspace, its projects and sessions
   closed, as its two-factor requirement closes it, open sockets
-  included. It closes nothing else, so it needs no proof of the domains.
+  included, and so does a request from Slack whose link was made with
+  such a sign-in, or found by address. It closes nothing else, so it
+  needs no proof of the domains.
   An admin can't save one that would close it to their own sign-in, its
   primary admin can lift it whatever their sign-in, and requiring less
   is a sensitive action. Closing someone's Google account stops their

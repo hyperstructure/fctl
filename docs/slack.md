@@ -94,6 +94,15 @@ link`.
 - **Unlink** it in **Settings → Slack**, or with `fctl account slack
   unlink acme`: what you ask fctl's app there starts nothing until you
   link it again.
+- **A link carries how you were signed in** to fctl as you made it, as an
+  access token does, and what you ask in Slack is held to it: where the
+  instance requires your domain to sign in with a provider, or a
+  workspace requires its members at your domain to sign in with Google
+  ([For organizations](organizations.md#a-workspace-of-your-organizations)),
+  link it while signed in that way. fctl asks you in Slack to link again
+  where your link doesn't meet such a rule, and your request starts once
+  you do. Whatever signs you out everywhere (a new password, a reset)
+  unlinks it too.
 
 **Matching by address.** An address in Slack proves nothing to fctl: a
 Slack workspace's admins can change people's addresses there. So
@@ -108,7 +117,9 @@ verified address is their Slack address, where that account is a member
 of a workspace that turned it on, unless they are a guest there. Their
 **Settings → Slack** shows the match. It lasts only while it is allowed:
 once the instance or every such workspace turns matching off, fctl forgets
-it the next time they ask, and asks them to link their account.
+it the next time they ask, and asks them to link their account. A match
+is no sign-in, so it meets no sign-in rule: people a rule covers link
+their account, signed in as it asks.
 
 ## Start a session
 
@@ -362,6 +373,7 @@ wrote, its replies in Slack included, stays.
 | "you can't message this session in fctl" | You may not steer it | Its owners share it with you |
 | "The fctl session failed, so your reply didn't reach its agent" | It failed | Resume it in fctl |
 | "Slack's guests can't use fctl's agents here" | You're a guest of the Slack workspace | A member asks instead |
+| "… requires its members to sign in with Google as their … address" | You linked your Slack account signed in to fctl another way, or fctl knows you by your address | Sign out of fctl, sign in with Google as that address, then **Link your Slack account again**: your request starts then |
 | "fctl doesn't work in channels shared with other organizations (Slack Connect) yet" | A Slack Connect channel | Ask in one of your own channels, or in your messages with fctl |
 | "fctl can't see this conversation" | A private channel fctl isn't in, or someone else's direct messages: fctl can't tell whether it's shared with another organization, so it takes nothing from it | Invite fctl to the channel (`/invite @fctl`), or write to fctl in your messages with it |
 | "fctl couldn't post the agent's reply in the thread…", in your messages with fctl | fctl was removed from the channel, or the channel was archived, after the session started there | Invite fctl again to carry on in the thread; meanwhile the session's replies and questions come to you |

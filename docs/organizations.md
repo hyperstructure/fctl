@@ -150,7 +150,10 @@ fctl workspaces set -w acme --require-google acme.com,acme.dev
 Members who are in the workspace as an address at those domains open it,
 its projects and sessions only once they've signed in with Google as
 that address: a password's sign-in, or a personal Google account's,
-finds it closed, and its page says how to open it. Their other
+finds it closed, and its page says how to open it. Their requests from
+Slack are held to the sign-in that linked their Slack account: one linked
+signed in another way, or found by address, starts nothing in it, and
+fctl asks them in Slack to sign in with Google and link it again. Their other
 workspaces are as before, and members in it as other addresses
 (contractors) sign in as they like. Closing someone's Google account
 stops their next sign-in, not the sign-ins they have: remove them from

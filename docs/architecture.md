@@ -3732,8 +3732,18 @@ token (step 9).
    is the active account whose verified address is their Slack address
    (`users.info`, with `users:read.email`) and that is a member of a
    workspace that turned it on (`crate::slack::match_email`); fctl keeps
-   the match (`slack_accounts.via` email) until they unlink it, also once
-   matching is turned off. app.fctl.sh knows people only by their link.
+   the match (`slack_accounts.via` email) while matching is allowed, and
+   forgets it the next time they ask once it isn't. app.fctl.sh knows
+   people only by their link. A link keeps how the browser that made it
+   signed in (`slack_accounts.auth_method`, `auth_domain`, as tokens keep
+   it, ADR 0099), and what the account asks is held to it
+   (`crate::slack::who` sets `UserRow::request_sign_in`): the instance's
+   sign-in rules end a link they don't let in, at the next request and as
+   they're saved (`crate::sign_in::revoke_unmet`); a workspace's own
+   requirement (ADR 0103) closes its projects to it, and fctl asks them in
+   Slack to link again, keeping their request; and signing out everywhere
+   unlinks it (`crate::auth::sign_out_everywhere`). An address match is
+   no sign-in and meets no rule.
 4. **Starting from a channel** (`app_mention`, `crate::slack::inbound`).
    Slack wants an answer within three seconds, so the control plane
    answers at once and works after (`ctx.defer`). A request keeps its

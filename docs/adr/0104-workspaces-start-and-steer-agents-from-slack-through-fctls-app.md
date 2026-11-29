@@ -66,6 +66,14 @@ installs and Slack Connect channels wait.
   workspace's, for organizations whose people sign in to Slack and fctl
   through the same provider; app.fctl.sh doesn't, as an address in Slack
   proves nothing a Slack workspace's admins can't change.
+- **A link carries the sign-in that made it**, as a CLI sign-in and an
+  access token do (ADR 0099): its requests are held to the instance's
+  sign-in rules and to a workspace's own requirement (ADR 0103) as that
+  sign-in would be, rules that no longer let it in end it, and so does
+  signing out everywhere. An address match is no sign-in and meets no
+  rule. Otherwise a member a workspace's Google requirement keeps out
+  could start and steer its sessions from Slack, having linked Slack
+  while signed in with a password.
 - **A thread is a session.** A mention in a channel, a thread of someone's
   direct messages with the app, `/fctl`, the shortcut and the Home tab
   start one, in the channel's project where admins mapped one, else the
