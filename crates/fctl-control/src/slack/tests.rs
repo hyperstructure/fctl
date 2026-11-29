@@ -156,6 +156,7 @@ async fn a_slack_account_is_one_persons() -> AppResult<()> {
         super::person(&db, "T1", "U_ADA")
             .await?
             .ok_or_else(missing)?
+            .0
             .id,
         "usr_ada"
     );
@@ -177,6 +178,7 @@ async fn a_slack_account_is_one_persons() -> AppResult<()> {
         super::person(&db, "T1", "U_ADA")
             .await?
             .ok_or_else(missing)?
+            .0
             .id,
         "usr_grace"
     );
@@ -545,6 +547,12 @@ async fn a_slack_link_is_held_to_the_sign_in_that_made_it() -> AppResult<()> {
         .await?
         .ok_or_else(missing)?;
     assert_eq!(grace.request_sign_in, Some(SignedIn::password()));
+    // Whoever reads who she is in Slack gets that sign-in with her.
+    let (read, matched) = super::person(&db, "T1", "U_GRACE")
+        .await?
+        .ok_or_else(missing)?;
+    assert_eq!(read.request_sign_in, Some(SignedIn::password()));
+    assert!(!matched);
     let dm = ask("D1", SlackPlace::Dm);
     assert!(
         inbound::candidate_views(&db, &slack, &grace, &dm)

@@ -964,8 +964,23 @@ pub async fn client_for(env: &worker::Env, team: &str) -> AppResult<(Slack, D1Da
 // ───────────────────────────── people ─────────────────────────────
 
 /// The person fctl knows as `slack_user` in Slack workspace `team`, while
-/// their account is active.
-pub async fn person(db: &D1Database, team: &str, slack_user: &str) -> AppResult<Option<UserRow>> {
+/// their account is active, and whether fctl knows them by their address
+/// (`via` email). They come with the sign-in of what they ask from Slack
+/// (`UserRow::request_sign_in`): the one that linked the Slack account,
+/// as an access token's is the one that made it, which the instance's
+/// rules and a workspace's own requirement check; an address match's is
+/// none, which meets no rule. [`who`] checks the instance's rules.
+pub async fn person(
+    db: &D1Database,
+    team: &str,
+    slack_user: &str,
+) -> AppResult<Option<(UserRow, bool)>> {
+    #[derive(Deserialize)]
+    struct How {
+        via: String,
+        auth_method: Option<String>,
+        auth_domain: Option<String>,
+    }
     let user: Option<UserRow> = q(
         db,
         &format!(
@@ -976,7 +991,24 @@ pub async fn person(db: &D1Database, team: &str, slack_user: &str) -> AppResult<
     )?
     .first()
     .await?;
-    Ok(user.filter(UserRow::is_active))
+    let Some(mut user) = user.filter(UserRow::is_active) else {
+        return Ok(None);
+    };
+    let how: Option<How> = q(
+        db,
+        "SELECT via, auth_method, auth_domain FROM slack_accounts WHERE team_id = ? AND slack_user_id = ?",
+        &[s(team), s(slack_user)],
+    )?
+    .first()
+    .await?;
+    let matched = how.as_ref().is_some_and(|h| h.via == "email");
+    user.request_sign_in = Some(match &how {
+        Some(h) if !matched => {
+            fctl_domain::sign_in::SignedIn::read(h.auth_method.as_deref(), h.auth_domain.as_deref())
+        }
+        _ => fctl_domain::sign_in::SignedIn::default(),
+    });
+    Ok(Some((user, matched)))
 }
 
 /// Keeps who someone is in Slack workspace `team` for fctl account
@@ -1162,37 +1194,15 @@ pub async fn who(
     slack_user: &str,
     now: i64,
 ) -> AppResult<Option<UserRow>> {
-    #[derive(Deserialize)]
-    struct Via {
-        via: String,
-        auth_method: Option<String>,
-        auth_domain: Option<String>,
-    }
-    let Some(mut user) = person(db, &slack.team, slack_user).await? else {
+    let Some((user, matched)) = person(db, &slack.team, slack_user).await? else {
         return match_email(db, slack, slack_user, now).await;
-    };
-    let via: Option<Via> = q(
-        db,
-        "SELECT via, auth_method, auth_domain FROM slack_accounts WHERE team_id = ? AND slack_user_id = ?",
-        &[s(&slack.team), s(slack_user)],
-    )?
-    .first()
-    .await?;
-    let matched = via.as_ref().is_some_and(|v| v.via == "email");
-    // Its requests are held to the sign-in that linked it, as an access
-    // token's are to the one that made it: an address match is none.
-    let how = match &via {
-        Some(v) if !matched => {
-            fctl_domain::sign_in::SignedIn::read(v.auth_method.as_deref(), v.auth_domain.as_deref())
-        }
-        _ => fctl_domain::sign_in::SignedIn::default(),
     };
     let allowed = !matched || email_allowed(db, &slack.team, &user.id).await?;
     // The instance's sign-in rules end a link they don't let in, as they
     // end such tokens: its person links again, signed in as they ask.
     let settings = crate::instance::settings(db).await?;
+    let how = user.request_sign_in.clone().unwrap_or_default();
     if allowed && user.admits(&settings, &how).is_ok() {
-        user.request_sign_in = Some(how);
         return Ok(Some(user));
     }
     q(
