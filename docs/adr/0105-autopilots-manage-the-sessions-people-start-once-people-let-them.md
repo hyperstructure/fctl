@@ -53,9 +53,11 @@ writing to sessions it didn't start without a choice to.
   be managed has them. Wakes (the reason `others`) and the brief list them
   apart from its own, with who started each.
 - **It writes to them, and no more.** It messages them (with files) and
-  resumes one that failed, as its owner, marked as the autopilot's. It
-  never interrupts, stops, renames or archives one: those stay their
-  people's to do. They count toward none of its limits, so its messages
+  resumes one that failed, as its owner, marked as the autopilot's; one
+  it resumes carries on on its people's Claude connection, as one a
+  message resumes does. It never interrupts, stops, renames or archives
+  one, and leaves one its people stopped to them, writing to it no more,
+  as a message would start it again: those stay their people's to do. They count toward none of its limits, so its messages
   to them are never held for room.
 - **Their people's word wins.** Its briefing has it see their pull
   requests up to date, conflicts resolved, checks passing, then merged

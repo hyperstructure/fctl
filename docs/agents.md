@@ -740,7 +740,8 @@ manages those sessions as its own instead: fctl wakes it as one ends its
 turn, asks something or fails, its wakes and brief list them with who
 started each, what each said and what people wrote to it, and it messages
 them (`fctl send crm#9 "…"`) and resumes one that failed, to see each
-pull request up to date, passing, merged and shipped. They stay their
+pull request up to date, passing, merged and shipped, but leaves one its
+people stopped to them. They stay their
 people's: they run on their Claude subscriptions, don't count toward how
 many of its own work at once, and it can't interrupt, stop or rename one.
 Their agents hear that the autopilot manages the session beside its

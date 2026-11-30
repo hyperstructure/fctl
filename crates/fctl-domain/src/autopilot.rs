@@ -884,6 +884,22 @@ pub fn stopped_waiting_for_background(reason: Option<&str>) -> bool {
     })
 }
 
+/// Whether a session stopped (or stops) because a person stopped it, or
+/// fctl did as its people lost what runs it (their Claude connection,
+/// their place in the workspace), as its status and reason say: fctl-agent
+/// says "Stopped" for those (`StopReason::User`) and FleetObject
+/// "Stopping", "Stopped" or "Stopped before it started", unlike a stop
+/// after its idle timeout, for a runner's drain or once its background
+/// work ran out of time. An autopilot that manages a session people
+/// started leaves such a one to them: a message would start it again.
+pub fn stopped_by_people(status: SessionStatus, reason: Option<&str>) -> bool {
+    matches!(status, SessionStatus::Stopping | SessionStatus::Stopped)
+        && matches!(
+            reason,
+            Some("Stopped" | "Stopping" | "Stopped before it started")
+        )
+}
+
 /// fctl-agent's reason for an idle session whose turn was cut off (Claude
 /// Code exited, or fctl-agent stopped, under it) within ten minutes of
 /// carrying on with another that was: rather than carry on again, Claude
@@ -1237,6 +1253,26 @@ pub fn allows(caller: Caller<'_>, method: &str, segs: &[&str]) -> Result<Gate> {
     }
 }
 
+/// Whether an autopilot may make the request `action` (`messages`,
+/// `resume`, `attachments`) of a session people started that it manages
+/// ([`Gate::Steer`]), which stands at `status` for `reason`: nothing that
+/// starts again one its people stopped ([`stopped_by_people`]), and a
+/// resume only for one that failed, which no message reaches. One that
+/// stopped otherwise resumes for a message, as for anyone.
+pub fn steers_theirs(action: &str, status: SessionStatus, reason: Option<&str>) -> Result<()> {
+    if stopped_by_people(status, reason) && matches!(action, "messages" | "resume") {
+        return Err(ApiError::forbidden(
+            "Its people stopped this session: an autopilot leaves it to them, as a message would start it again. Ask them (fctl autopilot ask) if its work should go on.",
+        ));
+    }
+    if action == "resume" && status != SessionStatus::Failed {
+        return Err(ApiError::forbidden(
+            "An autopilot resumes only the sessions people start that failed: one that stopped starts again for a message (fctl send), on its people's subscription.",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `path` (`/api/v1/…`, with its query) may go through the relay:
 /// one of the API's, with no `..` or `//` in the part before its query,
 /// which would reach another route. The query may hold them: a file's name
@@ -1572,7 +1608,7 @@ fn managed_line(whose: &str, merges: bool) -> String {
         "ask people to merge its pull request (`fctl autopilot ask`) once its checks pass and the work is done"
     };
     format!(
-        "Manage the rest of {whose} work too, as your own: people start sessions of their own there, and you look after them beside your own. fctl wakes you when one ends its turn, asks something or fails, and wakes and `fctl autopilot brief` list them under people's sessions, with who started each, what people wrote to it and what it said as its turn ended. Message one with `fctl send <project>#<n> \"…\"` (its agent sees that the autopilot wrote it), and resume one that failed with `fctl resume <project>#<n>`, to see its work through: have it bring its pull request up to date with its base branch, resolve its conflicts and get its checks passing, then {merge}; once it merged, the checks on its base branch wake you, as for yours. Answer what one asks when you know the answer, and ask people what only they can decide. They stay their people's, though: what the person who started one asks of it wins over what you ask, so read what they wrote to it before you write, and never steer one away from that. They run on their people's Claude subscriptions and don't count toward how many of yours work at once: each message you send one spends its people's plan, so write when it moves the work on, not to check in. You can't interrupt, stop or rename one. Plan your own work around theirs, so that yours doesn't collide with what they are in the middle of."
+        "Manage the rest of {whose} work too, as your own: people start sessions of their own there, and you look after them beside your own. fctl wakes you when one ends its turn, asks something or fails, and wakes and `fctl autopilot brief` list them under people's sessions, with who started each, what people wrote to it and what it said as its turn ended. Message one with `fctl send <project>#<n> \"…\"` (its agent sees that the autopilot wrote it), and resume one that failed with `fctl resume <project>#<n>` (it carries on on its people's subscription), to see its work through: have it bring its pull request up to date with its base branch, resolve its conflicts and get its checks passing, then {merge}; once it merged, the checks on its base branch wake you, as for yours. Answer what one asks when you know the answer, and ask people what only they can decide. They stay their people's, though: what the person who started one asks of it wins over what you ask, so read what they wrote to it before you write, and never steer one away from that. They run on their people's Claude subscriptions and don't count toward how many of yours work at once: each message you send one spends its people's plan, so write when it moves the work on, not to check in. You can't interrupt, stop or rename one, nor write to one its people stopped: it's theirs to start again. Plan your own work around theirs, so that yours doesn't collide with what they are in the middle of."
     )
 }
 
@@ -2815,6 +2851,13 @@ fn crew_state(c: &CrewView<'_>) -> String {
         },
         SessionStatus::Paused => "paused on a usage limit".to_owned(),
         SessionStatus::Stopping => "stopping".to_owned(),
+        // One people started that its people stopped: theirs to start
+        // again.
+        SessionStatus::Stopped
+            if c.by.is_some() && stopped_by_people(c.status, c.status_reason) =>
+        {
+            "stopped by its people: leave it to them (a message would start it again)".to_owned()
+        }
         SessionStatus::Stopped => match c.question {
             Some(q) => format!("stopped, asks {}", quoted(q)),
             None if stopped_waiting_for_background(c.status_reason) => {
@@ -4417,7 +4460,9 @@ mod tests {
         assert!(
             managing.contains("what the person who started one asks of it wins over what you ask")
         );
-        assert!(managing.contains("You can't interrupt, stop or rename one."));
+        assert!(managing.contains(
+            "You can't interrupt, stop or rename one, nor write to one its people stopped"
+        ));
         assert!(managing.contains("each message you send one spends its people's plan"));
         assert!(managing.contains("none of your sessions nor those you manage opened"));
         assert!(!merging.contains("nor those you manage"));
@@ -5722,5 +5767,69 @@ mod tests {
             "\n\nPeople's sessions you manage (what their people ask of them wins over what you ask):\n\n- shop#38 “Wishlists”, Bo's: ended its turn, waiting for a message; pull requests #67 (open, checks pass)\n  Bo wrote to it"
         ), "{m}");
         assert!(!m.contains("Your sessions:"), "{m}");
+        // One its people stopped is theirs to start again; one stopped
+        // otherwise takes a message, as the autopilot's own do.
+        let stopped = |reason| CrewView {
+            status: SessionStatus::Stopped,
+            status_reason: Some(reason),
+            said: None,
+            heard: &[],
+            ..people[0].clone()
+        };
+        assert_eq!(
+            crew_line(&stopped("Stopped"), now),
+            "shop#38 “Wishlists”, Bo's: stopped by its people: leave it to them (a message would start it again); pull requests #67 (open, checks pass)"
+        );
+        assert_eq!(
+            crew_line(&stopped("Stopped after being idle"), now),
+            "shop#38 “Wishlists”, Bo's: stopped (a message resumes it); pull requests #67 (open, checks pass)"
+        );
+        // Its own, stopped by a person, take a message as before.
+        let own = CrewView {
+            by: None,
+            ..stopped("Stopped")
+        };
+        assert_eq!(
+            crew_line(&own, now),
+            "shop#38 “Wishlists”: stopped (a message resumes it); pull requests #67 (open, checks pass)"
+        );
+    }
+
+    #[test]
+    fn leaves_a_session_its_people_stopped_to_them() {
+        use SessionStatus::{Failed, Idle, Stopped};
+        assert!(steers_theirs("messages", Idle, None).is_ok());
+        assert!(steers_theirs("messages", Stopped, Some("Stopped after being idle")).is_ok());
+        assert!(steers_theirs("resume", Failed, Some("Its runner went away")).is_ok());
+        assert!(steers_theirs("messages", Stopped, Some("Stopped")).is_err());
+        assert!(steers_theirs("resume", Stopped, Some("Stopped")).is_err());
+        // A stopped one resumes for a message instead.
+        assert!(steers_theirs("resume", Stopped, Some("Stopped after being idle")).is_err());
+        assert!(steers_theirs("attachments", Stopped, Some("Stopped")).is_ok());
+    }
+
+    #[test]
+    fn tells_a_stop_by_people_from_one_by_fctl() {
+        use SessionStatus::{Failed, Stopped, Stopping};
+        assert!(stopped_by_people(Stopped, Some("Stopped")));
+        assert!(stopped_by_people(Stopping, Some("Stopping")));
+        assert!(stopped_by_people(
+            Stopped,
+            Some("Stopped before it started")
+        ));
+        assert!(!stopped_by_people(
+            Stopped,
+            Some("Stopped after being idle")
+        ));
+        assert!(!stopped_by_people(
+            Stopped,
+            Some("Stopped because the host is shutting down")
+        ));
+        assert!(!stopped_by_people(
+            Stopped,
+            Some("Stopped after an hour waiting for background tasks")
+        ));
+        assert!(!stopped_by_people(Stopped, None));
+        assert!(!stopped_by_people(Failed, Some("Stopped")));
     }
 }

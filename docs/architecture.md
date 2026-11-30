@@ -3359,7 +3359,13 @@ sessions to do it, and sets up what the work needs, as far as they let it
    those it doesn't manage. It messages them (`fctl send`, with files) and
    resumes one that failed, as its owner, marked as the autopilot's, but
    never interrupts, stops, renames or archives one
-   (`fctl_domain::autopilot::Gate::Steer`). They stay their people's: they
+   (`fctl_domain::autopilot::Gate::Steer`), nor writes to or resumes one
+   its people stopped, which a message would start again
+   (`fctl_domain::autopilot::steers_theirs`, `stopped_by_people`: fctl's
+   reason for a person's stop, or its own as their Claude connection or
+   place went). One it resumes carries on on its own Claude connection,
+   its people's, as one a message resumes does, not on the autopilot
+   owner's. They stay their people's: they
    run on their Claude subscriptions, count toward none of its limits and
    take its messages at once, and notify those who follow them as before.
    Its briefing has it bring their pull requests up to date, have them

@@ -888,7 +888,8 @@ the work is done, as far as the repository's rules let them),
 `others`: it manages the sessions people start in its places as its own
 (fctl wakes it as one ends a turn, asks something or fails, and it
 messages them and resumes one that failed, to see their work merged and
-shipped, but never interrupts or stops one; they run on their people's
+shipped, but never interrupts or stops one, nor writes to one its people
+stopped; they run on their people's
 Claude subscriptions, and what their people ask of them wins); `all`
 (every power its scope has but `others`, which people name) or `none`.
 Changing how much it works, giving it `others`,

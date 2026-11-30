@@ -3884,16 +3884,22 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
                 // resumes it, which don't count toward its limit, as it
                 // runs on their subscription; never more.
                 let manages = caller.powers.contains(&AutopilotPower::Others);
-                let managed = manages && is_managed(&ctx.db, &session, &caller.project_id).await?;
+                let managed = match manages {
+                    true => managed_status(&ctx.db, &session, &caller.project_id).await?,
+                    false => None,
+                };
+                let action = segs.get(2).copied().unwrap_or_default();
                 return match (managed, steers) {
-                    (true, true) => Ok(()),
-                    (true, false) => Err(forbidden(
+                    (Some((status, reason)), true) => {
+                        ap::steers_theirs(action, status, reason.as_deref()).map_err(AppError)
+                    }
+                    (Some(_), false) => Err(forbidden(
                         "An autopilot messages and resumes the sessions people start that it manages, but never interrupts, stops or changes one: their people do.",
                     )),
-                    (false, _) if manages => Err(forbidden(
+                    (None, _) if manages => Err(forbidden(
                         "An autopilot steers the sessions it started, and those people start in its places that it manages: this one is another autopilot's, a review agent's, or archived. Read it with fctl show or fctl logs.",
                     )),
-                    (false, _) => Err(forbidden(
+                    (None, _) => Err(forbidden(
                         "An autopilot steers only the sessions it started: people steer theirs, unless they let it manage those too (on its Autopilot tab). Read this one with fctl show or fctl logs.",
                     )),
                 };
@@ -3934,20 +3940,35 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
     }
 }
 
-/// Whether session `id` is one people started that the autopilot of
-/// `autopilot` manages ([`manager_of`]).
-async fn is_managed(db: &D1Database, id: &str, autopilot: &str) -> AppResult<bool> {
-    let found: Option<crate::db::Count> = q(
+/// How session `id` stands (its status and why), when it is one people
+/// started that the autopilot of `autopilot` manages ([`manager_of`]).
+async fn managed_status(
+    db: &D1Database,
+    id: &str,
+    autopilot: &str,
+) -> AppResult<Option<(SessionStatus, Option<String>)>> {
+    #[derive(Deserialize)]
+    struct Found {
+        status: String,
+        status_reason: Option<String>,
+    }
+    let found: Option<Found> = q(
         db,
         &format!(
-            "SELECT COUNT(*) AS n FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?2 AND {}",
+            "SELECT s.status, s.status_reason FROM sessions s JOIN projects p ON p.id = s.project_id \
+             WHERE s.id = ?2 AND {}",
             managed_by("s", "p", "?1")
         ),
         &[s(autopilot), s(id)],
     )?
     .first()
     .await?;
-    Ok(found.is_some_and(|c| c.n > 0))
+    Ok(found.map(|f| {
+        (
+            SessionStatus::parse(&f.status).unwrap_or(SessionStatus::Failed),
+            f.status_reason,
+        )
+    }))
 }
 
 // ───────────────────────────── its projects' memory ─────────────────────────────
@@ -4589,11 +4610,14 @@ mod tests {
         .run()
         .await?;
         assert_eq!(manager(&db, &bos).await?.as_deref(), Some("prj_web"));
-        assert!(is_managed(&db, &bos, "prj_web").await?);
-        assert!(!is_managed(&db, &bos, "prj_shop").await?);
+        assert_eq!(
+            managed_status(&db, &bos, "prj_web").await?,
+            Some((SessionStatus::Idle, None))
+        );
+        assert_eq!(managed_status(&db, &bos, "prj_shop").await?, None);
         // Its own sessions are its own already.
         assert_eq!(manager(&db, &mine).await?, None);
-        assert!(!is_managed(&db, &mine, "prj_web").await?);
+        assert_eq!(managed_status(&db, &mine, "prj_web").await?, None);
         // Neither a review agent's nor one people archived.
         let reviewing = peoples_session(&db, "prj_web", 39, "idle", NOW).await?;
         let archived = peoples_session(&db, "prj_web", 40, "idle", NOW).await?;
