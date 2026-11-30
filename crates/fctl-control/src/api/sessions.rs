@@ -906,8 +906,29 @@ pub async fn resume(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Res
     } else {
         Some(validate::message_with_files("prompt", prompt, files.len())?)
     };
-    // Resumed sessions run on the resumer's subscription.
-    let credential = default_credential(ctx, &user, a.workspace_id()).await?;
+    // Resumed sessions run on the resumer's subscription, but for one people
+    // started that an autopilot manages and resumes (`autopilots::gate`
+    // lets it only for those it started, and those): it carries on on its
+    // own, its people's, as a message to it would.
+    let theirs = ctx.autopilot().is_some() && a.row.autopilot_role.is_none();
+    let credential_id = match (theirs, a.row.credential_id.clone()) {
+        // Only while its person may still run it there: otherwise it
+        // would fail again at once, which wakes the autopilot to resume it.
+        (true, Some(id)) => {
+            if !crate::spec::credential_serves(&ctx.db, &id, &a.row.id).await? {
+                return Err(conflict(
+                    "The person whose Claude connection this session ran on can no longer run it: its people resume it.",
+                ));
+            }
+            id
+        }
+        (true, None) => {
+            return Err(conflict(
+                "This session has no Claude connection to carry on with: its people resume it.",
+            ));
+        }
+        (false, _) => default_credential(ctx, &user, a.workspace_id()).await?.id,
+    };
     let attachments = internal::claim_files(
         &ctx.env,
         &a.row.project_id,
@@ -919,7 +940,7 @@ pub async fn resume(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Res
     q(
         &ctx.db,
         "UPDATE sessions SET status = 'queued', status_reason = NULL, credential_id = ?, ended_at = NULL, updated_at = ? WHERE id = ?",
-        &[s(&credential.id), n(ctx.now), s(id)],
+        &[s(&credential_id), n(ctx.now), s(id)],
     )?
     .run()
     .await?;
@@ -936,7 +957,7 @@ pub async fn resume(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Res
             status: Some(SessionStatus::Queued),
             reason: Some("Resuming".into()),
             clear_runner: true,
-            claude_user: Some(user.to_ref()),
+            claude_user: (!theirs).then(|| user.to_ref()),
             ..Default::default()
         },
     )

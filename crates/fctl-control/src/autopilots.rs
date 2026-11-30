@@ -1370,6 +1370,11 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
                 1 => "a merge's checks".into(),
                 n => format!("{n} merges' checks"),
             },
+            AutopilotWakeReason::Others => match wake.others.as_slice() {
+                [one] => format!("people's session #{}", one.number),
+                [] => "people's sessions".into(),
+                many => format!("{} of people's sessions", many.len()),
+            },
             AutopilotWakeReason::Other => continue,
         });
     }
@@ -1457,7 +1462,7 @@ async fn deliver(
                 review: None,
                 ticket: None,
                 autopilot: None,
-                wake: Some(wake),
+                wake: Some(Box::new(wake)),
             }),
         },
     )
@@ -1784,14 +1789,59 @@ const PULL_OPEN: &str = "s.id IN (SELECT session_id FROM pull_request_sessions) 
     json_each(COALESCE(s.pull_requests, json_array(json_object('state', s.pr_state)))) j \
     WHERE COALESCE(json_extract(j.value, '$.state'), 'open') IN ('open','draft','queued'))";
 
-/// Where [`OTHERS_SELECT`]'s sessions are: in the autopilot's places (its
-/// project, or its workspace's projects that aren't archived), people's
-/// own. Pushes what it binds onto `params`.
-fn others_where(row: &AutopilotRow, params: &mut Vec<crate::db::Val>) -> String {
+/// The sessions people started that an autopilot manages
+/// ([`AutopilotPower::Others`]), as its own are read ([`CREW_SELECT`]),
+/// with who started each and when each last changed.
+const MANAGED_SELECT: &str = "SELECT s.id, s.project_id, p.slug AS project_slug, s.number, s.title, s.status, \
+    s.status_reason, s.question, s.pull_requests, s.created_at, s.last_activity_at, s.updated_at, \
+    cu.name AS creator_name, s.said, s.heard, s.silence FROM sessions s JOIN projects p ON p.id = s.project_id \
+    LEFT JOIN users cu ON cu.id = s.created_by";
+
+/// The autopilot that manages session `s` (an alias of `sessions`, in the
+/// project `p`), as SQL that gives its home project's id, or NULL: one
+/// that isn't off with [`AutopilotPower::Others`], the session's project's
+/// own before its workspace's (whose places leave out archived projects),
+/// so that no session has two. Whether `s` is people's to manage at all is
+/// [`peoples`]'.
+pub fn manager_of(s: &str, p: &str) -> String {
+    format!(
+        "(SELECT ma.project_id FROM autopilots ma WHERE ma.state != 'off' \
+         AND instr(',' || ma.powers || ',', ',others,') > 0 \
+         AND ((ma.scope = 'project' AND ma.project_id = {s}.project_id) \
+           OR (ma.scope = 'workspace' AND ma.workspace_id = {p}.workspace_id AND {p}.archived_at IS NULL)) \
+         ORDER BY ma.scope = 'workspace' LIMIT 1)"
+    )
+}
+
+/// That session `s` is one people started, which an autopilot may manage:
+/// neither an autopilot's own nor one it started, nor a review agent's or
+/// one people archived.
+pub fn peoples(s: &str) -> String {
+    format!(
+        "{s}.autopilot_role IS NULL AND {s}.archived = 0 \
+         AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.session_id = {s}.id)"
+    )
+}
+
+/// That session `s` (in project `p`) is one people started that the
+/// autopilot whose home is bound at `home` (`?1`) manages.
+fn managed_by(s: &str, p: &str, home: &str) -> String {
+    format!(
+        "{} AND COALESCE({}, '') = {home}",
+        peoples(s),
+        manager_of(s, p)
+    )
+}
+
+/// Where the autopilot's places are, for sessions `s` in projects `p`: its
+/// project, or its workspace's projects that aren't archived. Pushes what
+/// it binds onto `params`, its home first, and returns the condition and
+/// where its home is bound (`?1`).
+fn place_where(row: &AutopilotRow, params: &mut Vec<crate::db::Val>) -> (String, String) {
     params.push(s(&row.project_id));
-    let home = params.len();
+    let home = format!("?{}", params.len());
     let place = match row.scope() {
-        AutopilotScope::Project => format!("s.project_id = ?{home}"),
+        AutopilotScope::Project => format!("s.project_id = {home}"),
         AutopilotScope::Workspace => {
             params.push(s(&row.workspace_id));
             format!(
@@ -1800,10 +1850,79 @@ fn others_where(row: &AutopilotRow, params: &mut Vec<crate::db::Val>) -> String 
             )
         }
     };
+    (place, home)
+}
+
+/// Whether the autopilot manages the sessions people start in its places
+/// ([`AutopilotPower::Others`]).
+fn manages(row: &AutopilotRow) -> bool {
+    row.powers().contains(&AutopilotPower::Others)
+}
+
+/// Where [`OTHERS_SELECT`]'s sessions are: in the autopilot's places (its
+/// project, or its workspace's projects that aren't archived), people's
+/// own, but for those it manages, which it reads as its own
+/// ([`managed`]). Pushes what it binds onto `params`.
+fn others_where(row: &AutopilotRow, params: &mut Vec<crate::db::Val>) -> String {
+    let (place, home) = place_where(row, params);
+    let unmanaged = if manages(row) {
+        format!(" AND NOT ({})", managed_by("s", "p", &home))
+    } else {
+        String::new()
+    };
     format!(
         "{place} AND s.archived = 0 AND (s.autopilot_role IS NULL OR (s.autopilot_role = 'crew' \
-         AND s.autopilot_id != ?{home})) AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.session_id = s.id)"
+         AND s.autopilot_id != {home})) AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.session_id = s.id){unmanaged}"
     )
+}
+
+/// The sessions people started in its places that the autopilot manages
+/// ([`AutopilotPower::Others`]), for its brief, as its own are listed:
+/// those at work or waiting for a message, those that rest with a pull
+/// request open, and those that changed in the last two days, the latest
+/// first. None without the power.
+pub async fn managed(db: &D1Database, row: &AutopilotRow, now: i64) -> AppResult<Vec<CrewRow>> {
+    if !manages(row) {
+        return Ok(Vec::new());
+    }
+    let mut params = Vec::new();
+    let (place, home) = place_where(row, &mut params);
+    params.push(n(now - 2 * 86_400_000));
+    q(
+        db,
+        &format!(
+            "{MANAGED_SELECT} WHERE {place} AND {} AND (s.status IN \
+             ('queued','provisioning','preparing','running','idle','paused','stopping') OR s.updated_at > ?{} \
+             OR {PULL_OPEN}) ORDER BY COALESCE(s.last_activity_at, s.updated_at) DESC LIMIT 15",
+            managed_by("s", "p", &home),
+            params.len()
+        ),
+        &params,
+    )?
+    .all()
+    .await
+}
+
+/// The autopilot that manages session `id` (its home project's id), if
+/// any: a session people started, in the places of an autopilot with
+/// [`AutopilotPower::Others`] ([`manager_of`]).
+pub async fn manager(db: &D1Database, id: &str) -> AppResult<Option<String>> {
+    #[derive(Deserialize)]
+    struct Found {
+        manager: Option<String>,
+    }
+    let found: Option<Found> = q(
+        db,
+        &format!(
+            "SELECT {} AS manager FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?1 AND {}",
+            manager_of("s", "p"),
+            peoples("s")
+        ),
+        &[s(id)],
+    )?
+    .first()
+    .await?;
+    Ok(found.and_then(|f| f.manager))
 }
 
 /// Whether session `id` is one a question of autopilot `row` may be about:
@@ -1909,8 +2028,12 @@ struct News {
     /// Its other sessions that people wrote to since: they come with what
     /// wakes it, and wake it for nothing.
     heard: Vec<CrewRow>,
+    /// The sessions people started that it manages
+    /// ([`AutopilotPower::Others`]) that moved on since, as `crew` did.
+    people: Vec<CrewRow>,
     /// People's sessions that ended a turn since, with a pull request
-    /// open: they come with what wakes it, and wake it for nothing.
+    /// open, which it doesn't manage: they come with what wakes it, and
+    /// wake it for nothing.
     others: Vec<CrewRow>,
     /// Its sessions' merges whose checks on their base branch ended, which
     /// it hasn't heard of, and the ids of their rows
@@ -1970,6 +2093,27 @@ impl News {
         )?
         .all()
         .await?;
+        // The sessions people started that it manages, that moved on as
+        // its own did.
+        let people: Vec<CrewRow> = if manages(row) {
+            let mut params = Vec::new();
+            let (place, home) = place_where(row, &mut params);
+            params.push(n(since));
+            q(
+                db,
+                &format!(
+                    "{MANAGED_SELECT} WHERE {place} AND {} AND s.updated_at > ?{} \
+                     AND s.status IN ('idle', 'stopped', 'failed') ORDER BY s.updated_at DESC LIMIT 10",
+                    managed_by("s", "p", &home),
+                    params.len()
+                ),
+                &params,
+            )?
+            .all()
+            .await?
+        } else {
+            Vec::new()
+        };
         let mut params = Vec::new();
         let place = others_where(row, &mut params);
         params.push(n(since));
@@ -1997,6 +2141,7 @@ impl News {
             answers,
             crew,
             heard,
+            people,
             others,
             merge_checks,
             merge_check_ids,
@@ -2008,6 +2153,7 @@ impl News {
             && self.direction.is_none()
             && self.answers.is_empty()
             && self.crew.is_empty()
+            && self.people.is_empty()
             && self.merge_checks.is_empty()
     }
 
@@ -2019,6 +2165,7 @@ impl News {
             crew: self.crew.iter().map(CrewRow::session_ref).collect(),
             direction: self.direction.is_some(),
             merge_checks: u32::try_from(self.merge_checks.len()).unwrap_or(0),
+            others: self.people.iter().map(CrewRow::session_ref).collect(),
         }
     }
 
@@ -2059,6 +2206,19 @@ impl News {
                 v
             })
             .collect();
+        let people_questions: Vec<Option<String>> =
+            self.people.iter().map(CrewRow::question_text).collect();
+        let people: Vec<ap::CrewView> = self
+            .people
+            .iter()
+            .zip(people_questions.iter())
+            .map(|(c, q)| {
+                let mut v = managed_view(c);
+                v.question = q.as_deref();
+                v.heard = ap::heard_since(&c.heard, self.since);
+                v
+            })
+            .collect();
         let others: Vec<ap::OtherView> = self.others.iter().map(|o| other_view(o, None)).collect();
         let failing: Vec<Vec<String>> = self
             .merge_checks
@@ -2080,6 +2240,7 @@ impl News {
                 .map(|(d, by)| (d.as_str(), by.as_deref())),
             answers,
             crew,
+            people,
             others,
             merge_checks,
             handoff,
@@ -2160,6 +2321,7 @@ pub fn crew_view(c: &CrewRow) -> ap::CrewView<'_> {
     ap::CrewView {
         reference: format!("{}#{}", c.project_slug, c.number),
         title: &c.title,
+        by: None,
         status: c.status(),
         status_reason: c.status_reason.as_deref(),
         question: None,
@@ -2167,6 +2329,16 @@ pub fn crew_view(c: &CrewRow) -> ap::CrewView<'_> {
         said: c.said.as_deref(),
         silence: c.silence.as_ref(),
         heard: &c.heard,
+    }
+}
+
+/// One of the sessions people started that it manages, read with
+/// [`MANAGED_SELECT`], for what fctl tells it: as one of its own, with who
+/// started it.
+pub fn managed_view(c: &CrewRow) -> ap::CrewView<'_> {
+    ap::CrewView {
+        by: Some(c.creator_name.as_deref().unwrap_or("Someone")),
+        ..crew_view(c)
     }
 }
 
@@ -2310,6 +2482,40 @@ pub async fn session_moved(
         AutopilotRole::Other => {}
     }
     Ok(())
+}
+
+/// What a session people started that moved means to the autopilot that
+/// manages it, if one does ([`manager`]; from SessionObject, which tells
+/// it only of what would wake the autopilot for one of its own,
+/// `ap::crew_wakes`): it ended a turn, asks something, failed or stopped,
+/// and fctl wakes that autopilot soon, as for one of its own sessions.
+pub async fn other_moved(
+    env: &Env,
+    session_id: &str,
+    status: SessionStatus,
+    now: i64,
+) -> AppResult<()> {
+    if !matches!(
+        status,
+        SessionStatus::Idle
+            | SessionStatus::Failed
+            | SessionStatus::Stopping
+            | SessionStatus::Stopped
+    ) {
+        return Ok(());
+    }
+    let db = env.d1("DB")?;
+    let Some(autopilot) = manager(&db, session_id).await? else {
+        return Ok(());
+    };
+    nudge(
+        env,
+        &db,
+        &autopilot,
+        AutopilotWakeReason::Others,
+        now + ap::CREW_GATHER_MS,
+    )
+    .await
 }
 
 /// Its sessions (`sessions`, unaliased) that work, or that a message sent
@@ -3644,6 +3850,7 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
         segs,
     )
     .map_err(AppError)?;
+    let steers = matches!(gate, Gate::Steer(_));
     match gate {
         Gate::Open => Ok(()),
         Gate::Home => {
@@ -3656,7 +3863,7 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
                 ))
             }
         }
-        Gate::Crew(session) => {
+        Gate::Crew(session) | Gate::Steer(session) => {
             #[derive(Deserialize)]
             struct Found {
                 #[serde(deserialize_with = "int_bool")]
@@ -3673,9 +3880,29 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
             .first()
             .await?;
             let Some(found) = found else {
-                return Err(forbidden(
-                    "An autopilot steers only the sessions it started: people steer theirs. Read this one with fctl show or fctl logs.",
-                ));
+                // One people started that it manages: it messages and
+                // resumes it, which don't count toward its limit, as it
+                // runs on their subscription; never more.
+                let manages = caller.powers.contains(&AutopilotPower::Others);
+                let managed = match manages {
+                    true => managed_status(&ctx.db, &session, &caller.project_id).await?,
+                    false => None,
+                };
+                let action = segs.get(2).copied().unwrap_or_default();
+                return match (managed, steers) {
+                    (Some((status, reason)), true) => {
+                        ap::steers_theirs(action, status, reason.as_deref()).map_err(AppError)
+                    }
+                    (Some(_), false) => Err(forbidden(
+                        "An autopilot messages and resumes the sessions people start that it manages, but never interrupts, stops or changes one: their people do.",
+                    )),
+                    (None, _) if manages => Err(forbidden(
+                        "An autopilot steers the sessions it started, and those people start in its places that it manages: this one is another autopilot's, a review agent's, or archived. Read it with fctl show or fctl logs.",
+                    )),
+                    (None, _) => Err(forbidden(
+                        "An autopilot steers only the sessions it started: people steer theirs, unless they let it manage those too (on its Autopilot tab). Read this one with fctl show or fctl logs.",
+                    )),
+                };
             };
             // A resume sets one that stopped working again: only with room
             // for it, as many at once as its people allow. A message waits
@@ -3711,6 +3938,37 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
             }
         }
     }
+}
+
+/// How session `id` stands (its status and why), when it is one people
+/// started that the autopilot of `autopilot` manages ([`manager_of`]).
+async fn managed_status(
+    db: &D1Database,
+    id: &str,
+    autopilot: &str,
+) -> AppResult<Option<(SessionStatus, Option<String>)>> {
+    #[derive(Deserialize)]
+    struct Found {
+        status: String,
+        status_reason: Option<String>,
+    }
+    let found: Option<Found> = q(
+        db,
+        &format!(
+            "SELECT s.status, s.status_reason FROM sessions s JOIN projects p ON p.id = s.project_id \
+             WHERE s.id = ?2 AND {}",
+            managed_by("s", "p", "?1")
+        ),
+        &[s(autopilot), s(id)],
+    )?
+    .first()
+    .await?;
+    Ok(found.map(|f| {
+        (
+            SessionStatus::parse(&f.status).unwrap_or(SessionStatus::Failed),
+            f.status_reason,
+        )
+    }))
 }
 
 // ───────────────────────────── its projects' memory ─────────────────────────────
@@ -4301,6 +4559,208 @@ mod tests {
         row(db, "prj_web")
             .await?
             .ok_or_else(|| internal("no autopilot"))
+    }
+
+    /// A session people started, `number` in `project`, by Bo, that last
+    /// changed at `at`.
+    async fn peoples_session(
+        db: &D1Database,
+        project: &str,
+        number: i64,
+        status: &str,
+        at: i64,
+    ) -> AppResult<String> {
+        let id = format!("ses_{project}_{number}");
+        q(
+            db,
+            "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, \
+             created_at, updated_at, said) VALUES (?1, ?2, ?3, 'Wishlists', 'Wishlists', ?4, 'usr_bo', ?1, ?5, ?5, \
+             'Opened #67.')",
+            &[s(&id), s(project), n(number), s(status), n(at)],
+        )?
+        .run()
+        .await?;
+        Ok(id)
+    }
+
+    /// The sessions people start in its places are its to manage once
+    /// people give it the power, and only then: not its own sessions or
+    /// another autopilot's, a review agent's or archived ones. A project's
+    /// own autopilot manages its sessions before its workspace's does, as
+    /// long as it isn't off and manages them.
+    #[wasm_bindgen_test]
+    async fn manages_peoples_sessions_once_people_let_it() -> AppResult<()> {
+        let db = testing::database();
+        autopilot(&db).await?;
+        q(
+            &db,
+            "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_bo', 'bo@example.com', 'Bo', 0, 0)",
+            &[],
+        )?
+        .run()
+        .await?;
+        let bos = peoples_session(&db, "prj_web", 38, "idle", NOW).await?;
+        let mine = crew(&db, 41, "idle", NOW).await?;
+        assert_eq!(manager(&db, &bos).await?, None);
+        q(
+            &db,
+            "UPDATE autopilots SET powers = 'merge,others' WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        assert_eq!(manager(&db, &bos).await?.as_deref(), Some("prj_web"));
+        assert_eq!(
+            managed_status(&db, &bos, "prj_web").await?,
+            Some((SessionStatus::Idle, None))
+        );
+        assert_eq!(managed_status(&db, &bos, "prj_shop").await?, None);
+        // Its own sessions are its own already.
+        assert_eq!(manager(&db, &mine).await?, None);
+        assert_eq!(managed_status(&db, &mine, "prj_web").await?, None);
+        // Neither a review agent's nor one people archived.
+        let reviewing = peoples_session(&db, "prj_web", 39, "idle", NOW).await?;
+        let archived = peoples_session(&db, "prj_web", 40, "idle", NOW).await?;
+        for sql in [
+            "INSERT INTO reviews (session_id, project_id, repo, repo_key, number, head_sha, url, created_at) \
+             VALUES ('ses_prj_web_39', 'prj_web', 'acme/web', 'acme/web', 7, 'abc', 'https://github.com/acme/web/pull/7', 0)",
+            "UPDATE sessions SET archived = 1 WHERE id = 'ses_prj_web_40'",
+        ] {
+            q(&db, sql, &[])?.run().await?;
+        }
+        assert_eq!(manager(&db, &reviewing).await?, None);
+        assert_eq!(manager(&db, &archived).await?, None);
+
+        // Its brief lists those it manages as its own, and no more among
+        // people's others.
+        let row = row_of(&db).await?;
+        let listed: Vec<String> = managed(&db, &row, NOW)
+            .await?
+            .iter()
+            .map(|c| format!("{} {}", c.id, c.creator_name.as_deref().unwrap_or("?")))
+            .collect();
+        assert_eq!(listed, [format!("{bos} Bo")]);
+        let by: Vec<Option<String>> = managed(&db, &row, NOW)
+            .await?
+            .iter()
+            .map(|c| managed_view(c).by.map(str::to_owned))
+            .collect();
+        assert_eq!(by, [Some("Bo".to_owned())]);
+        let working = |id: &str, status: &str| {
+            q(
+                &db,
+                "UPDATE sessions SET status = ?1 WHERE id = ?2",
+                &[s(status), s(id)],
+            )
+        };
+        working(&bos, "running")?.run().await?;
+        assert!(others(&db, &row).await?.is_empty());
+        q(
+            &db,
+            "UPDATE autopilots SET powers = 'merge' WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        let unmanaging = row_of(&db).await?;
+        assert_eq!(others(&db, &unmanaging).await?.len(), 1);
+        assert!(managed(&db, &unmanaging, NOW).await?.is_empty());
+        q(
+            &db,
+            "UPDATE autopilots SET powers = 'merge,others' WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        working(&bos, "idle")?.run().await?;
+        // Its wake hears of those that moved on since it last woke, with
+        // what they said.
+        let news = News::gather(&db, &row, NOW).await?;
+        let people: Vec<(&str, Option<&str>)> = news
+            .people
+            .iter()
+            .map(|c| (c.id.as_str(), c.said.as_deref()))
+            .collect();
+        assert_eq!(people, [(bos.as_str(), Some("Opened #67."))]);
+        assert!(!news.is_empty());
+        let wake = news.wake(&[AutopilotWakeReason::Others]);
+        assert_eq!(wake.others.len(), 1);
+        assert_eq!(
+            woke_line(&[AutopilotWakeReason::Others], &wake),
+            "Woke for people's session #38"
+        );
+
+        // A workspace's autopilot manages the workspace's sessions, but for
+        // those of a project whose own autopilot manages them.
+        for sql in [
+            "INSERT INTO projects (id, slug, name, repo_owner, repo_name, created_by, created_at, updated_at, workspace_id) \
+             VALUES ('prj_ops', 'ops', 'Ops', 'acme', 'ops', 'usr_ada', 0, 0, 'wsp_acme')",
+            "INSERT INTO projects (id, slug, name, repo_owner, repo_name, created_by, created_at, updated_at, workspace_id) \
+             VALUES ('prj_old', 'old', 'Old', 'acme', 'old', 'usr_ada', 0, 0, 'wsp_acme')",
+            "INSERT INTO autopilots (project_id, workspace_id, scope, owner_id, direction, direction_at, powers, created_at, updated_at) \
+             VALUES ('prj_ops', 'wsp_acme', 'workspace', 'usr_ada', 'Keep it all healthy.', 0, 'others', 0, 0)",
+        ] {
+            q(&db, sql, &[])?.run().await?;
+        }
+        let ops = peoples_session(&db, "prj_ops", 1, "idle", NOW).await?;
+        let old = peoples_session(&db, "prj_old", 1, "idle", NOW).await?;
+        assert_eq!(manager(&db, &ops).await?.as_deref(), Some("prj_ops"));
+        assert_eq!(manager(&db, &old).await?.as_deref(), Some("prj_ops"));
+        assert_eq!(manager(&db, &bos).await?.as_deref(), Some("prj_web"));
+        let wide = super::row(&db, "prj_ops")
+            .await?
+            .ok_or_else(|| internal("no autopilot"))?;
+        let listed: Vec<String> = managed(&db, &wide, NOW)
+            .await?
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(listed.len(), 2);
+        assert!(!listed.contains(&bos));
+        // Web's own, its own and one people started there, are another
+        // autopilot's to steer: the workspace's hears of them as before.
+        working(&bos, "running")?.run().await?;
+        working(&mine, "running")?.run().await?;
+        working(&ops, "running")?.run().await?;
+        let theirs: Vec<String> = others(&db, &wide)
+            .await?
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(theirs.len(), 2);
+        assert!(theirs.contains(&bos) && theirs.contains(&mine));
+        // Web's own that doesn't manage them, or is off, leaves them to it.
+        for (sql, expected) in [
+            (
+                "UPDATE autopilots SET powers = 'merge' WHERE project_id = 'prj_web'",
+                "prj_ops",
+            ),
+            (
+                "UPDATE autopilots SET powers = 'others', state = 'off' WHERE project_id = 'prj_web'",
+                "prj_ops",
+            ),
+            (
+                "UPDATE autopilots SET state = 'paused' WHERE project_id = 'prj_web'",
+                "prj_web",
+            ),
+        ] {
+            q(&db, sql, &[])?.run().await?;
+            assert_eq!(
+                manager(&db, &bos).await?.as_deref(),
+                Some(expected),
+                "{sql}"
+            );
+        }
+        // Nor does it reach an archived project's.
+        q(
+            &db,
+            "UPDATE projects SET archived_at = 1 WHERE id = 'prj_old'",
+            &[],
+        )?
+        .run()
+        .await?;
+        assert_eq!(manager(&db, &old).await?, None);
+        Ok(())
     }
 
     /// Its owner chose another connection, and its wakes move the sessions

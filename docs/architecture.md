@@ -2935,8 +2935,10 @@ sessions to do it, and sets up what the work needs, as far as they let it
    their pull requests once checks pass and the work is done, which fctl's
    note on their task asks them to, through their own GitHub access;
    changing the projects' settings, secrets, repositories and schedules,
-   and for a workspace's autopilot creating projects; starting and
-   steering sessions it always does), its **check-in** (15 minutes to a
+   and for a workspace's autopilot creating projects; managing the
+   sessions people start in its places as its own, `others` (point 8),
+   which a new autopilot goes without until people choose it; starting
+   and steering sessions it always does), its **check-in** (15 minutes to a
    day: the longest it goes
    without waking), how many of its sessions work at once (1 to 8) and the
    model of its own sessions. A workspace's admins put the whole workspace
@@ -2947,7 +2949,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    owner, as whom it acts; that is a [sensitive action](#confirming-its-you),
    as is resuming or taking it over, which, as for schedules, runs it on
    the taker's subscription from then on, as does changing how much it
-   works (check-in, sessions at once, model). Its owner can keep it on
+   works (check-in, sessions at once, model, its handoff, and giving it
+   people's sessions to manage, which wakes it for each of theirs). Its
+   owner can keep it on
    theirs instead (`keep_owner`, *When others change it* in its settings,
    `fctl autopilot set --keep-owner on`, a sensitive action too): those
    who steer it then change how much it works and resume it on the owner's
@@ -3100,7 +3104,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    after people steer or answer it, so that answers given one after another
    reach it together; a minute after one of its sessions ends a turn, asks
    something or fails, gathered likewise (SessionObject tells it,
-   `autopilots::session_moved`), or as GitHub says a pull request of one
+   `autopilots::session_moved`), as does one people started that it
+   manages (point 8, `autopilots::other_moved`, the wake reason `others`),
+   or as GitHub says a pull request of one
    that rests (its turn ended, it stopped or failed) merged or closed,
    whoever merged it: the session's row then counts as changed, so that
    the wake lists it with its pull requests
@@ -3148,7 +3154,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    `fctl_domain::merge_checks`) tell it whether the work holds there before
    it deploys it or says it shipped. As GitHub's webhook says a pull
    request merged, D1 keeps it with its merge commit (`merge_commit_sha`)
-   in `merge_checks`, once for each crew session that lists it. When a
+   in `merge_checks`, once for each crew session that lists it, and each
+   session people started that an autopilot manages (point 8), for that
+   autopilot. When a
    check suite completes, or a commit status no longer waits, on a branch
    such merges went into, the control plane looks that commit up
    (`fctl_domain::webhooks::commit_query`, with a token of the installation
@@ -3191,7 +3199,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    sessions, schedules, repositories, secrets' names and memory; start
    sessions, which are its crew (`autopilot_role = 'crew'`), as are the
    runs of schedules it asks for ([Schedules](#schedules)), and message,
-   interrupt, stop, resume or archive only those; keep the memory, and
+   interrupt, stop, resume or archive only those, but for messaging and
+   resuming people's sessions it manages too (`Gate::Steer`, point 8);
+   keep the memory, and
    delete its notes stale for over a day ([Project memory](#project-memory));
    and as
    far as its powers go, change projects' settings and review agents, set
@@ -3234,7 +3244,7 @@ sessions to do it, and sets up what the work needs, as far as they let it
    Files go through the relay as they are, not in JSON
    (`AgentCall::ApiBytes`, only for what
    `fctl_domain::autopilot::carries_files` says carries one): uploads to
-   send with a session it starts or a message to one it started, and the
+   send with a session it starts or a message to one it steers, and the
    files sent in the sessions it reads. Its `fctl` sends a file to
    fctl-agent in base64, on one line of at most 32 MiB
    (`MAX_SESSION_REQUEST_BYTES`, enough for a 20 MB file), and the host
@@ -3249,7 +3259,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    the autopilot). Its messages to them carry it as their author's
    autopilot (`UserMessage.autopilot`), which the apps show, and so does
    their delivery (`DeliveryKind::Message.autopilot`), which their agents
-   get as `The autopilot wrote:`. Their spec names the autopilot
+   get as `The autopilot wrote:` (where an agent's system prompt tells it
+   of no autopilot, as for a session people started before one managed
+   it, the line says which autopilot and what it is). Their spec names the autopilot
    (`SessionSpec.crew_of`), and fctl-agent's system prompt says it started
    them for its owner and names its owner's own messages as it does other
    people's; its own session's says fctl started it for its owner, and
@@ -3258,7 +3270,9 @@ sessions to do it, and sets up what the work needs, as far as they let it
    messages as their starter's, its owner's. Nobody follows them, so they
    notify nobody, and while it is on they notify those who follow one only
    when it asks something ([Notifications](#notifications)). Their
-   SessionObject keeps for the autopilot the start of what the agent said
+   SessionObject, as that of every session people start (but review
+   agents'), which an autopilot may come to manage (point 8), keeps for
+   the autopilot the start of what the agent said
    as its last turn ended (`fctl_domain::autopilot::SAID_CHARS`; empty from
    when the agent takes a message until that turn ends with words, so that
    a turn cut off says so), why a turn that ended without a word did, where
@@ -3307,19 +3321,63 @@ sessions to do it, and sets up what the work needs, as far as they let it
    and over the direction, which people change too. Each reaches it at
    once, and says on the tab when it saw it.
 8. **People's sessions.** The sessions people start in its places are
-   theirs: it neither messages nor stops them. Their pull requests are its
-   concern all the same, as one left open falls behind what its own
-   sessions merge, conflict after conflict. Its brief lists those at work
-   and those resting with a pull request open, with who started each, how
-   long ago its agent last worked and its pull requests' checks
-   (`autopilots::others`, at most 15, the latest first); review agents'
-   and archived sessions stay out. Its briefing asks it to plan around
-   them, and once one looks ready (its turn ended, its checks pass) or
-   stuck, to ask people whether to help get it merged; when they say yes,
-   it starts a session of its own to bring the pull request up to date,
-   resolve its conflicts, get its checks passing and merge it (or, without
-   the merge power, ask people to), and it keeps their answer in its plan
-   so as not to ask again.
+   theirs, and by default it neither messages nor stops them. Their pull
+   requests are its concern all the same, as one left open falls behind
+   what its own sessions merge, conflict after conflict. Its brief lists
+   those at work and those resting with a pull request open, with who
+   started each, how long ago its agent last worked and its pull requests'
+   checks (`autopilots::others`, at most 15, the latest first); review
+   agents' and archived sessions stay out. Its briefing asks it to plan
+   around them, and once one looks ready (its turn ended, its checks pass)
+   or stuck, to ask people whether to help get it merged; when they say
+   yes, it starts a session of its own to bring the pull request up to
+   date, resolve its conflicts, get its checks passing and merge it (or,
+   without the merge power, ask people to), and it keeps their answer in
+   its plan so as not to ask again.
+
+   With the power to manage them (`others`, *Manage people's sessions*,
+   `fctl autopilot set --powers …,others`;
+   [ADR 0105](adr/0105-autopilots-manage-the-sessions-people-start-once-people-let-them.md)),
+   it looks after them as its own instead, so that a team runs an
+   autopilot and starts sessions of its own beside it, which it sees
+   through to merged and shipped: those people started in its places
+   (`sessions.autopilot_role` null), not archived, nor review agents', of
+   which it is the manager (`autopilots::manager_of`: the session's
+   project's own autopilot, while it isn't off and has the power, else its
+   workspace's, while it has it and the project isn't archived), so that no
+   session has two; another autopilot's sessions stay its own. fctl wakes
+   it a minute after one ends a turn, asks something or fails, as it does
+   for its own (SessionObject, `autopilots::other_moved`, which reads the
+   manager from D1 then, so that the power counts as soon as it is given
+   or taken, for sessions already at work too), and as a pull request of
+   one that rests merges or closes; their merges' checks on the base
+   branch wake it too (point 3). Wakes and the brief list them apart from
+   its own sessions, with who started each and, as for its own, what each
+   said as its turn ended, why it said nothing and what people wrote to it
+   (`autopilots::managed`: at work, waiting, with a pull request open or
+   changed in the last two days, at most 15), and they leave the list of
+   those it doesn't manage. It messages them (`fctl send`, with files) and
+   resumes one that failed, as its owner, marked as the autopilot's, but
+   never interrupts, stops, renames or archives one
+   (`fctl_domain::autopilot::Gate::Steer`), nor writes to or resumes one
+   its people stopped, which a message would start again
+   (`fctl_domain::autopilot::steers_theirs`, `stopped_by_people`: fctl's
+   reason for a person's stop, or its own as their Claude connection or
+   place went). One it resumes carries on on its own Claude connection,
+   its people's, as one a message resumes does, not on the autopilot
+   owner's. They stay their people's: they
+   run on their Claude subscriptions, count toward none of its limits and
+   take its messages at once, and notify those who follow them as before.
+   Its briefing has it bring their pull requests up to date, have them
+   resolve conflicts and get their checks passing, then tell them to merge
+   (with the merge power, unless their people said they merge it
+   themselves) or ask people to, while what the person who started one
+   asks of it wins over what the autopilot asks. Their agents hear of it
+   (`SessionSpec.managed_by`, as a session's sandbox starts: the autopilot
+   manages the session beside its starter, reads what it says as its turn
+   ends, and its starter's word wins), and where a session started before
+   it managed it, each of its messages says what it is
+   (`fctl_agent::prompt::user_turn`).
 
 The tab shows where it stands (at work, waking, waiting for people, on
 and when it next checks in, paused and why), what it asks, the notes, its

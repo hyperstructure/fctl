@@ -109,3 +109,4 @@ supersede an earlier one. Copy the newest record to start a new one.
 | [0101](0101-runners-keep-snapshots-in-a-bucket-of-their-own.md) | Runners keep snapshots in a bucket of their own |
 | [0102](0102-instances-limit-how-long-sign-ins-last.md) | Instances limit how long sign-ins last |
 | [0103](0103-workspaces-require-their-members-to-sign-in-with-google.md) | Workspaces require their members to sign in with Google |
+| [0105](0105-autopilots-manage-the-sessions-people-start-once-people-let-them.md) | Autopilots manage the sessions people start, once people let them (experimental) |

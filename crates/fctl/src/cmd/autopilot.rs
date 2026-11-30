@@ -47,8 +47,11 @@ pub struct Settings {
     pub sessions: Option<u32>,
     /// What it may do besides starting and steering sessions, a list:
     /// merge (its sessions merge their pull requests once checks pass),
-    /// settings, secrets, repos, schedules and projects (a workspace's), or
-    /// all (every power its scope has) or none.
+    /// settings, secrets, repos, schedules, projects (a workspace's) and
+    /// others (it manages the sessions people start in its places as its
+    /// own: it hears from them and messages them, on their Claude
+    /// subscriptions), or all (every power its scope has but others) or
+    /// none.
     #[arg(long, value_name = "POWERS")]
     pub powers: Option<String>,
     /// The model of its own sessions (opus, sonnet…); `default` for the
@@ -84,7 +87,8 @@ pub enum AutopilotCmd {
   fctl autopilot on -p crm --direction \"Build a CRM for small agencies: contacts, deals and a pipeline board. Ship it to crm.example.com.\"
   fctl autopilot on -p crm --direction-file direction.md --check-in 30m --sessions 4
   fctl autopilot on -p ops --workspace --direction \"Keep every project's dependencies, CI and docs healthy.\"
-  fctl autopilot on -p crm --powers settings,schedules   # no merging, secrets or repositories")]
+  fctl autopilot on -p crm --powers settings,schedules   # no merging, secrets or repositories
+  fctl autopilot on -p crm --powers merge,settings,others   # it manages people's sessions too")]
     On {
         #[command(flatten)]
         settings: Settings,
@@ -1149,7 +1153,7 @@ fn parse_powers(s: &str, scope: AutopilotScope) -> Result<Vec<AutopilotPower>> {
                 other => other,
             })
             .with_context(|| {
-                format!("{p:?} isn't a power: merge, settings, secrets, repos, schedules, projects, all or none")
+                format!("{p:?} isn't a power: merge, settings, secrets, repos, schedules, projects, others, all or none")
             })
         })
         .collect()
@@ -1261,7 +1265,10 @@ fn print_rules(a: &Autopilot) {
             AutopilotPower::Secrets => Some("secrets"),
             AutopilotPower::Repos => Some("repositories"),
             AutopilotPower::Schedules => Some("schedules"),
-            AutopilotPower::Merge | AutopilotPower::Projects | AutopilotPower::Other => None,
+            AutopilotPower::Merge
+            | AutopilotPower::Projects
+            | AutopilotPower::Others
+            | AutopilotPower::Other => None,
         })
         .collect();
     let mut line = String::from(if a.powers.contains(&AutopilotPower::Merge) {
@@ -1280,6 +1287,18 @@ fn print_rules(a: &Autopilot) {
         line.push_str("; creates projects");
     }
     println!("  {}", style::dim(&line));
+    if a.powers.contains(&AutopilotPower::Others) {
+        let place = match a.scope {
+            AutopilotScope::Project => "the project",
+            AutopilotScope::Workspace => "the workspace",
+        };
+        println!(
+            "  {}",
+            style::dim(&format!(
+                "Manages the sessions people start in {place} too: it hears from them and messages them"
+            ))
+        );
+    }
 }
 
 fn print_status(a: &Autopilot) {
@@ -1688,6 +1707,10 @@ mod tests {
         );
         assert_eq!(parse_powers("none", project).ok(), Some(Vec::new()));
         assert!(parse_powers("fly", project).is_err());
+        assert_eq!(
+            parse_powers("merge,others", project).ok(),
+            Some(vec![AutopilotPower::Merge, AutopilotPower::Others])
+        );
     }
 
     #[test]
@@ -1697,6 +1720,8 @@ mod tests {
         assert!(all(AutopilotScope::Project).contains(&AutopilotPower::Merge));
         assert_eq!(all(AutopilotScope::Project).len(), 5);
         assert_eq!(all(AutopilotScope::Workspace).len(), 6);
+        // Managing people's sessions is named, never implied.
+        assert!(!all(AutopilotScope::Workspace).contains(&AutopilotPower::Others));
         // What the control plane takes for a project's autopilot.
         assert!(
             fctl_domain::autopilot::powers(AutopilotScope::Project, &all(AutopilotScope::Project))

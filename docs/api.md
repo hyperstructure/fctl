@@ -371,7 +371,7 @@ session calls the endpoints marked *autopilot*, through its sandbox's
 | Request | What it does |
 |---|---|
 | `GET /api/v1/projects/{project}/autopilot` | `{"state": "on" \| "paused" \| "off", "scope", "direction", "plan", "powers", "check_in_minutes", "crew_max", "owner", "keep_owner", "session", "fresh_asked", "wake_at", "wake_reason", "problem", "notes", "asks", "crew", "held", "can"…}`; 404 for a project that never had one. `held`: the messages it sent its sessions that wait for room, in the order they go out |
-| `PUT /api/v1/projects/{project}/autopilot` | `{"direction", "scope": "project" \| "workspace", "powers": ["merge", "settings", "secrets", "repos", "schedules", "projects"], "check_in_minutes", "crew_max", "model", "effort", "handoff_at", "take_over": true, "keep_owner": true}`: puts it on (a [sensitive action](architecture.md#confirming-its-you); `direction` needed the first time), or changes it (absent fields stay; `handoff_at`, the context size from 100,000 to 1,000,000 tokens at which a fresh session of its own takes over, `0` for only after 12 hours). Someone else who changes how much it works runs it on their subscription from then on, unless its owner keeps it (`keep_owner`, which only its owner, or who puts it on or takes it over, sets; turning it on is a sensitive action too); `take_over` always does |
+| `PUT /api/v1/projects/{project}/autopilot` | `{"direction", "scope": "project" \| "workspace", "powers": ["merge", "settings", "secrets", "repos", "schedules", "projects", "others"], "check_in_minutes", "crew_max", "model", "effort", "handoff_at", "take_over": true, "keep_owner": true}`: puts it on (a [sensitive action](architecture.md#confirming-its-you); `direction` needed the first time; without `powers`, every power its scope has but `others`, managing the sessions people start in its places as its own, which people name), or changes it (absent fields stay; `handoff_at`, the context size from 100,000 to 1,000,000 tokens at which a fresh session of its own takes over, `0` for only after 12 hours). Someone else who changes how much it works (`others` among it) runs it on their subscription from then on, unless its owner keeps it (`keep_owner`, which only its owner, or who puts it on or takes it over, sets; turning it on is a sensitive action too); `take_over` always does |
 | `POST …/autopilot/off` | `{"stop_sessions": true}`: takes it off, and with that stops the sessions it started that still work |
 | `POST …/autopilot/pause`, `…/resume` | `{"reason"}`: pauses it (*autopilot* too: it pauses itself); resuming wakes it at once, on the resumer's subscription unless its owner keeps it and can still run it |
 | `POST …/autopilot/wake` | wakes it now; `{"fresh": true}`, in a fresh session of its own that takes over from the one it works in, at once between its turns, else once its turn ends (`fresh_asked` meanwhile); *autopilot*: `{"in_minutes": 30}` or `{"at": …}`, when it wakes next unless something needs it sooner |
@@ -394,7 +394,10 @@ asked (`?hidden=1`), and `?autopilot={project}` lists an autopilot's
 sessions. Its session's other requests reach the API as its owner, held to
 its project or workspace, a maintainer's role and its powers: among them,
 it uploads [files](#files) for the sessions it starts and those it
-started, and reads the files sent in the sessions it reads. Projects say
+steers, and reads the files sent in the sessions it reads. With `others`
+it messages, and resumes, the sessions people start in its places that
+it manages (`POST /api/v1/sessions/{id}/messages`, `…/resume`), and no
+more of theirs. Projects say
 how their autopilot stands (`"autopilot": {"allowed", "state", "scope",
 "asks", "working", "session", "wake_at"}`), its own `session` (`id`,
 `number`, `status`) only to those who may open it.

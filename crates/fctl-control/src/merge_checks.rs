@@ -5,7 +5,7 @@
 //!
 //! GitHub's webhook says a pull request merged, with the commit that holds
 //! it on its base branch ([`merged`] keeps it, for each session an
-//! autopilot started that lists it), and when a check suite there
+//! autopilot started or manages that lists it), and when a check suite there
 //! completes, or a commit status there no longer waits. Then the control
 //! plane looks that commit up (`fctl_domain::webhooks::commit_query`): its
 //! checks, the commits before it and where its branch is now. Once all of
@@ -57,23 +57,28 @@ pub struct Merged<'a> {
 }
 
 /// Keeps that a pull request merged, for each session an autopilot
-/// started that lists it, whose workspace connects the account that
-/// answered (`answered`: GitHub's ids of the account and the installation,
-/// [`in_reach`]), so that the checks on its base branch wake that
-/// autopilot as they end. Returns how many it kept.
+/// started that lists it, and each one people started that an autopilot
+/// manages (`crate::autopilots::manager_of`), whose workspace connects the
+/// account that answered (`answered`: GitHub's ids of the account and the
+/// installation, [`in_reach`]), so that the checks on its base branch wake
+/// that autopilot as they end. Returns how many it kept.
 pub async fn merged(
     db: &D1Database,
     m: &Merged<'_>,
     answered: (u64, u64),
     now: i64,
 ) -> AppResult<usize> {
+    let manager = crate::autopilots::manager_of("s", "p");
     q(
         db,
         &format!(
             "INSERT OR IGNORE INTO merge_checks (repo, number, session_id, url, title, autopilot_id, base_ref, merge_sha, merged_at) \
-             SELECT l.repo, l.number, l.session_id, ?3, ?4, s.autopilot_id, ?5, ?6, ?7 FROM pull_request_sessions l \
-             JOIN sessions s ON s.id = l.session_id \
-             WHERE l.repo = ?1 AND l.number = ?2 AND s.autopilot_role = 'crew' AND s.autopilot_id IS NOT NULL AND {}",
+             SELECT l.repo, l.number, l.session_id, ?3, ?4, \
+             CASE WHEN s.autopilot_role = 'crew' THEN s.autopilot_id ELSE {manager} END AS autopilot, ?5, ?6, ?7 \
+             FROM pull_request_sessions l JOIN sessions s ON s.id = l.session_id JOIN projects p ON p.id = s.project_id \
+             WHERE l.repo = ?1 AND l.number = ?2 AND ((s.autopilot_role = 'crew' AND s.autopilot_id IS NOT NULL) \
+             OR ({} AND {manager} IS NOT NULL)) AND {}",
+            crate::autopilots::peoples("s"),
             in_reach(Some(("?8", "?9")))
         ),
         &[
@@ -760,6 +765,33 @@ mod tests {
         .await?;
         let r = r.ok_or_else(|| internal("no autopilot"))?;
         Ok((r.wake_at, r.wake_reasons))
+    }
+
+    /// A person's session's merge counts too once the autopilot manages
+    /// people's sessions, for that autopilot; and only while it does.
+    #[wasm_bindgen_test]
+    async fn a_merge_of_a_session_it_manages_counts_as_its_own() -> AppResult<()> {
+        let db = testing::database();
+        world(&db).await?;
+        assert_eq!(merge(&db, 14, "ccc").await?, 0);
+        q(
+            &db,
+            "UPDATE autopilots SET powers = 'merge,others' WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        assert_eq!(merge(&db, 14, "ccc").await?, 1);
+        let waiting = waits(&db).await?;
+        let theirs: Vec<(&str, &str)> = waiting
+            .iter()
+            .filter(|w| w.number == 14)
+            .map(|w| (w.session_id.as_str(), w.autopilot_id.as_str()))
+            .collect();
+        assert_eq!(theirs, [("ses_3", "prj_web")]);
+        // Its own as before, with the autopilot that started them.
+        assert_eq!(merge(&db, 12, "aaa").await?, 2);
+        Ok(())
     }
 
     /// Two merges in a row: the first's run is cancelled as the second's
