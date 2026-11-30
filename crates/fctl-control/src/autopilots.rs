@@ -1462,7 +1462,7 @@ async fn deliver(
                 review: None,
                 ticket: None,
                 autopilot: None,
-                wake: Some(wake),
+                wake: Some(Box::new(wake)),
             }),
         },
     )
