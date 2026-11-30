@@ -505,6 +505,7 @@ async fn brief_of(
     )?
     .all()
     .await?;
+    let people = engine::managed(db, row, ctx.now).await?;
     let others = engine::others(db, row).await?;
     let held = engine::held(db, &row.project_id).await?;
     #[derive(Deserialize)]
@@ -587,6 +588,17 @@ async fn brief_of(
             text: &h.text,
             files: h.attachments().len(),
             at: h.created_at,
+        })
+        .collect();
+    let people_questions: Vec<Option<String>> =
+        people.iter().map(engine::CrewRow::question_text).collect();
+    let people_views: Vec<ap::CrewView> = people
+        .iter()
+        .zip(people_questions.iter())
+        .map(|(c, q)| {
+            let mut v = engine::managed_view(c);
+            v.question = q.as_deref();
+            v
         })
         .collect();
     let other_questions: Vec<Option<String>> =
@@ -682,6 +694,7 @@ async fn brief_of(
         asks: &ask_views,
         crew: &crew_views,
         held: &held_views,
+        people: &people_views,
         others: &other_views,
         files: &file_views,
         memories: &memory_views,
@@ -944,8 +957,13 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                 .transpose()
                 .map_err(AppError)?;
             // What spends its owner's subscription, changed by someone else,
-            // runs it on theirs from now on, unless its owner keeps it.
+            // runs it on theirs from now on, unless its owner keeps it:
+            // managing people's sessions too wakes it for each of theirs.
+            let manages = |p: &[AutopilotPower]| p.contains(&AutopilotPower::Others);
             let costs = check_in.is_some_and(|c| c != row.check_in())
+                || powers
+                    .as_ref()
+                    .is_some_and(|p| manages(p) && !manages(&row.powers()))
                 || crew.is_some_and(|c| c != row.crew_max())
                 || model
                     .as_ref()

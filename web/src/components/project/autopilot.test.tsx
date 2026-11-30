@@ -435,6 +435,37 @@ describe("a project's Autopilot tab", () => {
     expect(document.body.textContent).toContain("Stays on your subscription when others change or resume it");
   });
 
+  it("manages people's sessions once people choose it, which runs it on the chooser's plan", async () => {
+    signIn("usr_bo");
+    const a = on();
+    autopilot.mockResolvedValue(a);
+    put.mockResolvedValue(on({ powers: ["settings", "others"], owner: { id: "usr_bo", name: "Bo" } }));
+    queryClient.setQueryData(keys.autopilot("prj_1"), a);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    expect(page.textContent).not.toContain("Manages the sessions people start");
+    await click("More");
+    await click("Change how it works…");
+    const others = document.getElementById("power-others") as HTMLInputElement;
+    expect(others.checked).toBe(false);
+    expect(document.body.textContent).toContain("Manage people's sessions");
+    expect(document.body.textContent).not.toContain("Changing how much it works runs it on yours");
+    await act(async () => others.click());
+    // It wakes for each of theirs then, which spends a plan: Bo's, from now on.
+    expect(document.body.textContent).toContain(
+      "It runs on Ada's Claude subscription. Changing how much it works runs it on yours from now on.",
+    );
+    await click("Save");
+    expect(put).toHaveBeenCalledWith(
+      "prj_1",
+      expect.objectContaining({ powers: expect.arrayContaining(["settings", "others"]) }),
+    );
+    expect(toast).toHaveBeenCalledWith("Changed: it runs on your subscription from now on");
+    expect(page.textContent).toContain("Manages the sessions people start in the project too");
+    // Its own line, not among the powers listed after its sessions.
+    expect(page.textContent).not.toContain("manage people's sessions");
+  });
+
   it("chooses when a fresh session takes over, and says how full its session is", async () => {
     signIn("usr_ada");
     const session = {

@@ -160,7 +160,7 @@ pub async fn start(env: &Env, db: &D1Database, st: NewSession<'_>) -> AppResult<
                 review: None,
                 ticket: st.ticket_message,
                 autopilot: st.autopilot.as_ref().and_then(|a| a.author.clone()),
-                wake: st.autopilot.and_then(|a| a.wake),
+                wake: st.autopilot.and_then(|a| a.wake).map(Box::new),
             },
         },
     )

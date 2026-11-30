@@ -134,7 +134,11 @@ pub struct UserMessage {
     /// For a message from fctl that woke an autopilot: what it woke for,
     /// which the message tells the agent. Clients from before autopilots
     /// show the message's text.
-    pub wake: Option<crate::autopilot::AutopilotWake>,
+    // Boxed, which JSON doesn't show: unboxed, every event would carry its
+    // room, and the control plane's unoptimized router holds many events
+    // on a Worker's 1 MiB stack (`cargo xtask dev`).
+    #[cfg_attr(feature = "ts", ts(as = "Option<crate::autopilot::AutopilotWake>"))]
+    pub wake: Option<Box<crate::autopilot::AutopilotWake>>,
 }
 
 /// A review of a pull request a session's agent opened, whose findings

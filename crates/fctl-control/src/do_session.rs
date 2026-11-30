@@ -361,6 +361,19 @@ fn crew(s: &Session) -> bool {
         .is_some_and(|a| a.role == fctl_proto::autopilot::AutopilotRole::Crew)
 }
 
+/// Whether `s` keeps for an autopilot what its agent said as its last turn
+/// ended, why it said nothing and what people wrote to it, and tells one
+/// when it moves on: one an autopilot started, or one people started,
+/// which an autopilot may manage (`AutopilotPower::Others`), whether one
+/// does now or does later; not an autopilot's own session, nor a review
+/// agent's.
+fn heard_by_autopilot(s: &Session) -> bool {
+    match &s.autopilot {
+        Some(_) => crew(s),
+        None => s.review.is_none(),
+    }
+}
+
 fn api_err(code: ErrorCode, message: &str) -> ApiError {
     ApiError::new(code, message)
 }
@@ -1098,20 +1111,21 @@ impl SessionObject {
         if let DeliveryKind::Interrupt { by: Some(by) } = &b.delivery.kind {
             self.set_meta("interrupted_by", by.id.as_str());
         }
-        // What an autopilot sent its session, which reaches the agent as
-        // its owner's.
+        // What an autopilot sent its session, or one it manages, which
+        // reaches the agent as its owner's.
         let by_autopilot = b.by_autopilot
             || matches!(&b.event, EventBody::UserMessage(m) if m.autopilot.is_some());
-        if by_autopilot && self.summary().is_some_and(|s| crew(&s)) {
+        if by_autopilot && self.summary().is_some_and(|s| heard_by_autopilot(&s)) {
             let kept = self.meta(AUTOPILOT_SENT);
             let sent = fctl_domain::autopilot::sent(kept.as_deref(), b.delivery.id.as_str());
             self.set_meta(AUTOPILOT_SENT, &sent);
         }
-        // An autopilot's session: its autopilot hears what people, rather
-        // than it, wrote (`UserMessage::autopilot` marks its own). Before
-        // the summary's write below, which takes it to D1.
+        // An autopilot's session, or one people started that one may
+        // manage: the autopilot hears what people, rather than it, wrote
+        // (`UserMessage::autopilot` marks its own). Before the summary's
+        // write below, which takes it to D1.
         if message
-            && self.summary().is_some_and(|s| crew(&s))
+            && self.summary().is_some_and(|s| heard_by_autopilot(&s))
             && let EventBody::UserMessage(m) = &b.event
             && let Some(author) = m.author.as_ref().filter(|_| m.autopilot.is_none())
         {
@@ -2391,9 +2405,10 @@ impl SessionObject {
         if status == SessionStatus::Failed {
             s.question = None;
         }
-        // An autopilot's session: why its last turn ended without a word,
-        // as the turn starts or ends (`fctl_domain::autopilot::silence_moved`).
-        if crew(s) {
+        // An autopilot's session, or one it may manage: why its last turn
+        // ended without a word, as the turn starts or ends
+        // (`fctl_domain::autopilot::silence_moved`).
+        if heard_by_autopilot(s) {
             let kept = self.silence();
             let why = fctl_domain::autopilot::silence_moved(
                 s.status,
@@ -3024,7 +3039,7 @@ impl SessionObject {
                     }
                     if let (EventBody::Claude(v), Some(s)) = (&mut body, summary.as_mut()) {
                         summary_changed |= Self::apply_claude(s, &mut counted, v, e.ts, &self.mem);
-                        turn_ended |= self.remember_reply(v, e.agent_seq, crew(s));
+                        turn_ended |= self.remember_reply(v, e.agent_seq, heard_by_autopilot(s));
                         ran_merge |= follow_ups::merges_or_closes(v);
                         self.mirror_to_linear(s, v, now);
                         self.mirror_to_slack(s, v);
@@ -3184,15 +3199,15 @@ impl SessionObject {
                 if kind.as_ref().is_some_and(|k| !k.is_settings()) {
                     self.set_meta("last_delivered", &now.to_string());
                 }
-                // An autopilot's session: the turn a message starts has said
-                // nothing yet. Only once the agent takes it, as one waiting
-                // for it leaves what the last turn said standing; the
-                // running status that follows takes it to D1. One that
-                // reaches it mid-turn, or an interrupt, may end that turn
-                // without a word, which its autopilot hears.
+                // An autopilot's session, or one it may manage: the turn a
+                // message starts has said nothing yet. Only once the agent
+                // takes it, as one waiting for it leaves what the last turn
+                // said standing; the running status that follows takes it
+                // to D1. One that reaches it mid-turn, or an interrupt, may
+                // end that turn without a word, which its autopilot hears.
                 if ok
                     && let Some(kind) = &kind
-                    && let Some(s) = self.summary().filter(crew)
+                    && let Some(s) = self.summary().filter(heard_by_autopilot)
                 {
                     if matches!(kind, DeliveryKind::Message { .. }) {
                         self.set_meta(SAID, "");
@@ -3523,7 +3538,7 @@ impl SessionObject {
         if changed {
             let merged_more = merged(&s.pull_requests).len() > merged_before;
             self.want_done(&s, progress_before, merged_more).await;
-            if Self::pull_moved(&s, &before) {
+            if Self::pull_moved(&s, &before) && self.managed(&s).await {
                 // It changed for its autopilot's wake, which lists those
                 // that did since it last woke.
                 s.updated_at = now;
@@ -3849,8 +3864,9 @@ impl SessionObject {
     }
 
     /// The end of a turn: what the agent said last, for the notification that
-    /// the session waits for a reply, and, for an autopilot's session
-    /// (`crew`), for its autopilot. Returns whether `v` ended a turn.
+    /// the session waits for a reply, and, for an autopilot's session or
+    /// one it may manage (`crew`, [`heard_by_autopilot`]), for its
+    /// autopilot. Returns whether `v` ended a turn.
     fn remember_reply(&self, v: &serde_json::Value, agent_seq: u64, crew: bool) -> bool {
         if ev::classify(v) != ClaudeKind::Result {
             return false;
@@ -4450,7 +4466,7 @@ impl SessionObject {
         if let Some(kind) = notify::Kind::of(before, s.status) {
             self.notify(s, kind, now);
         }
-        if s.autopilot.is_some() && s.status != before {
+        if (s.autopilot.is_some() || heard_by_autopilot(s)) && s.status != before {
             self.autopilot_moved(s, Some(before), now);
         }
     }
@@ -4462,10 +4478,10 @@ impl SessionObject {
     /// turn and a message came since it last changed:
     /// `autopilots::CREW_WORKING` counts it at work by that, which bumping
     /// `updated_at` for the wake would undo.
+    /// One people started counts as its own does, for the autopilot that
+    /// manages it, if one does ([`Self::managed`]).
     fn pull_moved(s: &Session, before: &[PullRequestRef]) -> bool {
-        s.autopilot
-            .as_ref()
-            .is_some_and(|a| a.role == fctl_proto::autopilot::AutopilotRole::Crew)
+        heard_by_autopilot(s)
             && fctl_domain::autopilot::pull_wakes(
                 s.status,
                 s.status_reason.as_deref(),
@@ -4482,14 +4498,15 @@ impl SessionObject {
     /// `fctl_domain::autopilot::crew_wakes` says: not while it waits for its
     /// own background work.
     fn autopilot_moved(&self, s: &Session, before: Option<SessionStatus>, now: i64) {
-        let Some(a) = s.autopilot.as_ref() else {
-            return;
-        };
-        if a.role == fctl_proto::autopilot::AutopilotRole::Crew {
+        // One it started, or one people started that one may manage: those
+        // wake it alike (`crate::autopilots::other_moved`).
+        if heard_by_autopilot(s) {
             // It made room under its autopilot's limit (it ended its turn,
             // stopped or failed), or works again and takes messages without
-            // room: those fctl holds for its sessions may go now.
-            if before.is_some()
+            // room: those fctl holds for its sessions may go now. People's
+            // don't count toward it.
+            if let Some(a) = s.autopilot.as_ref()
+                && before.is_some()
                 && matches!(
                     s.status,
                     SessionStatus::Running
@@ -4547,30 +4564,58 @@ impl SessionObject {
     }
 
     /// Tells the session's autopilot that it moved on, which wakes it
-    /// (`crate::autopilots::session_moved`).
+    /// (`crate::autopilots::session_moved`): for one people started, the
+    /// autopilot that manages it, if one does
+    /// (`crate::autopilots::other_moved`).
     fn wake_autopilot(&self, s: &Session, now: i64) {
-        let Some(a) = s.autopilot.clone() else {
+        let a = s.autopilot.clone();
+        if a.is_none() && !heard_by_autopilot(s) {
             return;
-        };
+        }
         let env = self.env.clone();
         let id = s.id.0.clone();
         let status = s.status;
         let reason = s.status_reason.clone();
         self.state.wait_until(async move {
-            if let Err(e) = crate::autopilots::session_moved(
-                &env,
-                a.project_id.as_str(),
-                a.role,
-                &id,
-                status,
-                reason.as_deref(),
-                now,
-            )
-            .await
-            {
+            let told = match a {
+                Some(a) => {
+                    crate::autopilots::session_moved(
+                        &env,
+                        a.project_id.as_str(),
+                        a.role,
+                        &id,
+                        status,
+                        reason.as_deref(),
+                        now,
+                    )
+                    .await
+                }
+                None => crate::autopilots::other_moved(&env, &id, status, now).await,
+            };
+            if let Err(e) = told {
                 worker::console_error!("telling {id}'s autopilot: {}", e.0.message);
             }
         });
+    }
+
+    /// Whether an autopilot hears of `s`: one it started, or one people
+    /// started that one manages now (`crate::autopilots::manager`).
+    async fn managed(&self, s: &Session) -> bool {
+        if s.autopilot.is_some() {
+            return crew(s);
+        }
+        let found = async {
+            let db = self.env.d1("DB")?;
+            crate::autopilots::manager(&db, &s.id.0).await
+        }
+        .await;
+        match found {
+            Ok(manager) => manager.is_some(),
+            Err(e) => {
+                worker::console_error!("which autopilot manages {}: {}", s.id.0, e.0.message);
+                false
+            }
+        }
     }
 
     /// A review session's runner took it, or it ended: its review's check

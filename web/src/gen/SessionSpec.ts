@@ -168,6 +168,17 @@ autopilot?: AutopilotSpec,
  */
 crew_of?: AutopilotAuthor, 
 /**
+ * For a session people started that an autopilot manages
+ * (`AutopilotPower::Others`), as the session's sandbox started: the
+ * autopilot, which may write to it beside its people. Its agent tells
+ * Claude so, and marks the autopilot's messages
+ * (`DeliveryKind::Message::autopilot`) apart from people's, whose
+ * word wins. Absent for other sessions and from older control planes;
+ * older hosts leave it out of the agent's configuration, and their
+ * agents hear of the autopilot only in its messages.
+ */
+managed_by?: AutopilotAuthor, 
+/**
  * Where its project lets its agents mint identity tokens
  * (`ProjectSettings::id_tokens`), its workspace's issuer and the
  * clouds its agent reaches as itself: its agent tells Claude of `fctl

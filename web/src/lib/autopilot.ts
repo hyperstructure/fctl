@@ -49,7 +49,20 @@ export function handoffWords(tokens?: number | null): string {
 }
 
 /** What each power lets it do, in the order people see them. */
-export const POWERS: { power: G.AutopilotPower; label: string; line: string; workspace?: boolean }[] = [
+export const POWERS: {
+  power: G.AutopilotPower;
+  label: string;
+  line: string;
+  workspace?: boolean;
+  /** People choose it: a new autopilot goes without. */
+  chosen?: boolean;
+}[] = [
+  {
+    power: "others",
+    label: "Manage people's sessions",
+    line: "Those people start here, as its own: it hears as one ends its turn, asks or fails, and messages it to see its work merged. They stay theirs, on their Claude plans, and what they ask wins.",
+    chosen: true,
+  },
   {
     power: "merge",
     label: "Merge pull requests",
@@ -86,9 +99,9 @@ export const POWERS: { power: G.AutopilotPower; label: string; line: string; wor
 export const powerLabel = (p: G.AutopilotPower) =>
   POWERS.find((x) => x.power === p)?.label.toLowerCase() ?? p;
 
-/** The powers a new autopilot has unless people say otherwise: all its scope has. */
+/** The powers a new autopilot has unless people say otherwise: all its scope has, but those people choose. */
 export const defaultPowers = (scope: G.AutopilotScope): G.AutopilotPower[] =>
-  POWERS.filter((p) => scope === "workspace" || !p.workspace).map((p) => p.power);
+  POWERS.filter((p) => (scope === "workspace" || !p.workspace) && !p.chosen).map((p) => p.power);
 
 /** Its own session is at work. */
 export function atWork(a: Pick<G.Autopilot, "state" | "session">): boolean {
@@ -369,6 +382,17 @@ export function wakeText(w: G.AutopilotWake): string {
         const merges = w.merge_checks ?? 0;
         parts.push(
           merges === 1 ? "a merge's checks" : merges ? `${merges} merges' checks` : "its merges' checks",
+        );
+        break;
+      }
+      case "others": {
+        const others = w.others ?? [];
+        parts.push(
+          others.length === 1
+            ? `people's session #${others[0]?.number}`
+            : others.length
+              ? `${others.length} of people's sessions`
+              : "people's sessions",
         );
         break;
       }

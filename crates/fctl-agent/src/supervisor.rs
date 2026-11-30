@@ -2204,10 +2204,18 @@ impl Supervisor {
                     self.queue.push_back(d.clone());
                     return;
                 }
+                let told = self
+                    .config
+                    .as_ref()
+                    .is_some_and(|c| prompt::tells_of_autopilot(&c.spec));
                 let author = author.as_ref().map(|user| prompt::Author {
                     user,
                     called: author_called.as_deref(),
                     autopilot: autopilot.is_some(),
+                    autopilot_of: autopilot
+                        .as_ref()
+                        .filter(|_| !told)
+                        .map(|a| a.project_slug.as_str()),
                 });
                 self.send_turn(text, author, Some(&d.id), attachments).await;
             }
@@ -5984,6 +5992,7 @@ done
             user: &bob,
             called: None,
             autopilot: false,
+            autopilot_of: None,
         };
         next.send_turn("Please continue", Some(by), None, &[]).await;
         next.send_turn("And then this", None, None, &[]).await;

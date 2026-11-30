@@ -26,6 +26,7 @@ import {
   KeyRound,
   ListChecks,
   MessageCircleQuestion,
+  Network,
   NotebookPen,
   Pause,
   Pencil,
@@ -1364,12 +1365,14 @@ function SettingsDialog({
             return t != null && validWindow(t) ? t : undefined;
           })()
         : Number(handoff);
+  // What spends its owner's plan: managing people's sessions too wakes it for each of theirs.
   const costs =
     checkIn !== a.check_in_minutes ||
     crew !== a.crew_max ||
     model !== (a.model ?? "") ||
     effort !== (a.effort ?? "") ||
-    (handoffAt !== undefined && handoffAt !== (a.handoff_at ?? null));
+    (handoffAt !== undefined && handoffAt !== (a.handoff_at ?? null)) ||
+    (powers.includes("others") && !a.powers.includes("others"));
   const save = useMutation({
     mutationFn: () => {
       if (handoffAt === undefined)
@@ -2436,13 +2439,20 @@ function Rules({ a, project }: { a: G.Autopilot; project: G.Project }) {
           <UserRoundCheck className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />
           Starts and steers sessions,{" "}
           {a.powers.includes("merge") ? "which merge their pull requests" : "which leave merging to people"}
-          {a.powers.some((p) => p !== "merge") &&
+          {a.powers.some((p) => p !== "merge" && p !== "others") &&
             `; ${a.powers
-              .filter((p) => p !== "merge")
+              .filter((p) => p !== "merge" && p !== "others")
               .map((p) => POWERS.find((x) => x.power === p)?.label.toLowerCase())
               .filter(Boolean)
               .join(", ")}`}
         </li>
+        {a.powers.includes("others") && (
+          <li className="flex gap-2">
+            <Network className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />
+            Manages the sessions people start in{" "}
+            {a.scope === "workspace" ? "the workspace's projects" : "the project"} too
+          </li>
+        )}
         {a.scope === "workspace" && (
           <li className="flex gap-2">
             <FolderPlus className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />

@@ -76,6 +76,14 @@ pub enum AutopilotPower {
     Schedules,
     /// Create projects in its workspace: a workspace's autopilot only.
     Projects,
+    /// Manage the sessions people start in its places as it does its own:
+    /// fctl wakes it as one ends a turn, asks something or fails, its brief
+    /// and wakes say what each said and what people wrote to it, and it
+    /// messages them, and resumes one that failed, to see their work
+    /// merged and shipped. They stay their people's, on their Claude
+    /// subscriptions: it never interrupts, stops or changes one, and its
+    /// people's word wins over its own. Off unless people choose it.
+    Others,
     /// A power a newer control plane gives, which this version doesn't
     /// know.
     #[serde(other)]
@@ -84,13 +92,14 @@ pub enum AutopilotPower {
 
 impl AutopilotPower {
     /// The powers there are, in the order people see them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Merge,
         Self::Settings,
         Self::Secrets,
         Self::Repos,
         Self::Schedules,
         Self::Projects,
+        Self::Others,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -101,6 +110,7 @@ impl AutopilotPower {
             Self::Repos => "repos",
             Self::Schedules => "schedules",
             Self::Projects => "projects",
+            Self::Others => "others",
             Self::Other => "other",
         }
     }
@@ -310,6 +320,10 @@ pub enum AutopilotWakeReason {
     /// The checks of a commit on the base branch that holds a pull request
     /// of its sessions' that merged all ended, passed or not.
     MergeChecks,
+    /// One of the sessions people started that it manages
+    /// ([`AutopilotPower::Others`]) finished a turn, asks something or
+    /// failed.
+    Others,
     /// A reason a newer control plane gives.
     #[serde(other)]
     Other,
@@ -330,6 +344,7 @@ impl AutopilotWakeReason {
             Self::Moved => "moved",
             Self::Fresh => "fresh",
             Self::MergeChecks => "merge_checks",
+            Self::Others => "others",
             Self::Other => "other",
         }
     }
@@ -348,6 +363,7 @@ impl AutopilotWakeReason {
             Self::Moved,
             Self::Fresh,
             Self::MergeChecks,
+            Self::Others,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -701,6 +717,13 @@ pub struct AutopilotWake {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub merge_checks: u32,
+    /// The sessions people started that it manages
+    /// ([`AutopilotPower::Others`]) that finished a turn, ask something or
+    /// failed since it last woke. Absent when none, and from control
+    /// planes before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SessionRef>>", optional))]
+    pub others: Vec<SessionRef>,
 }
 
 fn is_zero(n: &u32) -> bool {
