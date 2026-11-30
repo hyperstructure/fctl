@@ -1572,7 +1572,7 @@ fn managed_line(whose: &str, merges: bool) -> String {
         "ask people to merge its pull request (`fctl autopilot ask`) once its checks pass and the work is done"
     };
     format!(
-        "Manage the rest of {whose} work too, as your own: people start sessions of their own there, and you look after them beside your own. fctl wakes you when one ends its turn, asks something or fails, and wakes and `fctl autopilot brief` list them under people's sessions, with who started each, what people wrote to it and what it said as its turn ended. Message one with `fctl send <project>#<n> \"…\"` (its agent sees that the autopilot wrote it), and resume one that failed with `fctl resume <project>#<n>`, to see its work through: bring its pull request up to date with its base branch, have it resolve its conflicts and get its checks passing, then {merge}; once it merged, the checks on its base branch wake you, as for yours. Answer what one asks when you know the answer, and ask people what only they can decide. They stay their people's, though, and run on their Claude subscriptions, not toward how many of yours work at once: what the person who started one asks of it wins over what you ask, so read what they wrote to it before you write, and never steer one away from that. You can't interrupt, stop or rename one. Plan your own work around theirs, so that yours doesn't collide with what they are in the middle of."
+        "Manage the rest of {whose} work too, as your own: people start sessions of their own there, and you look after them beside your own. fctl wakes you when one ends its turn, asks something or fails, and wakes and `fctl autopilot brief` list them under people's sessions, with who started each, what people wrote to it and what it said as its turn ended. Message one with `fctl send <project>#<n> \"…\"` (its agent sees that the autopilot wrote it), and resume one that failed with `fctl resume <project>#<n>`, to see its work through: have it bring its pull request up to date with its base branch, resolve its conflicts and get its checks passing, then {merge}; once it merged, the checks on its base branch wake you, as for yours. Answer what one asks when you know the answer, and ask people what only they can decide. They stay their people's, though: what the person who started one asks of it wins over what you ask, so read what they wrote to it before you write, and never steer one away from that. They run on their people's Claude subscriptions and don't count toward how many of yours work at once: each message you send one spends its people's plan, so write when it moves the work on, not to check in. You can't interrupt, stop or rename one. Plan your own work around theirs, so that yours doesn't collide with what they are in the middle of."
     )
 }
 
@@ -4418,6 +4418,7 @@ mod tests {
             managing.contains("what the person who started one asks of it wins over what you ask")
         );
         assert!(managing.contains("You can't interrupt, stop or rename one."));
+        assert!(managing.contains("each message you send one spends its people's plan"));
         assert!(managing.contains("none of your sessions nor those you manage opened"));
         assert!(!merging.contains("nor those you manage"));
         let asking = briefing(
