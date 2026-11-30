@@ -912,7 +912,16 @@ pub async fn resume(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Res
     // own, its people's, as a message to it would.
     let theirs = ctx.autopilot().is_some() && a.row.autopilot_role.is_none();
     let credential_id = match (theirs, a.row.credential_id.clone()) {
-        (true, Some(id)) => id,
+        // Only while its person may still run it there: otherwise it
+        // would fail again at once, which wakes the autopilot to resume it.
+        (true, Some(id)) => {
+            if !crate::spec::credential_serves(&ctx.db, &id, &a.row.id).await? {
+                return Err(conflict(
+                    "The person whose Claude connection this session ran on can no longer run it: its people resume it.",
+                ));
+            }
+            id
+        }
         (true, None) => {
             return Err(conflict(
                 "This session has no Claude connection to carry on with: its people resume it.",

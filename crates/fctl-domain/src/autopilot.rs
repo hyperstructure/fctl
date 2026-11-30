@@ -887,16 +887,19 @@ pub fn stopped_waiting_for_background(reason: Option<&str>) -> bool {
 /// Whether a session stopped (or stops) because a person stopped it, or
 /// fctl did as its people lost what runs it (their Claude connection,
 /// their place in the workspace), as its status and reason say: fctl-agent
-/// says "Stopped" for those (`StopReason::User`) and FleetObject
-/// "Stopping", "Stopped" or "Stopped before it started", unlike a stop
-/// after its idle timeout, for a runner's drain or once its background
-/// work ran out of time. An autopilot that manages a session people
-/// started leaves such a one to them: a message would start it again.
+/// says "Stopped" for those (`StopReason::User`), FleetObject "Stopping",
+/// "Stopped" or "Stopped before it started", and the host "Stopped
+/// (forced)" for an agent that didn't stop in time, unlike a stop after
+/// its idle timeout, for a runner's drain or once its background work ran
+/// out of time. A forced stop may end one of those too: it counts as
+/// people's, as leaving a session alone is the safe side. An autopilot
+/// that manages a session people started leaves such a one to them: a
+/// message would start it again.
 pub fn stopped_by_people(status: SessionStatus, reason: Option<&str>) -> bool {
     matches!(status, SessionStatus::Stopping | SessionStatus::Stopped)
         && matches!(
             reason,
-            Some("Stopped" | "Stopping" | "Stopped before it started")
+            Some("Stopped" | "Stopping" | "Stopped before it started" | "Stopped (forced)")
         )
 }
 
@@ -5817,6 +5820,8 @@ mod tests {
             Stopped,
             Some("Stopped before it started")
         ));
+        // An agent that didn't stop in time, which the host stopped.
+        assert!(stopped_by_people(Stopped, Some("Stopped (forced)")));
         assert!(!stopped_by_people(
             Stopped,
             Some("Stopped after being idle")
