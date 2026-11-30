@@ -740,13 +740,35 @@ fn people(spec: &SessionSpec) -> String {
             "- fctl started this session for {name}, as whom you act.{call} People's messages, {name}'s too, begin with {names}; fctl's, such as your wakes, don't.\n"
         );
     }
-    if called.is_none() {
-        return "- Messages from people other than the session's starter begin with their name.\n"
-            .to_owned();
+    let mut s = if called.is_none() {
+        "- Messages from people other than the session's starter begin with their name.\n"
+            .to_owned()
+    } else {
+        format!(
+            "- {name} started this session.{call} Messages from other people begin with their name and what to call them.\n"
+        )
+    };
+    if let Some(a) = &spec.managed_by {
+        s.push_str(&format!(
+            "- The autopilot of {} ({}) manages this session beside {name}: it reads what you say as your turn ends, and may write to you to help get your work merged and shipped. Its messages begin with \"The autopilot wrote:\". Where it asks something other than {name} did, do as {name} asks.\n",
+            a.project_slug,
+            AUTOPILOT_IS
+        ));
     }
-    format!(
-        "- {name} started this session.{call} Messages from other people begin with their name and what to call them.\n"
-    )
+    s
+}
+
+/// What an autopilot is, for the agents of sessions people started that
+/// one manages, whose project may not be its only one.
+const AUTOPILOT_IS: &str =
+    "an agent that runs work on its own for the project's people, an experimental feature of fctl";
+
+/// Whether the session's system prompt tells Claude of an autopilot whose
+/// messages reach it ([`people`]): its own session's, one it started, or
+/// one people started that it manages. Otherwise each of its messages
+/// says what it is ([`user_turn`]).
+pub fn tells_of_autopilot(spec: &SessionSpec) -> bool {
+    spec.autopilot.is_some() || spec.crew_of.is_some() || spec.managed_by.is_some()
 }
 
 /// The person whose messages Claude gets without their name: the
@@ -1197,6 +1219,10 @@ pub struct Author<'a> {
     /// The session's autopilot wrote it, as `user`, its owner
     /// (`DeliveryKind::Message::autopilot`).
     pub autopilot: bool,
+    /// The autopilot's home project, by slug, where the session's system
+    /// prompt doesn't tell of it ([`tells_of_autopilot`]): one people
+    /// started before an autopilot managed it. Its message says what it is.
+    pub autopilot_of: Option<&'a str>,
 }
 
 /// A user turn as Claude sees it: messages from people other than
@@ -1204,6 +1230,13 @@ pub struct Author<'a> {
 /// autopilot's say it wrote them.
 pub fn user_turn(text: &str, author: Option<Author<'_>>, starter: Option<&UserRef>) -> String {
     match author {
+        Some(Author {
+            autopilot: true,
+            autopilot_of: Some(slug),
+            ..
+        }) => format!(
+            "The autopilot of {slug} ({AUTOPILOT_IS}, which manages this session beside its people, whose word wins over its own) wrote:\n\n{text}"
+        ),
         Some(a) if a.autopilot => format!("The autopilot wrote:\n\n{text}"),
         Some(a) if starter.is_none_or(|s| s.id != a.user.id) => {
             let name = &a.user.name;
@@ -1299,6 +1332,7 @@ mod tests {
             tickets: None,
             autopilot: None,
             crew_of: None,
+            managed_by: None,
             id_tokens: None,
             snapshot: None,
         }
@@ -2374,6 +2408,7 @@ mod tests {
                 user,
                 called,
                 autopilot: false,
+                autopilot_of: None,
             })
         };
         assert_eq!(user_turn("hi", by(&ada, None), Some(&ada)), "hi");
@@ -2447,6 +2482,7 @@ mod tests {
                 user: &carl,
                 called: Some("Carl Oscar"),
                 autopilot,
+                autopilot_of: None,
             })
         };
         assert_eq!(
@@ -2488,6 +2524,59 @@ mod tests {
         );
         // Other sessions leave their starter's messages unnamed.
         assert_eq!(unnamed(&spec()).map(|u| u.name.as_str()), Some("Ada"));
+        assert!(tells_of_autopilot(&crew) && tells_of_autopilot(&own));
+        assert!(!tells_of_autopilot(&spec()));
+    }
+
+    #[test]
+    fn a_session_an_autopilot_manages_hears_of_it_and_whose_word_wins() {
+        let ada = spec().author;
+        let carl = UserRef {
+            id: UserId("usr_3".into()),
+            name: "Carl Oscar Aaro".into(),
+            avatar_url: None,
+        };
+        let mut managed = spec();
+        managed.author_called = Some("Ada".into());
+        managed.managed_by = Some(fctl_proto::autopilot::AutopilotAuthor {
+            project_id: ProjectId("prj_1".into()),
+            project_slug: "spaghetti".into(),
+        });
+        let text = system_prompt(&managed, "/work", &paths(), None, None, false, false, false);
+        assert!(text.contains(
+            "- Ada started this session. Call them Ada when you write to them or about them. Messages from other people begin with their name and what to call them.\n- The autopilot of spaghetti (an agent that runs work on its own for the project's people, an experimental feature of fctl) manages this session beside Ada: it reads what you say as your turn ends, and may write to you to help get your work merged and shipped. Its messages begin with \"The autopilot wrote:\". Where it asks something other than Ada did, do as Ada asks.\n"
+        ), "{text}");
+        assert!(tells_of_autopilot(&managed));
+        // Its starter's own messages stay unnamed; the autopilot writes as
+        // its owner, whom its messages don't name.
+        assert_eq!(
+            unnamed(&managed).map(|u| u.id.0.as_str()),
+            Some(ada.id.0.as_str())
+        );
+        let by = |autopilot_of| {
+            Some(Author {
+                user: &carl,
+                called: Some("Carl Oscar"),
+                autopilot: true,
+                autopilot_of,
+            })
+        };
+        assert_eq!(
+            user_turn("Rebase on main", by(None), unnamed(&managed)),
+            "The autopilot wrote:\n\nRebase on main"
+        );
+        // A session whose prompt doesn't tell of it (it started before the
+        // autopilot managed it): the message says what it is.
+        assert_eq!(
+            user_turn("Rebase on main", by(Some("spaghetti")), unnamed(&spec())),
+            "The autopilot of spaghetti (an agent that runs work on its own for the project's people, an experimental feature of fctl, which manages this session beside its people, whose word wins over its own) wrote:\n\nRebase on main"
+        );
+        // Without a name to call the starter by.
+        managed.author_called = None;
+        let text = system_prompt(&managed, "/work", &paths(), None, None, false, false, false);
+        assert!(text.contains(
+            "- Messages from people other than the session's starter begin with their name.\n- The autopilot of spaghetti"
+        ), "{text}");
     }
 
     #[test]

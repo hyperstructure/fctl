@@ -96,7 +96,9 @@ agent that manages a project needs most of the API besides.
   brief lists people's sessions at work and those with a pull request
   open, and it asks people whether to help get one merged once it looks
   ready or stuck; with their yes, a session of its own brings it up to
-  date and merges it.
+  date and merges it. Since [ADR 0105](0105-autopilots-manage-the-sessions-people-start-once-people-let-them.md),
+  people may let it manage those sessions as its own: it hears from
+  them, and writes to them, while their people's word wins.
 - **People steer and answer it without it waiting.** Notes stay with it
   until removed, and a newer note wins; its direction is theirs to change.
   It asks a question with answers to click and Markdown that helps answer

@@ -33,4 +33,11 @@ direction: boolean,
  * base branch ended for since it last woke. Absent when none, and
  * from control planes before it.
  */
-merge_checks?: number, };
+merge_checks?: number, 
+/**
+ * The sessions people started that it manages
+ * ([`AutopilotPower::Others`]) that finished a turn, ask something or
+ * failed since it last woke. Absent when none, and from control
+ * planes before it.
+ */
+others?: Array<SessionRef>, };

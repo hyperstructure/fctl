@@ -697,7 +697,9 @@ send it no files: what one makes for another goes on its branch.
 
 It never manages people, roles, shares, tokens, runners, GitHub accounts or
 the workspace's settings, deletes projects, or replaces the secrets people
-set, and steers only the sessions it started. At most as many of those work
+set, and steers only the sessions it started, but for messaging and
+resuming those people start that it manages (below). At most as many of
+its own work
 at once as people allow: those queued, starting, working, paused on a
 usage limit or still stopping count, as does one it just messaged, and
 those that ended their turn, stopped or failed don't, nor does one that
@@ -732,6 +734,18 @@ checks. Once one looks ready or stuck, it asks people whether to help get
 it merged, and with their yes starts a session of its own to bring the
 pull request up to date and merge it, so that it doesn't fall behind what
 its own sessions merge.
+
+Where people give it the power to manage them (`--powers …,others`), it
+manages those sessions as its own instead: fctl wakes it as one ends its
+turn, asks something or fails, its wakes and brief list them with who
+started each, what each said and what people wrote to it, and it messages
+them (`fctl send crm#9 "…"`) and resumes one that failed, to see each
+pull request up to date, passing, merged and shipped. They stay their
+people's: they run on their Claude subscriptions, don't count toward how
+many of its own work at once, and it can't interrupt, stop or rename one.
+Their agents hear that the autopilot manages the session beside its
+starter, whose word wins over the autopilot's, and its messages begin
+with `The autopilot wrote:`.
 
 A fresh session takes its place after 12 hours, or once its context holds
 as many tokens as people chose (`fctl autopilot set --handoff-at 250k`),

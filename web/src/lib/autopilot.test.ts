@@ -217,6 +217,13 @@ describe("what woke it", () => {
       "Woke for its sessions and 2 merges' checks",
     );
     expect(wakeText(wake({ reasons: ["merge_checks"] }))).toBe("its merges' checks");
+    // The sessions people started that it manages.
+    expect(
+      wokeLine(
+        wake({ reasons: ["crew", "others"], others: [{ id: "ses_8", number: 38, title: "Wishlists" }] }),
+      ),
+    ).toBe("Woke for its sessions and people's session #38");
+    expect(wakeText(wake({ reasons: ["others"] }))).toBe("people's sessions");
   });
 
   it("says a start or a resume alone as its log does", () => {
@@ -299,6 +306,8 @@ describe("how people set it up", () => {
   it("offers a workspace's autopilot projects too", () => {
     expect(defaultPowers("project")).toEqual(["merge", "settings", "secrets", "repos", "schedules"]);
     expect(defaultPowers("workspace")).toContain("projects");
+    // Managing people's sessions is people's to choose.
+    expect(defaultPowers("workspace")).not.toContain("others");
   });
 
   it("offers a few sizes for a fresh session to take over at, and takes others", () => {

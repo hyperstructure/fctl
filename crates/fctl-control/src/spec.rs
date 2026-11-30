@@ -552,9 +552,27 @@ pub async fn build(
                 project_id: a.project_id,
                 project_slug: a.project_slug,
             }),
+        // One people started that an autopilot manages now: its agent
+        // hears of the autopilot, whose messages reach it beside theirs.
+        managed_by: match row.autopilot_id {
+            Some(_) => None,
+            None => managed_by(db, &row.id).await?,
+        },
         id_tokens,
         snapshot,
     })
+}
+
+/// The autopilot that manages session `id`, which people started, for its
+/// spec (`SessionSpec::managed_by`): its home project, by id and slug.
+async fn managed_by(db: &D1Database, id: &str) -> AppResult<Option<AutopilotAuthor>> {
+    let Some(home) = crate::autopilots::manager(db, id).await? else {
+        return Ok(None);
+    };
+    Ok(project_row(db, &home).await?.map(|p| AutopilotAuthor {
+        project_id: fctl_proto::ProjectId(p.id),
+        project_slug: p.slug,
+    }))
 }
 
 /// A review agent's spec (`crate::reviews`): the reviewed repository is
@@ -756,6 +774,7 @@ async fn review_spec(
         tickets: None,
         autopilot: None,
         crew_of: None,
+        managed_by: None,
         // What it reviews could steer what runs in its sandbox.
         id_tokens: None,
         snapshot: None,

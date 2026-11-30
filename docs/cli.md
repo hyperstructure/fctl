@@ -866,6 +866,7 @@ fctl autopilot log -p crm --limit 100
 fctl autopilot files -p crm                    # the files it keeps for its next sessions, marking those its plan doesn't name; get NAME prints one
 fctl autopilot set -p crm --check-in 2h --direction-file direction.md   # how it works, or its direction
 fctl autopilot set -p crm --handoff-at 250k    # a fresh session takes over once its own holds 250K tokens of context (never: only after 12 hours)
+fctl autopilot set -p crm --powers merge,settings,others   # it manages the sessions people start in crm too
 fctl autopilot wake -p crm                     # now, with what's new
 fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works)
 fctl autopilot pause -p crm --reason "Launch week"
@@ -883,8 +884,14 @@ turn, asks something or fails, and when people steer or answer it.
 `merge` (its sessions merge their own pull requests once checks pass and
 the work is done, as far as the repository's rules let them),
 `settings`, `secrets` (those it makes itself, never those people set),
-`repos`, `schedules`, and for a workspace's autopilot `projects`; `all`
-(every power its scope has) or `none`. Changing how much it works,
+`repos`, `schedules`, for a workspace's autopilot `projects`, and
+`others`: it manages the sessions people start in its places as its own
+(fctl wakes it as one ends a turn, asks something or fails, and it
+messages them and resumes one that failed, to see their work merged and
+shipped, but never interrupts or stops one; they run on their people's
+Claude subscriptions, and what their people ask of them wins); `all`
+(every power its scope has but `others`, which people name) or `none`.
+Changing how much it works, giving it `others`,
 resuming it or `--mine` runs it on your subscription from then on, unless
 its owner keeps it on theirs with `--keep-owner on`: then only `--mine`
 does, or a change once they can no longer run it. Keep it only in a
@@ -898,7 +905,7 @@ project, the default for `-p`): `fctl run`, `fctl sessions`, `fctl show`,
 `fctl logs`, `fctl send`, `fctl files`, `fctl stop`, `fctl projects set`,
 `fctl projects secrets`, `fctl projects repos`, `fctl schedules` and `fctl
 projects create`, as far as its powers go. It attaches files to the
-sessions it starts and those it started (`fctl run --attach`, `fctl send
+sessions it starts and those it steers (`fctl run --attach`, `fctl send
 --attach`): one people sent it, one it made, or one sent in another of its
 sessions, which `fctl files get` downloads. `fctl run` returns at once
 there; fctl wakes it when its sessions move on (a turn that ends, a
