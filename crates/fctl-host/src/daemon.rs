@@ -244,6 +244,8 @@ const DISK_EVERY: Duration = Duration::from_secs(30);
 /// [`DISK_EVERY`].
 const DISK_LOW_EVERY: Duration = Duration::from_secs(5);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(15);
+/// How often a host of microVMs looks for news of them between heartbeats.
+const MICROVMS_EVERY: Duration = Duration::from_secs(2);
 /// How often the host probes its drivers while the one it uses isn't ready.
 const NOT_READY_EVERY: Duration = Duration::from_secs(30);
 /// How often the host probes the driver it uses alone while it is ready,
@@ -1532,6 +1534,20 @@ impl Daemon {
             .unwrap_or(self.ctx.cfg.capacity)
     }
 
+    /// Whether a host of microVMs has news for the control plane: its
+    /// microVMs changed, or whether its driver is ready did (its settings
+    /// came, its image is ready), which it probes again then.
+    async fn microvms_changed(&mut self) -> bool {
+        let Some(d) = self.ctx.driver.lambda() else {
+            return false;
+        };
+        let info = d.probe().await;
+        if !self.ctx.drivers().contains(&info) {
+            self.ctx.recheck_driver().await;
+        }
+        d.version() != self.microvms_said || self.ctx.drivers_differ(&self.drivers_said)
+    }
+
     /// The hello for a new connection. Heartbeats that waited for one go:
     /// the hello says their sessions and drivers as they are now, and one
     /// sent after it would say older ones, which the control plane would
@@ -1662,6 +1678,9 @@ impl Daemon {
         ws::send_json(&mut sink, &HostToFleet::Hello(Box::new(hello))).await?;
         let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
         heartbeat.tick().await;
+        // A host of microVMs says how they are within seconds of a change.
+        let mut microvms = tokio::time::interval(MICROVMS_EVERY);
+        microvms.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             // The drivers changed since the control plane last heard of
             // them: it hears now, rather than at the next beat, since it
@@ -1700,6 +1719,13 @@ impl Daemon {
                     let hb = self.heartbeat();
                     self.outbox.push_back(HostToFleet::Heartbeat(hb));
                     self.check_idle();
+                }
+                _ = microvms.tick(), if self.ctx.driver.lambda().is_some() => {
+                    if self.microvms_changed().await {
+                        let hb = self.heartbeat();
+                        self.outbox.push_back(HostToFleet::Heartbeat(hb));
+                        heartbeat.reset();
+                    }
                 }
                 _ = &mut *shutdown, if self.may_stop() => {
                     tracing::info!("shutting down; sessions keep running in their sandboxes");

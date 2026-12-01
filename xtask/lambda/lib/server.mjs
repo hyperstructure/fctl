@@ -16,9 +16,10 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, cpSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const VERSION = "2025-09-09";
@@ -71,6 +72,42 @@ function callHook(port, name, body = {}) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Every process of a microVM: those of the session `microvm-serve` leads, and what descends from
+ * it, as a real microVM's suspend and terminate take all of them.
+ */
+function processesOf(leader) {
+  const procs = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const [, ppid, pgrp, session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      procs.push({ pid: Number(name), ppid: Number(ppid), pgrp: Number(pgrp), session: Number(session) });
+    } catch {}
+  }
+  const mine = new Set([leader]);
+  for (const p of procs) if (p.session === leader || p.pgrp === leader) mine.add(p.pid);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const p of procs)
+      if (mine.has(p.ppid) && !mine.has(p.pid)) {
+        mine.add(p.pid);
+        grew = true;
+      }
+  }
+  return [...mine];
+}
+
+/** Sends `signal` to every process of the microVM `microvm-serve` (`leader`) runs. */
+function signalAll(leader, signal) {
+  for (const pid of processesOf(leader)) {
+    try {
+      process.kill(pid, signal);
+    } catch {}
+  }
+}
 
 /**
  * The stand-in: `{ server, vms, close }`. `agent` is the fctl-agent the
@@ -128,7 +165,8 @@ export function createStandin({ agent, claude, state, lifetime }) {
     }
     const id = `mvm-${randomUUID()}`;
     const [servePort, hooksPort, endpointPort] = await Promise.all([freePort(), freePort(), freePort()]);
-    const home = join(state, "vms", id, "home");
+    // Short, as /home/agent is: a unix socket's path is about 100 bytes at most.
+    const home = join(tmpdir(), `fctl-mvm-${id.slice(4, 12)}`, "home");
     mkdirSync(join(home, ".fctl", "bin"), { recursive: true });
     // The image's fctl-agent, where a host that runs nothing as root
     // starts it from, and its Claude Code, where the sandbox image has it.
@@ -217,9 +255,7 @@ export function createStandin({ agent, claude, state, lifetime }) {
     if (vm.state !== "RUNNING") throw conflict(`${vm.id} is ${vm.state}`);
     vm.state = "SUSPENDING";
     await callHook(vm.hooksPort, "suspend");
-    try {
-      process.kill(-vm.child.pid, "SIGSTOP");
-    } catch {}
+    signalAll(vm.child.pid, "SIGSTOP");
     vm.state = "SUSPENDED";
     vm.suspendedAt = Date.now();
     const after = vm.request.idlePolicy?.suspendedDurationSeconds;
@@ -236,9 +272,7 @@ export function createStandin({ agent, claude, state, lifetime }) {
     if (vm.state === "RUNNING") return;
     if (vm.state !== "SUSPENDED") throw conflict(`${vm.id} is ${vm.state}`);
     clearTimeout(vm.suspendTimer);
-    try {
-      process.kill(-vm.child.pid, "SIGCONT");
-    } catch {}
+    signalAll(vm.child.pid, "SIGCONT");
     await callHook(vm.hooksPort, "resume");
     vm.state = "RUNNING";
     vm.suspendedAt = null;
@@ -252,10 +286,8 @@ export function createStandin({ agent, claude, state, lifetime }) {
     clearTimeout(vm.lifetimer);
     const pid = vm.child?.pid;
     const kill = () => {
-      try {
-        process.kill(-pid, "SIGCONT");
-        process.kill(-pid, "SIGKILL");
-      } catch {}
+      if (!pid) return;
+      signalAll(pid, "SIGKILL");
     };
     // A suspended one doesn't answer its hook.
     (vm.suspendedAt ? Promise.resolve() : callHook(vm.hooksPort, "terminate")).then(() => {
@@ -264,7 +296,7 @@ export function createStandin({ agent, claude, state, lifetime }) {
       vm.state = "TERMINATED";
       vm.reason = reason;
       vm.terminatedAt = Date.now();
-      rmSync(join(state, "vms", vm.id), { recursive: true, force: true });
+      rmSync(join(vm.home, ".."), { recursive: true, force: true });
       log(`${vm.id} terminated: ${reason}`);
     });
   }
@@ -444,10 +476,8 @@ export function createStandin({ agent, claude, state, lifetime }) {
 
   const close = () => {
     for (const vm of vms.values()) {
-      try {
-        process.kill(-vm.child.pid, "SIGCONT");
-        process.kill(-vm.child.pid, "SIGKILL");
-      } catch {}
+      if (vm.child?.pid) signalAll(vm.child.pid, "SIGKILL");
+      rmSync(join(vm.home, ".."), { recursive: true, force: true });
       vm.endpoint?.closeAllConnections();
       vm.endpoint?.close();
     }
