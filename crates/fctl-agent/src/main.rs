@@ -5,6 +5,9 @@
 //! - `fctl-agent attach` connects stdin/stdout to it (the host's channel).
 //! - As PID 1 it is a Firecracker microVM's init, and `vm-serve` runs what
 //!   the host asks there (src/vm).
+//! - `fctl-agent microvm-serve` is an AWS Lambda microVM's program, from its
+//!   image: it answers Lambda's lifecycle hooks and runs what the host asks
+//!   over WebSockets through the microVM's endpoint (src/microvm).
 //! - `fctl-agent run-as` runs a program as another user, for `vm-serve` and
 //!   for a supervisor that runs as root.
 //! - `fctl-agent share`, on a Firecracker host, serves a project's package
@@ -31,6 +34,8 @@ mod link;
 mod local;
 #[cfg(target_os = "linux")]
 mod metadata;
+#[cfg(target_os = "linux")]
+mod microvm;
 #[cfg(target_os = "linux")]
 mod net_filter;
 #[cfg(target_os = "linux")]
@@ -106,6 +111,20 @@ enum Command {
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
     VmServe,
+    /// Answer an AWS Lambda microVM's lifecycle hooks and run what the host
+    /// asks there, from the image's CMD.
+    #[cfg(target_os = "linux")]
+    MicrovmServe {
+        /// Where the host's WebSockets come, through the microVM's endpoint.
+        #[arg(long, default_value = "0.0.0.0:8080")]
+        listen: std::net::SocketAddr,
+        /// Where Lambda calls the lifecycle hooks.
+        #[arg(long, default_value = "0.0.0.0:9000")]
+        hooks: std::net::SocketAddr,
+        /// The user the image's sessions run as.
+        #[arg(long, env = "FCTL_SANDBOX_USER", default_value = "agent")]
+        user: String,
+    },
     /// Serve a directory to a Firecracker VM over 9P, on the unix socket
     /// where Firecracker connects the VM's vsock port (on the host).
     #[cfg(target_os = "linux")]
@@ -227,6 +246,27 @@ fn main() -> anyhow::Result<()> {
                 .with_writer(std::io::stderr)
                 .init();
             runtime()?.block_on(vm::serve())
+        }
+        #[cfg(target_os = "linux")]
+        Command::MicrovmServe {
+            listen,
+            hooks,
+            user,
+        } => {
+            // To the microVM's output, which Lambda keeps in CloudWatch Logs.
+            tracing_subscriber::fmt()
+                .with_env_filter(
+                    tracing_subscriber::EnvFilter::try_from_env("FCTL_LOG")
+                        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                )
+                .with_ansi(false)
+                .with_writer(std::io::stderr)
+                .init();
+            runtime()?.block_on(microvm::serve(microvm::Options {
+                listen,
+                hooks,
+                user,
+            }))
         }
         #[cfg(target_os = "linux")]
         Command::Share { dir, socket } => {

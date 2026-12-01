@@ -59,6 +59,14 @@ pub struct HostSessionReport {
     pub status: SessionStatus,
     /// The last event sequence number the agent produced.
     pub agent_seq: u64,
+    /// Since when its sandbox has been suspended, a microVM its host
+    /// suspended as the session waited with nothing running
+    /// ([`crate::microvm`]): it costs no compute, and the host lets it go
+    /// to make room for a new session. Absent while it runs, and from
+    /// other hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub suspended_since: Option<Millis>,
 }
 
 #[skip_serializing_none]
@@ -119,6 +127,9 @@ pub struct HostHello {
     /// each is. Absent where they go to the control plane, and from older
     /// hosts.
     pub snapshot_store: Option<SnapshotStore>,
+    /// How its microVMs are, for a host of the `lambda` driver
+    /// ([`crate::microvm`]). Absent from other hosts.
+    pub microvms: Option<crate::microvm::MicrovmReport>,
 }
 
 /// A bucket of an organization's own that a host keeps its sessions'
@@ -178,6 +189,14 @@ pub struct HostHeartbeat {
     /// Its snapshots' bucket, as in its hello ([`HostHello::snapshot_store`]),
     /// when what it says changed: an upload failed, or worked again.
     pub snapshot_store: Option<SnapshotStore>,
+    /// How many sessions it runs at once, as in its hello
+    /// ([`HostHello::capacity`]), when that changed since it last said: a
+    /// host of the `lambda` driver runs as many as its runner's settings
+    /// allow microVMs. Absent when it didn't, and from older hosts.
+    pub capacity: Option<u32>,
+    /// Its microVMs, as in its hello ([`HostHello::microvms`]), with every
+    /// one of them, when they changed since it last said.
+    pub microvms: Option<crate::microvm::MicrovmReport>,
 }
 
 /// How short of room a runner is on the disk where its sandboxes are
@@ -821,6 +840,15 @@ pub enum FleetToHost {
     ClaudeLoginCancel {
         job_id: LoginJobId,
     },
+    /// The settings of the runner's microVMs, to a host that announces
+    /// [`crate::microvm::FEATURE_MICROVMS`]: after its welcome, and
+    /// whenever the people who manage the runner change them. Absent while
+    /// nobody has set them, when the host runs no microVMs.
+    Microvms {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        settings: Option<crate::microvm::MicrovmSettings>,
+    },
     Ping,
 }
 
@@ -849,6 +877,35 @@ mod tests {
             "git_author": { "name": "bot", "email": "bot@example.com" },
             "co_authors": [], "web_url": "https://fctl.test/s/ses_1", "idle_timeout_secs": 60
         })
+    }
+
+    #[test]
+    fn microvm_hosts_say_their_microvms_in_fields_older_peers_ignore() -> serde_json::Result<()> {
+        // Older hosts say nothing of microVMs, nor of suspended sessions.
+        let beat: HostHeartbeat = serde_json::from_value(serde_json::json!({
+            "sessions": [{ "session_id": "ses_1", "status": "idle", "agent_seq": 4 }]
+        }))?;
+        assert_eq!(beat.microvms, None);
+        assert_eq!(beat.capacity, None);
+        assert_eq!(beat.sessions[0].suspended_since, None);
+        let json = serde_json::to_value(&beat)?;
+        assert!(json.get("microvms").is_none() && json.get("capacity").is_none());
+        assert!(json["sessions"][0].get("suspended_since").is_none());
+        // A host of the lambda driver says which of its sessions are
+        // suspended, and how its microVMs are.
+        let report = HostSessionReport {
+            suspended_since: Some(1_000),
+            ..beat.sessions[0].clone()
+        };
+        assert_eq!(serde_json::to_value(&report)?["suspended_since"], 1_000);
+        // Settings travel to it in a message older hosts log and ignore.
+        let msg: FleetToHost = serde_json::from_value(serde_json::json!({ "type": "microvms" }))?;
+        assert_eq!(msg, FleetToHost::Microvms { settings: None });
+        assert_eq!(
+            serde_json::to_string(&FleetToHost::Microvms { settings: None })?,
+            r#"{"type":"microvms"}"#
+        );
+        Ok(())
     }
 
     #[test]

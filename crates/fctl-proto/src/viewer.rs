@@ -67,6 +67,11 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sandbox_paused: Option<SandboxPaused>,
+    /// The connected runner suspended the session's sandbox, a microVM, as
+    /// it waited with nothing running: a message resumes it as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sandbox_suspended: Option<crate::microvm::SandboxSuspended>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,6 +118,10 @@ pub enum ViewerServer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         sandbox_paused: Option<SandboxPaused>,
+        /// As the snapshot's `sandbox_suspended`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        sandbox_suspended: Option<crate::microvm::SandboxSuspended>,
     },
     /// The outcome of a client command, matched by `client_id`.
     Result {
@@ -173,6 +182,7 @@ mod tests {
                 agent_unreachable: None,
                 disk: None,
                 sandbox_paused: None,
+                sandbox_suspended: None,
             }
         );
         // Nothing to say leaves the new fields out, for older clients.

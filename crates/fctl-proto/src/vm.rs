@@ -1,5 +1,7 @@
 //! Host ⇄ the init of a Firecracker microVM (`fctl-agent` as the VM's PID 1),
-//! over the VM's vsock.
+//! over the VM's vsock, and ⇄ `fctl-agent microvm-serve` in an AWS Lambda
+//! microVM, over WebSockets through the microVM's endpoint
+//! ([`crate::microvm`]), each carrying what a vsock connection would.
 //!
 //! Firecracker puts a VM's vsock on the host as a unix socket. The host
 //! connects to it, asks for [`PORT`] (`CONNECT 1024\n`, which Firecracker
@@ -203,6 +205,20 @@ pub struct Reply {
     /// The init's version of fctl (to `hello`).
     #[serde(default)]
     pub version: Option<String>,
+    /// In an AWS Lambda microVM (`fctl-agent microvm-serve`, to `hello`):
+    /// the user its sessions run as, its CPU architecture (`aarch64`,
+    /// `x86_64`), Lambda's id for it, and the runner and name its host
+    /// gave it as it ran it ([`crate::microvm::RunPayload`]).
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub arch: Option<String>,
+    #[serde(default)]
+    pub microvm: Option<String>,
+    #[serde(default)]
+    pub runner: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
     /// What unpacking wrote (its second reply): files and bytes.
     #[serde(default)]
     pub files: Option<u64>,

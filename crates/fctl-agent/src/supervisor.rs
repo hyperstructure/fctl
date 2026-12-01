@@ -29,7 +29,8 @@ use fctl_domain::models::ModelName;
 use fctl_domain::{files, published, validate};
 use fctl_proto::agent::{
     AUTOPILOT_ENV, AgentConfig, AgentHello, AgentToHost, FEATURE_AGENT_SNAPSHOTS,
-    FEATURE_CLAUDE_RELAY, HostToAgent, SESSION_SOCKET_ENV, SessionReply, SessionRequest,
+    FEATURE_CHECKPOINTS, FEATURE_CLAUDE_RELAY, HostToAgent, SESSION_SOCKET_ENV, SessionReply,
+    SessionRequest,
 };
 use fctl_proto::api::{AgentAnswer, AgentCall};
 use fctl_proto::event::{
@@ -266,6 +267,9 @@ pub struct Supervisor {
     stderr_budget: (Instant, u32),
     claude_credential: Option<ClaudeCredential>,
     exit_after: Option<Instant>,
+    /// Whether the host last heard that the session waits with nothing
+    /// running ([`AgentToHost::State`]'s `quiet`).
+    told_quiet: std::cell::Cell<Option<bool>>,
     /// The repositories' state reported last.
     last_git: Option<GitState>,
     /// The changed files' diffs sent last, which a host that attaches gets
@@ -399,6 +403,7 @@ impl Supervisor {
                 stderr_budget: (Instant::now(), 0),
                 claude_credential: None,
                 exit_after: None,
+                told_quiet: std::cell::Cell::new(None),
                 last_git: None,
                 last_diffs: None,
                 refresh: Refresh::default(),
@@ -454,6 +459,33 @@ impl Supervisor {
                     }
                 }
             }
+            self.tell_quiet();
+        }
+    }
+
+    /// The session's state, for the host: with whether it waits with
+    /// nothing running, which the host suspends a microVM after.
+    fn state_frame(&self) -> AgentToHost {
+        let quiet = self.quiet();
+        self.told_quiet.set(Some(quiet));
+        AgentToHost::State {
+            state: self.state.clone(),
+            quiet: Some(quiet),
+        }
+    }
+
+    /// Whether the session waits for a message with nothing running, and
+    /// isn't stopping: what its idle timeout counts from.
+    fn quiet(&self) -> bool {
+        self.config.is_some() && self.stopping.is_none() && self.nothing_runs()
+    }
+
+    /// Tells the host when the session starts or stops waiting with
+    /// nothing running, which a background task's end or Claude saying it
+    /// is done changes without a new status.
+    fn tell_quiet(&mut self) {
+        if self.host.is_some() && self.told_quiet.get() != Some(self.quiet()) {
+            self.send(&self.state_frame());
         }
     }
 
@@ -508,6 +540,7 @@ impl Supervisor {
                 FEATURE_ATTACHMENTS,
                 FEATURE_SETTINGS,
                 FEATURE_AGENT_SNAPSHOTS,
+                FEATURE_CHECKPOINTS,
             ]
             .into_iter()
             // Where the host's channels can come in.
@@ -554,6 +587,7 @@ impl Supervisor {
     async fn on_frame(&mut self, frame: HostToAgent) {
         match frame {
             HostToAgent::Ping => self.send(&AgentToHost::Pong),
+            HostToAgent::Checkpoint { id } => self.checkpoint(id).await,
             HostToAgent::SnapshotPart { id, n, data, last } => {
                 self.on_snapshot_part(&id, n, &data, last)
             }
@@ -593,9 +627,7 @@ impl Supervisor {
                     }
                     Err(e) => tracing::error!("journal replay failed: {e:#}"),
                 }
-                self.send(&AgentToHost::State {
-                    state: self.state.clone(),
-                });
+                self.send(&self.state_frame());
                 // The host passes on to the control plane those it
                 // hasn't sent over its uplink.
                 if let Some(files) = &self.last_diffs {
@@ -746,9 +778,7 @@ impl Supervisor {
             (false, _) => None,
         };
         self.flush();
-        self.send(&AgentToHost::State {
-            state: self.state.clone(),
-        });
+        self.send(&self.state_frame());
     }
 
     // ───────────────────────────── attachments ─────────────────────────────
@@ -1181,9 +1211,7 @@ impl Supervisor {
         self.persisted.description = self.state.description.clone();
         self.persist();
         self.flush();
-        self.send(&AgentToHost::State {
-            state: self.state.clone(),
-        });
+        self.send(&self.state_frame());
         Ok(SessionReply::Edited {
             id: spec.session_id.clone(),
             project_slug: spec.project.slug.clone(),
@@ -1531,18 +1559,14 @@ impl Supervisor {
                 if self.state.effort.as_ref() != Some(&effort) {
                     self.state.effort = Some(effort);
                     self.flush();
-                    self.send(&AgentToHost::State {
-                        state: self.state.clone(),
-                    });
+                    self.send(&self.state_frame());
                 }
             }
             Work::Context(window) => {
                 if self.state.context != Some(window) {
                     self.state.context = Some(window);
                     self.flush();
-                    self.send(&AgentToHost::State {
-                        state: self.state.clone(),
-                    });
+                    self.send(&self.state_frame());
                 }
             }
             Work::Settings {
@@ -1636,9 +1660,7 @@ impl Supervisor {
             ok: error.is_none(),
             error,
         });
-        self.send(&AgentToHost::State {
-            state: self.state.clone(),
-        });
+        self.send(&self.state_frame());
     }
 
     // ───────────────────────────── Claude ─────────────────────────────
@@ -2369,9 +2391,7 @@ impl Supervisor {
             let shown = self.model_name.init(m);
             if self.state.model.as_ref() != Some(&shown) {
                 self.state.model = Some(shown);
-                self.send(&AgentToHost::State {
-                    state: self.state.clone(),
-                });
+                self.send(&self.state_frame());
             }
         }
         let is_result = kind == ClaudeKind::Result;
@@ -3254,19 +3274,19 @@ impl Supervisor {
     /// Saves the session's snapshot, as the sandbox stops, and hands it to
     /// the host in parts: its conversation and the work not on GitHub.
     /// Saving what is too large, or failing, says so in the transcript.
-    async fn save_snapshot(&mut self) {
+    async fn save_snapshot(&mut self) -> SnapshotSent {
         let (Some(config), Some(paths)) = (self.config.clone(), self.paths.clone()) else {
-            return;
+            return SnapshotSent::None;
         };
         let Some(snap) = config.spec.snapshot.as_ref().filter(|s| s.save) else {
-            return;
+            return SnapshotSent::None;
         };
         // Claude never ran here: nothing of this run's to keep.
         if !self.persisted.claude_started {
-            return;
+            return SnapshotSent::None;
         }
         let Ok(key) = STANDARD.decode(snap.key.as_bytes()) else {
-            return;
+            return SnapshotSent::Failed("the session's snapshot key isn't base64".into());
         };
         // Where the session's user writes, as for a restore.
         let dir = self.user_state.join("snapshot");
@@ -3283,7 +3303,7 @@ impl Supervisor {
         )
         .await
         {
-            Ok(Some(saved)) => {
+            Ok(Some(mut saved)) => {
                 if !saved.failed.is_empty() {
                     let msg = format!(
                         "The session's snapshot left out the work in {}: a resume on another runner starts there from the branch.",
@@ -3291,18 +3311,41 @@ impl Supervisor {
                     );
                     self.notice(NoticeLevel::Warn, "snapshot_work_left_out", &msg, None);
                     self.flush();
+                    // The notice is the session's last event now: one the
+                    // snapshot is behind wouldn't be restored.
+                    saved.saved.agent_seq = self.journal.last_seq();
                 }
                 self.send_snapshot(saved);
+                SnapshotSent::Sent
             }
-            Ok(None) => {}
+            Ok(None) => SnapshotSent::None,
             Err(e) => {
                 let msg = format!(
                     "The session's snapshot wasn't saved: {e:#}. A resume on another runner starts from the task and the branch."
                 );
                 self.notice(NoticeLevel::Warn, "snapshot_not_saved", &msg, None);
                 self.flush();
+                SnapshotSent::Failed(format!("{e:#}"))
             }
         }
+    }
+
+    /// Saves the session's snapshot as it waits, for a host about to
+    /// suspend its sandbox ([`HostToAgent::Checkpoint`]), and says what
+    /// came of it. A session at work again by now saves none: the host
+    /// suspends nothing then.
+    async fn checkpoint(&mut self, id: String) {
+        let (saved, error) = if !self.quiet() {
+            (false, Some("the session is at work".to_owned()))
+        } else {
+            self.flush();
+            match self.save_snapshot().await {
+                SnapshotSent::Sent => (true, None),
+                SnapshotSent::None => (false, None),
+                SnapshotSent::Failed(why) => (false, Some(why)),
+            }
+        };
+        self.send(&AgentToHost::Checkpointed { id, saved, error });
     }
 
     /// Hands a saved snapshot to the host, part by part, the last with what
@@ -3425,11 +3468,21 @@ impl Supervisor {
         self.flush();
         // The session's snapshot, after its last event, for a resume on
         // another runner.
-        self.save_snapshot().await;
+        let _ = self.save_snapshot().await;
         self.send(&AgentToHost::Exited { status, reason });
         // Give the host a moment to read everything.
         self.exit_after = Some(Instant::now() + Duration::from_secs(3));
     }
+}
+
+/// What came of saving the session's snapshot.
+enum SnapshotSent {
+    /// Its parts went to the host.
+    Sent,
+    /// There was none to save: the session keeps none, or Claude never ran.
+    None,
+    /// Saving it failed, as the transcript says.
+    Failed(String),
 }
 
 /// Repositories and why their work didn't come along, for the transcript:
@@ -5032,7 +5085,7 @@ mod tests {
     fn states_sent(host: &mut mpsc::UnboundedReceiver<String>) -> Vec<SessionState> {
         let mut out = vec![];
         while let Ok(text) = host.try_recv() {
-            if let Ok(AgentToHost::State { state }) = serde_json::from_str(&text) {
+            if let Ok(AgentToHost::State { state, .. }) = serde_json::from_str(&text) {
                 out.push(state);
             }
         }
@@ -5388,7 +5441,7 @@ done
         let state = frames
             .iter()
             .find_map(|t| match serde_json::from_str(t) {
-                Ok(AgentToHost::State { state }) => Some(state),
+                Ok(AgentToHost::State { state, .. }) => Some(state),
                 _ => None,
             })
             .ok_or_else(|| anyhow::anyhow!("no state sent"))?;
@@ -5449,7 +5502,7 @@ done
         }
         assert!(frames.iter().any(|t| matches!(
             serde_json::from_str(t),
-            Ok(AgentToHost::State { state }) if state.model.as_deref() == Some("sonnet")
+            Ok(AgentToHost::State { state, .. }) if state.model.as_deref() == Some("sonnet")
         )));
         let refused = frames.iter().find_map(|t| match serde_json::from_str(t) {
             Ok(AgentToHost::Delivered {
@@ -6621,7 +6674,7 @@ done
         let statuses: Vec<SessionStatus> = frames
             .iter()
             .filter_map(|f| match f {
-                AgentToHost::State { state } => Some(state.status),
+                AgentToHost::State { state, .. } => Some(state.status),
                 _ => None,
             })
             .collect();
@@ -6683,6 +6736,78 @@ done
                 Some("Finished: its review is posted")
             )
         );
+        Ok(())
+    }
+
+    /// Whether the session waits with nothing running, as the frames sent
+    /// the host say it, newest last.
+    fn quiet_sent(host: &mut mpsc::UnboundedReceiver<String>) -> Vec<bool> {
+        sent(host)
+            .into_iter()
+            .filter_map(|m| match m {
+                AgentToHost::State { quiet, .. } => quiet,
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_host_hears_when_nothing_runs_and_gets_a_checkpoint_when_it_asks()
+    -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut sup, mut host) = in_a_turn(dir.path())?;
+        sup.claude = Some(stub_claude(dir.path(), &sup)?);
+        assert_eq!(quiet_sent(&mut host).last(), Some(&false));
+        // The turn ends with background work running: it waits, not quiet.
+        sup.on_claude_message(task_started("b1", "Run the tests", "local_bash"))
+            .await;
+        sup.on_claude_message(result()).await;
+        sup.tell_quiet();
+        assert_eq!(waiting(&sup).0, SessionStatus::Idle);
+        assert_eq!(quiet_sent(&mut host).last(), Some(&false));
+        // The work ends: now nothing runs, and the host hears it once.
+        sup.on_claude_message(task_ended("b1")).await;
+        sup.claude_went_idle().await;
+        sup.tell_quiet();
+        assert_eq!(quiet_sent(&mut host).last(), Some(&true));
+        sup.tell_quiet();
+        assert!(quiet_sent(&mut host).is_empty());
+        // A checkpoint of a session that keeps no snapshots saves none,
+        // and says so without an error.
+        sup.on_frame(HostToAgent::Checkpoint { id: "c1".into() })
+            .await;
+        let answer = sent(&mut host)
+            .into_iter()
+            .find(|m| matches!(m, AgentToHost::Checkpointed { .. }));
+        assert_eq!(
+            answer,
+            Some(AgentToHost::Checkpointed {
+                id: "c1".into(),
+                saved: false,
+                error: None
+            })
+        );
+        // At work again, it saves nothing: the host suspends nothing.
+        sup.turn_active = true;
+        sup.set_status(SessionStatus::Running, None);
+        sup.on_frame(HostToAgent::Checkpoint { id: "c2".into() })
+            .await;
+        let answer = sent(&mut host)
+            .into_iter()
+            .find(|m| matches!(m, AgentToHost::Checkpointed { .. }));
+        assert_eq!(
+            answer,
+            Some(AgentToHost::Checkpointed {
+                id: "c2".into(),
+                saved: false,
+                error: Some("the session is at work".into())
+            })
+        );
+        // Agents say they can.
+        let AgentToHost::Hello(hello) = sup.hello() else {
+            anyhow::bail!("not a hello");
+        };
+        assert!(hello.features.iter().any(|f| f == FEATURE_CHECKPOINTS));
         Ok(())
     }
 

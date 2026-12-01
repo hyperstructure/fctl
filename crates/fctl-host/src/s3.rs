@@ -484,7 +484,7 @@ fn endpoint(endpoint: Option<&str>, bucket: &str, region: &str) -> anyhow::Resul
     }
 }
 
-fn env_region() -> Option<String> {
+pub(crate) fn env_region() -> Option<String> {
     ["AWS_REGION", "AWS_DEFAULT_REGION"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|r| !r.trim().is_empty()))
@@ -524,7 +524,7 @@ async fn imds_get(http: &HttpClient, token: &str, path: &str) -> Option<String> 
 }
 
 /// The machine's region, on EC2.
-async fn imds_region() -> Option<String> {
+pub(crate) async fn imds_region() -> Option<String> {
     let quick = HttpClient::new(Duration::from_secs(2));
     let token = imds_token(&quick).await?;
     imds_get(&quick, &token, "placement/region").await
@@ -533,7 +533,10 @@ async fn imds_region() -> Option<String> {
 /// The machine's keys, where AWS's own tools look for them: the `AWS_*`
 /// variables, a web identity (EKS), a container's credentials (EKS Pod
 /// Identity, ECS), the instance's role (EC2).
-async fn machine_credentials(http: &HttpClient, region: &str) -> Result<Credentials, String> {
+pub(crate) async fn machine_credentials(
+    http: &HttpClient,
+    region: &str,
+) -> Result<Credentials, String> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     if let (Some(id), Some(secret)) = (var("AWS_ACCESS_KEY_ID"), var("AWS_SECRET_ACCESS_KEY")) {
         return Ok(Credentials {
@@ -627,7 +630,7 @@ fn keys_from_json(body: &[u8]) -> Option<Credentials> {
 }
 
 /// Keys in STS's XML answer.
-fn keys_from_xml(body: &[u8]) -> Option<Credentials> {
+pub(crate) fn keys_from_xml(body: &[u8]) -> Option<Credentials> {
     Some(Credentials {
         access_key_id: xml_text(body, "AccessKeyId")?,
         secret_access_key: xml_text(body, "SecretAccessKey")?,
@@ -636,7 +639,7 @@ fn keys_from_xml(body: &[u8]) -> Option<Credentials> {
 }
 
 /// The text of the first `<tag>` in an XML answer.
-fn xml_text(body: &[u8], tag: &str) -> Option<String> {
+pub(crate) fn xml_text(body: &[u8], tag: &str) -> Option<String> {
     let text = std::str::from_utf8(body).ok()?;
     let start = text.find(&format!("<{tag}>"))? + tag.len() + 2;
     let end = start + text.get(start..)?.find(&format!("</{tag}>"))?;

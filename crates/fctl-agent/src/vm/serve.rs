@@ -62,7 +62,37 @@ async fn reply(w: &mut (impl AsyncWrite + Unpin), r: &Reply) -> Result<()> {
 }
 
 async fn handle(conn: VsockStream) -> Result<()> {
-    let (r, mut w) = conn.into_split();
+    let (r, w) = conn.into_split();
+    handle_stream(r, w, &Serving::default()).await
+}
+
+/// What a server of [`fctl_proto::vm`]'s requests is: the init of a
+/// Firecracker VM, or `microvm-serve` in an AWS Lambda microVM, which
+/// carries them over WebSockets ([`crate::microvm`]).
+#[derive(Clone, Debug, Default)]
+pub struct Serving {
+    /// What it adds to its answer to `hello`.
+    pub hello: Reply,
+    /// The environment a program gets when the host sends none: the
+    /// microVM's own, which its image set, as Lambda ran it. Empty: none
+    /// but `HOME`, `HOSTNAME` and `PATH`, as for a Firecracker VM, whose
+    /// host sends the image's.
+    pub env: Vec<String>,
+    /// Programs run as the server does, whatever user they ask for: it
+    /// can't take another's identity (it isn't root), as in the dev
+    /// stack's stand-in for Lambda.
+    pub as_itself: bool,
+    /// It may power the machine off when asked (Firecracker's init); in a
+    /// Lambda microVM, Lambda terminates it.
+    pub shutdown: bool,
+}
+
+/// Answers one request on a connection, and carries what follows it.
+pub async fn handle_stream<R, W>(r: R, mut w: W, serving: &Serving) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let mut r = BufReader::new(r);
     let mut line = Vec::new();
     (&mut r)
@@ -82,11 +112,11 @@ async fn handle(conn: VsockStream) -> Result<()> {
             }
             let hello = Reply {
                 version: Some(VERSION.into()),
-                ..Reply::default()
+                ..serving.hello.clone()
             };
             reply(&mut w, &hello).await
         }
-        Request::Exec(exec) => run(exec, r, w).await,
+        Request::Exec(exec) => run(exec, r, w, serving).await,
         Request::Unpack { .. } => {
             reply(
                 &mut w,
@@ -94,9 +124,16 @@ async fn handle(conn: VsockStream) -> Result<()> {
             )
             .await
         }
-        Request::Shutdown => {
+        Request::Shutdown if serving.shutdown => {
             reply(&mut w, &Reply::default()).await?;
             shutdown().await
+        }
+        Request::Shutdown => {
+            reply(
+                &mut w,
+                &Reply::failed("Lambda terminates this microVM; it doesn't power off by itself"),
+            )
+            .await
         }
     }
 }
@@ -123,18 +160,27 @@ fn environment(image: &[String], user: &User, hostname: &str) -> Vec<(String, St
 }
 
 /// Runs `exec`, and carries its input and output until it exits.
-async fn run(
+async fn run<R, W>(
     exec: Exec,
-    from_host: BufReader<tokio_vsock::OwnedReadHalf>,
-    mut to_host: tokio_vsock::OwnedWriteHalf,
-) -> Result<()> {
+    from_host: BufReader<R>,
+    mut to_host: W,
+    serving: &Serving,
+) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     if let Some(t) = exec.now_ms {
         follow_clock(t);
     }
     if exec.argv.is_empty() {
         return reply(&mut to_host, &Reply::failed("no program to run")).await;
     }
-    let user = match users::find(exec.user.as_deref()) {
+    let user = match serving.as_itself {
+        true => users::myself(),
+        false => users::find(exec.user.as_deref()),
+    };
+    let user = match user {
         Ok(user) => user,
         Err(e) => return reply(&mut to_host, &Reply::failed(e)).await,
     };
@@ -147,16 +193,35 @@ async fn run(
         .filter(|c| !c.is_empty())
         .unwrap_or_else(|| "/".into());
     let groups: Vec<String> = user.groups.iter().map(u32::to_string).collect();
-    let mut cmd = tokio::process::Command::new("/proc/self/exe");
-    cmd.arg("run-as")
-        .arg(user.uid.to_string())
-        .arg(user.gid.to_string())
-        .arg(groups.join(","))
-        .arg(&cwd)
-        .arg("--")
-        .args(&exec.argv)
-        .env_clear()
-        .envs(environment(&exec.env, &user, &hostname));
+    let image_env = match exec.env.is_empty() {
+        true => &serving.env,
+        false => &exec.env,
+    };
+    let mut cmd = match serving.as_itself {
+        // A session of its own, as run-as gives one, for the host to stop
+        // it with everything it started.
+        true => {
+            let Some((program, args)) = exec.argv.split_first() else {
+                return reply(&mut to_host, &Reply::failed("no program to run")).await;
+            };
+            let mut cmd = tokio::process::Command::new(program);
+            cmd.args(args).current_dir(&cwd).process_group(0);
+            cmd
+        }
+        false => {
+            let mut cmd = tokio::process::Command::new("/proc/self/exe");
+            cmd.arg("run-as")
+                .arg(user.uid.to_string())
+                .arg(user.gid.to_string())
+                .arg(groups.join(","))
+                .arg(&cwd)
+                .arg("--")
+                .args(&exec.argv);
+            cmd
+        }
+    };
+    cmd.env_clear()
+        .envs(environment(image_env, &user, &hostname));
     if exec.detach {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -267,8 +332,8 @@ async fn pump(
 
 /// Writes the host's input to the program until the host ends it; returns
 /// when the host goes away.
-async fn take_input(
-    mut from_host: BufReader<tokio_vsock::OwnedReadHalf>,
+async fn take_input<R: AsyncRead + Unpin>(
+    mut from_host: BufReader<R>,
     mut stdin: Option<tokio::process::ChildStdin>,
 ) {
     let mut buf = vec![0u8; frame::MAX];

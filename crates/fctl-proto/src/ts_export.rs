@@ -12,8 +12,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
         };
     }
     use crate::{
-        agent, api, autopilot, event, hooks, identity, runner, service_accounts, session, slack,
-        tickets, uplink, viewer,
+        agent, api, autopilot, event, hooks, identity, microvm, runner, service_accounts, session,
+        slack, tickets, uplink, viewer,
     };
     export!(
         crate::ApiError,
@@ -215,6 +215,20 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
         api::WorkspaceDemand,
         api::SnapshotCommit,
         runner::SnapshotStore,
+        microvm::MicrovmSettings,
+        microvm::MicrovmImage,
+        microvm::MicrovmArch,
+        microvm::MicrovmSize,
+        microvm::MicrovmState,
+        microvm::MicrovmVm,
+        microvm::MicrovmImageStatus,
+        microvm::MicrovmImageReport,
+        microvm::MicrovmProblem,
+        microvm::MicrovmReport,
+        microvm::SandboxSuspended,
+        api::RunnerMicrovms,
+        api::MicrovmSessionRef,
+        api::PutRunnerMicrovmsRequest,
         api::ProjectList,
         api::CreateProjectRequest,
         api::UpdateProjectRequest,
@@ -449,6 +463,22 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
         .map_err(std::io::Error::other)?;
     let slack =
         serde_json::to_string(slack::DEFAULT_SLACK_INSTRUCTIONS).map_err(std::io::Error::other)?;
+    let sizes = serde_json::to_string(&microvm::MICROVM_SIZES).map_err(std::io::Error::other)?;
+    let microvm_defaults = serde_json::json!({
+        "suspend_after_secs": microvm::DEFAULT_SUSPEND_AFTER_SECS,
+        "terminate_after_minutes": microvm::DEFAULT_TERMINATE_AFTER_MINUTES,
+        "warm": microvm::DEFAULT_WARM,
+        "max_microvms": microvm::DEFAULT_MAX_MICROVMS,
+        "memory_mb": microvm::DEFAULT_MEMORY_MB,
+        "image_name": microvm::DEFAULT_IMAGE_NAME,
+    });
+    let microvm_limits = serde_json::json!({
+        "suspend_after_secs": microvm::SUSPEND_AFTER_SECS,
+        "terminate_after_minutes": microvm::TERMINATE_AFTER_MINUTES,
+        "warm": microvm::WARM,
+        "max_microvms": microvm::MAX_MICROVMS,
+        "lifetime_secs": microvm::MAX_LIFETIME_SECS,
+    });
     std::fs::write(
         dir.join(DEFAULTS_FILE),
         format!(
@@ -458,7 +488,13 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
              /**\n * How agents write what they post in Slack, where their workspace chooses nothing else\n * (`SlackSettings.instructions`).\n */\n\
              export const DEFAULT_SLACK_INSTRUCTIONS = {slack};\n\n\
              /** The most a workspace's Slack instructions hold, in characters. */\n\
-             export const MAX_SLACK_INSTRUCTIONS = {max};\n",
+             export const MAX_SLACK_INSTRUCTIONS = {max};\n\n\
+             /** The sizes AWS Lambda's microVMs come in, smallest first (`MICROVM_SIZES`). */\n\
+             export const MICROVM_SIZES = {sizes};\n\n\
+             /** What a runner's microVM settings start from (`fctl_proto::microvm`). */\n\
+             export const MICROVM_DEFAULTS = {microvm_defaults};\n\n\
+             /** The ranges a runner's microVM settings take, both ends included, and a microVM's lifetime. */\n\
+             export const MICROVM_LIMITS = {microvm_limits};\n",
             max = slack::MAX_SLACK_INSTRUCTIONS,
         ),
     )?;

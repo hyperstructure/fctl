@@ -6,6 +6,7 @@
 //! | `apple` | a lightweight VM per session | Apple `container`, Apple silicon, macOS 26+ |
 //! | `docker` | a container per session | Docker, OrbStack, Colima, Podman (`docker` CLI) |
 //! | `firecracker` | a microVM per session | Linux with KVM; experimental |
+//! | `lambda` | an AWS Lambda microVM per session | a machine that may manage the account's microVMs |
 //! | `lima` | a VM per session, cloned from `fctl-base` | experimental |
 //! | `process` | none | development and trusted hosts |
 
@@ -13,6 +14,7 @@ pub mod container;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod firecracker;
+pub mod lambda;
 pub mod lima;
 pub mod network;
 pub mod process;
@@ -359,6 +361,7 @@ pub enum Driver {
     Process(process::ProcessDriver),
     Container(container::ContainerDriver),
     Firecracker(firecracker::FirecrackerDriver),
+    Lambda(lambda::LambdaDriver),
     Lima(lima::LimaDriver),
 }
 
@@ -388,6 +391,7 @@ impl Driver {
                 "firecracker" => Some(Driver::Firecracker(firecracker::FirecrackerDriver::new(
                     cfg,
                 ))),
+                "lambda" => Some(Driver::Lambda(lambda::LambdaDriver::new(cfg))),
                 "lima" => Some(Driver::Lima(
                     lima::LimaDriver::new().agent_as_root(cfg.agent_as_root),
                 )),
@@ -397,7 +401,7 @@ impl Driver {
         if name != "auto" {
             return pick(name).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "unknown driver `{name}` (use apple, docker, firecracker, lima, process or auto)"
+                    "unknown driver `{name}` (use apple, docker, firecracker, lambda, lima, process or auto)"
                 )
             });
         }
@@ -440,8 +444,46 @@ impl Driver {
             Self::Process(_) => "process",
             Self::Container(c) => c.flavor_name(),
             Self::Firecracker(_) => "firecracker",
+            Self::Lambda(_) => "lambda",
             Self::Lima(_) => "lima",
         }
+    }
+
+    /// The `lambda` driver, when it is this one: what only it does.
+    pub fn lambda(&self) -> Option<&lambda::LambdaDriver> {
+        match self {
+            Self::Lambda(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Whether the host suspends a session's sandbox as it waits with
+    /// nothing running, and resumes it for what comes for the agent: AWS
+    /// Lambda's microVMs, which cost no compute suspended.
+    pub fn suspends(&self) -> bool {
+        matches!(self, Self::Lambda(_))
+    }
+
+    /// Suspends a session's sandbox ([`suspends`](Self::suspends)).
+    pub async fn suspend(&self, sb: &Sandbox) -> Result<()> {
+        match self {
+            Self::Lambda(d) => d.suspend(sb).await,
+            _ => anyhow::bail!("the {} driver doesn't suspend sandboxes", self.name()),
+        }
+    }
+
+    /// Resumes a session's suspended sandbox.
+    pub async fn resume_suspended(&self, sb: &Sandbox) -> Result<()> {
+        match self {
+            Self::Lambda(d) => d.resume(sb).await,
+            _ => anyhow::bail!("the {} driver doesn't suspend sandboxes", self.name()),
+        }
+    }
+
+    /// Whether every sandbox is of one size, its own, whatever a session
+    /// asks for: a microVM is of its image's.
+    pub fn sizes_itself(&self) -> bool {
+        matches!(self, Self::Lambda(_))
     }
 
     /// Whether agents inside need a Linux fctl-agent binary copied in.
@@ -559,6 +601,7 @@ impl Driver {
         match self {
             Self::Container(d) => d.exists(name).await,
             Self::Firecracker(d) => d.exists(name).await,
+            Self::Lambda(d) => Ok(d.exists(name)),
             _ => Ok(false),
         }
     }
@@ -579,6 +622,7 @@ impl Driver {
             Self::Process(d) => d.probe().await,
             Self::Container(d) => d.probe().await,
             Self::Firecracker(d) => d.probe().await,
+            Self::Lambda(d) => d.probe().await,
             Self::Lima(d) => d.probe().await,
         }
     }
@@ -595,6 +639,7 @@ impl Driver {
     pub async fn measure(&self) -> Option<SandboxSize> {
         match self {
             Self::Container(d) if d.flavor_name() == "docker" => d.resources().await,
+            Self::Lambda(d) => d.sandbox_size(),
             _ => Some(machine()),
         }
     }
@@ -608,6 +653,7 @@ impl Driver {
             Self::Process(_) => Some(DiskSpot::Dir(data_dir.to_owned())),
             Self::Container(d) => d.disk_spot(data_dir).await,
             Self::Firecracker(d) => Some(d.disk_spot(data_dir)),
+            Self::Lambda(_) => Some(DiskSpot::Dir(data_dir.to_owned())),
             Self::Lima(_) => Some(DiskSpot::Dir(
                 lima::home()
                     .filter(|h| h.is_dir())
@@ -647,7 +693,7 @@ impl Driver {
             }
             Self::Container(_) => (!dir.to_string_lossy().contains(',')).then_some(Spot::Dir(dir)),
             Self::Process(_) | Self::Firecracker(_) => Some(Spot::Dir(dir)),
-            Self::Lima(_) => None,
+            Self::Lambda(_) | Self::Lima(_) => None,
         }
     }
 
@@ -666,7 +712,7 @@ impl Driver {
             Self::Container(_) | Self::Process(_) | Self::Firecracker(_) => {
                 Ok(caches::dirs(data_dir))
             }
-            Self::Lima(_) => Ok(Vec::new()),
+            Self::Lambda(_) | Self::Lima(_) => Ok(Vec::new()),
         }
     }
 
@@ -712,6 +758,7 @@ impl Driver {
             Self::Process(d) => d.ensure(spec).await,
             Self::Container(d) => d.ensure(spec, log).await,
             Self::Firecracker(d) => d.ensure(spec, log).await,
+            Self::Lambda(d) => d.ensure(spec, log).await,
             Self::Lima(d) => d.ensure(spec, log).await,
         }
     }
@@ -722,6 +769,7 @@ impl Driver {
             Self::Process(_) => Ok(()),
             Self::Container(d) => d.install_agent(sb, binary).await,
             Self::Firecracker(d) => d.install_agent(sb, binary).await,
+            Self::Lambda(d) => d.install_agent(sb, binary).await,
             Self::Lima(d) => d.install_agent(sb, binary).await,
         }
     }
@@ -734,7 +782,7 @@ impl Driver {
     pub async fn retire_raw_sandbox(&self, name: &str) -> Result<bool> {
         match self {
             Self::Container(d) => d.retire_raw_sandbox(name).await,
-            Self::Process(_) | Self::Firecracker(_) | Self::Lima(_) => Ok(false),
+            Self::Process(_) | Self::Firecracker(_) | Self::Lambda(_) | Self::Lima(_) => Ok(false),
         }
     }
 
@@ -746,7 +794,7 @@ impl Driver {
     pub async fn keep_off_metadata(&self, sb: &Sandbox, agent: &Path) -> Result<()> {
         match self {
             Self::Container(d) => d.keep_off_metadata(sb, agent).await,
-            Self::Process(_) | Self::Firecracker(_) | Self::Lima(_) => Ok(()),
+            Self::Process(_) | Self::Firecracker(_) | Self::Lambda(_) | Self::Lima(_) => Ok(()),
         }
     }
 
@@ -756,6 +804,7 @@ impl Driver {
             Self::Process(d) => d.start_agent(sb).await,
             Self::Container(d) => d.start_agent(sb).await,
             Self::Firecracker(d) => d.start_agent(sb).await,
+            Self::Lambda(d) => d.start_agent(sb).await,
             Self::Lima(d) => d.start_agent(sb).await,
         }
     }
@@ -772,6 +821,7 @@ impl Driver {
             Self::Process(d) => d.attach(sb, socket).await,
             Self::Container(d) => d.attach(sb, socket).await,
             Self::Firecracker(d) => d.attach(sb, socket).await,
+            Self::Lambda(d) => d.attach(sb, socket).await,
             Self::Lima(d) => d.attach(sb, socket).await,
         }
     }
@@ -782,6 +832,7 @@ impl Driver {
             Self::Process(d) => d.exec(sb, script).await,
             Self::Container(d) => d.exec(sb, script).await,
             Self::Firecracker(d) => d.exec(sb, script).await,
+            Self::Lambda(d) => d.exec(sb, script).await,
             Self::Lima(d) => d.exec(sb, script).await,
         }
     }
@@ -792,6 +843,7 @@ impl Driver {
             Self::Process(d) => d.spawn(sb, script).await.map(Running::child),
             Self::Container(d) => d.spawn(sb, script).await.map(Running::child),
             Self::Firecracker(d) => d.spawn(sb, script).await,
+            Self::Lambda(d) => d.spawn(sb, script).await,
             Self::Lima(d) => d.spawn(sb, script).await.map(Running::child),
         }
     }
@@ -845,6 +897,7 @@ impl Driver {
             Self::Process(d) => d.stop(sb).await,
             Self::Container(d) => d.stop(sb).await,
             Self::Firecracker(d) => d.stop(sb).await,
+            Self::Lambda(d) => d.stop(sb).await,
             Self::Lima(d) => d.stop(sb).await,
         }
     }
@@ -854,7 +907,7 @@ impl Driver {
     /// state of a VM nothing resumes; others are, as Apple's `container`
     /// sometimes needs its stop's second try.
     pub async fn finish(&self, sb: &Sandbox, destroy: bool) -> (Result<()>, Result<()>) {
-        if destroy && matches!(self, Self::Firecracker(_)) {
+        if destroy && matches!(self, Self::Firecracker(_) | Self::Lambda(_)) {
             return (Ok(()), self.remove(sb).await);
         }
         let stopped = self.stop(sb).await;
@@ -871,6 +924,7 @@ impl Driver {
             Self::Process(d) => d.remove(sb).await,
             Self::Container(d) => d.remove(sb).await,
             Self::Firecracker(d) => d.remove(sb).await,
+            Self::Lambda(d) => d.remove(sb).await,
             Self::Lima(d) => d.remove(sb).await,
         }
     }
@@ -955,6 +1009,7 @@ impl Driver {
             Self::Process(d) => d.list().await,
             Self::Container(d) => d.list().await,
             Self::Firecracker(d) => d.list().await,
+            Self::Lambda(d) => Ok(d.list()),
             Self::Lima(d) => d.list().await,
         }
     }

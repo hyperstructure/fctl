@@ -39,6 +39,7 @@ pub mod linear;
 pub mod memory;
 pub mod merge_checks;
 pub mod metadata;
+pub mod microvm;
 pub mod models;
 pub mod naming;
 pub mod networks;
