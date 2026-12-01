@@ -1626,7 +1626,9 @@ impl FleetObject {
     /// says it: a host of microVMs follows its runner's settings. Whether
     /// it changed.
     async fn note_capacity(&self, runner_id: &str, capacity: Option<u32>) -> bool {
-        let Some(capacity) = capacity else { return false };
+        let Some(capacity) = capacity else {
+            return false;
+        };
         self.change_hello(runner_id, |hello| {
             if hello.capacity == capacity {
                 return false;
@@ -2845,7 +2847,9 @@ impl FleetObject {
                         .sessions
                         .as_deref()
                         .and_then(|s| serde_json::from_str::<Vec<HostSessionReport>>(s).ok())
-                        .map_or(0, |s| s.iter().filter(|r| r.suspended_since.is_some()).count() as u32),
+                        .map_or(0, |s| {
+                            s.iter().filter(|r| r.suspended_since.is_some()).count() as u32
+                        }),
                     false => 0,
                 };
                 let n = n.saturating_sub(suspended);

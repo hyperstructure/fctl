@@ -1,10 +1,11 @@
 {
   "name": "fctl-monorepo",
   "private": true,
-  "description": "JavaScript tooling for fctl: the web app, wrangler, the standalone control plane and the Linear and Slack stand-ins",
+  "description": "JavaScript tooling for fctl: the web app, wrangler, the standalone control plane and the Lambda, Linear and Slack stand-ins",
   "workspaces": [
     "web",
     "deploy/standalone",
+    "xtask/lambda",
     "xtask/linear",
     "xtask/slack"
   ],

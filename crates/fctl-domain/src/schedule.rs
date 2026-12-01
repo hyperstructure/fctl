@@ -770,7 +770,10 @@ mod tests {
             ..slot("microvms", 20, 12, &none)
         };
         assert_eq!(placed_before(&microvms, &fleet), std::cmp::Ordering::Less);
-        assert_eq!(placed_before(&fleet, &microvms), std::cmp::Ordering::Greater);
+        assert_eq!(
+            placed_before(&fleet, &microvms),
+            std::cmp::Ordering::Greater
+        );
         // Of two that go first, as any two.
         let other = Slot {
             first: true,

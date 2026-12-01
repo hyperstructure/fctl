@@ -561,6 +561,18 @@ impl Api {
         Ok(items)
     }
 
+    /// Whether the keys may list the account's microVMs: one, of any image.
+    pub async fn reachable(&self) -> Result<(), Error> {
+        self.call::<serde_json::Value>(
+            Method::GET,
+            &format!("/{VERSION}/microvms"),
+            &[("maxResults", "1")],
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
     /// An image, by its name.
     pub async fn image(&self, name: &str) -> Result<Image, Error> {
         self.call(

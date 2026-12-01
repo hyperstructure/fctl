@@ -484,6 +484,20 @@ impl LambdaDriver {
         }
     }
 
+    /// Whether this machine may manage the account's microVMs, as `fctl
+    /// host install` checks before it registers the runner: the region it
+    /// works in, or what AWS answered.
+    pub async fn check_access(&self) -> Result<String> {
+        let api = self.api().await?;
+        match api.reachable().await {
+            Ok(()) => Ok(format!("AWS Lambda microVMs in {}", api.region())),
+            Err(e) => Err(anyhow::anyhow!(
+                "{}",
+                problem_words(&e, "listing its microVMs")
+            )),
+        }
+    }
+
     /// The size of its microVMs, as it bursts to: what each sandbox has.
     pub fn sandbox_size(&self) -> Option<SandboxSize> {
         let image = lock(&self.inner.image).size;

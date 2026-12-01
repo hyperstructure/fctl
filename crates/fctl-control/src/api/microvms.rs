@@ -181,7 +181,10 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
         )));
     }
     if let Err(e) = fctl_domain::microvm::check(&body.settings) {
-        return Err(crate::error::validation(&format!("settings.{}", e.field), &e.message));
+        return Err(crate::error::validation(
+            &format!("settings.{}", e.field),
+            &e.message,
+        ));
     }
     ctx.verified(fctl_domain::verify::Sensitive::AddRunner)?;
     let user = ctx.user()?.id.clone();
@@ -243,16 +246,31 @@ mod tests {
             "warm": 2, "max_microvms": 20
         });
         for (sql, args) in [
-            ("INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_ada', 'ada@example.com', 'Ada', 0, 0), ('usr_bo', 'bo@example.com', 'Bo', 0, 0)", vec![]),
-            ("INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('wsp_acme', 'acme', 'Acme', 0, 0)", vec![]),
-            ("INSERT INTO workspace_members (workspace_id, user_id, email, role, created_at) VALUES ('wsp_acme', 'usr_ada', 'ada@example.com', 'admin', 0), ('wsp_acme', 'usr_bo', 'bo@example.com', 'member', 0)", vec![]),
+            (
+                "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_ada', 'ada@example.com', 'Ada', 0, 0), ('usr_bo', 'bo@example.com', 'Bo', 0, 0)",
+                vec![],
+            ),
+            (
+                "INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('wsp_acme', 'acme', 'Acme', 0, 0)",
+                vec![],
+            ),
+            (
+                "INSERT INTO workspace_members (workspace_id, user_id, email, role, created_at) VALUES ('wsp_acme', 'usr_ada', 'ada@example.com', 'admin', 0), ('wsp_acme', 'usr_bo', 'bo@example.com', 'member', 0)",
+                vec![],
+            ),
             (
                 "INSERT INTO runners (id, name, token_hash, enabled, info, created_at, workspace_id, microvm_settings, microvm_settings_at, microvm_settings_by) \
                  VALUES ('rnr_mvm', 'microvms', 'hash', 1, ?, 0, 'wsp_acme', ?, 5, 'usr_ada')",
                 vec![s(&hello.to_string()), s(&settings.to_string())],
             ),
-            ("INSERT INTO runner_workspaces (runner_id, workspace_id, created_at) VALUES ('rnr_mvm', 'wsp_acme', 0)", vec![]),
-            ("INSERT INTO projects (id, slug, name, created_by, created_at, updated_at, workspace_id) VALUES ('prj_web', 'web', 'Web', 'usr_ada', 0, 0, 'wsp_acme')", vec![]),
+            (
+                "INSERT INTO runner_workspaces (runner_id, workspace_id, created_at) VALUES ('rnr_mvm', 'wsp_acme', 0)",
+                vec![],
+            ),
+            (
+                "INSERT INTO projects (id, slug, name, created_by, created_at, updated_at, workspace_id) VALUES ('prj_web', 'web', 'Web', 'usr_ada', 0, 0, 'wsp_acme')",
+                vec![],
+            ),
             (
                 "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, created_at, updated_at) VALUES \
                  ('ses_a', 'prj_web', 12, 'Retry uploads', 'x', 'idle', 'usr_ada', 'c1', 0, 0), \
@@ -305,7 +323,11 @@ mod tests {
     async fn the_sessions_of_its_microvms_are_for_those_who_may_see_them() -> AppResult<()> {
         let db = testing::database();
         seed(&db).await?;
-        let ids = ["ses_a".to_owned(), "ses_b".to_owned(), "ses_gone".to_owned()];
+        let ids = [
+            "ses_a".to_owned(),
+            "ses_b".to_owned(),
+            "ses_gone".to_owned(),
+        ];
         let all = sessions(&db, &ids, true, "usr_ada").await?;
         let mut titles: Vec<&str> = all.iter().map(|s| s.title.as_str()).collect();
         titles.sort_unstable();

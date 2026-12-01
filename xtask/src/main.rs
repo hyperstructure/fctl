@@ -6,6 +6,7 @@ mod deploy;
 mod dev;
 mod dist;
 mod docs;
+mod lambda;
 mod linear;
 mod macho;
 mod release;
@@ -20,12 +21,14 @@ const HELP: &str = "\
 cargo xtask <command>
 
 Develop
-  dev [--no-host] [--no-vite] [--smoke] [--server <url>]
+  dev [--no-host] [--no-vite] [--smoke] [--microvms] [--server <url>]
                                 Run everything locally: control plane, web app (hot reload),
                                 a host whose agents run fake-claude and stand-ins for Linear and
                                 Slack; --smoke runs one session to the end, a delegation in
                                 Linear and a mention in Slack,
-                                and stops (CI); --server uses the control plane running there
+                                and stops (CI); --microvms adds a runner of AWS Lambda microVMs,
+                                against a stand-in for Lambda (Linux), where sessions run first;
+                                --server uses the control plane running there
                                 (started with FCTL_SETUP_TOKEN=dev-setup-token), without Linear
                                 and Slack
   linear delegate <issue | title> [--description <text>] [--as <person>]
@@ -125,6 +128,7 @@ fn main() -> Result<()> {
                 no_host: a.flag("--no-host"),
                 no_vite: a.flag("--no-vite"),
                 smoke: a.flag("--smoke"),
+                microvms: a.flag("--microvms"),
                 server: a.value("--server")?,
             };
             a.done()?;

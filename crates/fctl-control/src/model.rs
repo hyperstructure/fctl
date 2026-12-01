@@ -1456,7 +1456,10 @@ impl RunnerRow {
             remove_offline_after_minutes: self
                 .remove_offline_after_minutes
                 .and_then(|h| u32::try_from(h).ok()),
-            microvms: hello.as_ref().and_then(|h| h.microvms.as_ref()).map(|m| m.summary()),
+            microvms: hello
+                .as_ref()
+                .and_then(|h| h.microvms.as_ref())
+                .map(|m| m.summary()),
             // Whether it has settings is for those who set them.
             microvms_configured: hello
                 .as_ref()
