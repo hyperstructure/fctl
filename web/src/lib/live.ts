@@ -53,6 +53,8 @@ export interface LiveState {
   runnerDisk?: G.RunnerDisk;
   /** The connected runner paused the session's sandbox until it has room. */
   sandboxPaused?: G.SandboxPaused;
+  /** The connected runner suspended the session's sandbox, a microVM, as it waited with nothing running. */
+  sandboxSuspended?: G.SandboxSuspended;
   hasMoreBefore: boolean;
   loadingOlder: boolean;
   /** The last load of earlier activity brought nothing, though there is more: a page failed. */
@@ -132,6 +134,7 @@ export class LiveSession {
     agent?: G.AgentUnreachable,
     disk?: G.RunnerDisk,
     paused?: G.SandboxPaused,
+    suspended?: G.SandboxSuspended,
   ): Partial<LiveState> {
     const noticedAt = this.state.runnerAway?.noticedAt ?? Date.now();
     return {
@@ -140,6 +143,7 @@ export class LiveSession {
       agentUnreachable: connected ? agent : undefined,
       runnerDisk: disk,
       sandboxPaused: connected ? paused : undefined,
+      sandboxSuspended: connected ? suspended : undefined,
     };
   }
 
@@ -260,6 +264,7 @@ export class LiveSession {
             m.agent_unreachable,
             m.runner_disk,
             m.sandbox_paused,
+            m.sandbox_suspended,
           ),
           hasMoreBefore: fresh ? m.has_more_before : this.state.hasMoreBefore,
           firstSeq: this.events[0]?.seq ?? 0,
@@ -309,7 +314,16 @@ export class LiveSession {
         this.set({ viewers: m.viewers });
         return;
       case "runner_connected":
-        this.set(this.runner(m.connected, m.last_seen_at, m.agent_unreachable, m.disk, m.sandbox_paused));
+        this.set(
+          this.runner(
+            m.connected,
+            m.last_seen_at,
+            m.agent_unreachable,
+            m.disk,
+            m.sandbox_paused,
+            m.sandbox_suspended,
+          ),
+        );
         return;
       case "result": {
         const p = this.pending.get(m.client_id);

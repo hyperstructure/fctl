@@ -43,9 +43,33 @@ pub fn linux_agent_here(cfg: &HostConfig) -> Option<PathBuf> {
 
 /// Where a download of fctl-agent of this version is kept.
 fn cached(cfg: &HostConfig) -> PathBuf {
+    cached_for(cfg, arch())
+}
+
+fn cached_for(cfg: &HostConfig, arch: &str) -> PathBuf {
     cfg.data_dir()
         .join("bin")
-        .join(format!("fctl-agent-{VERSION}-{}-linux", arch()))
+        .join(format!("fctl-agent-{VERSION}-{arch}-linux"))
+}
+
+/// [`linux_agent`] for a sandbox of CPU architecture `arch` (`aarch64`,
+/// `x86_64`), which may not be this machine's: an AWS Lambda microVM's,
+/// say. Another architecture's is the release's, downloaded.
+pub async fn linux_agent_for(cfg: &HostConfig, arch: &str) -> Result<PathBuf> {
+    if arch == self::arch() {
+        return linux_agent(cfg).await;
+    }
+    let exe = std::env::current_exe()?;
+    let bundled = exe.with_file_name(asset_name(arch));
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+    let cached = cached_for(cfg, arch);
+    if cached.is_file() {
+        return Ok(cached);
+    }
+    download(cfg, arch, &cached).await?;
+    Ok(cached)
 }
 
 pub async fn linux_agent(cfg: &HostConfig) -> Result<PathBuf> {
@@ -58,11 +82,19 @@ pub async fn linux_agent(cfg: &HostConfig) -> Result<PathBuf> {
     if let Some(here) = linux_agent_here(cfg) {
         return Ok(here);
     }
-    let cache_dir = cfg.data_dir().join("bin");
     let cached = cached(cfg);
-    std::fs::create_dir_all(&cache_dir)?;
+    download(cfg, arch(), &cached).await?;
+    Ok(cached)
+}
+
+/// Downloads the release's fctl-agent for `arch` to `cached`, checked
+/// against its `.sha256`.
+async fn download(cfg: &HostConfig, arch: &str, cached: &std::path::Path) -> Result<()> {
+    if let Some(dir) = cached.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let base = cfg.download_base.trim_end_matches('/');
-    let url = format!("{base}/v{VERSION}/{}", asset_name(arch()));
+    let url = format!("{base}/v{VERSION}/{}", asset_name(arch));
     tracing::info!("downloading {url}");
     let http = fctl_client::HttpClient::new(std::time::Duration::from_secs(300));
     let bytes = http
@@ -89,6 +121,6 @@ pub async fn linux_agent(cfg: &HostConfig) -> Result<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(&tmp, &cached)?;
-    Ok(cached)
+    std::fs::rename(&tmp, cached)?;
+    Ok(())
 }

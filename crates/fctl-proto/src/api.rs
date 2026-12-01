@@ -3071,6 +3071,60 @@ pub struct Runner {
     /// It is removed once it has been offline this many minutes, as its
     /// enrollment token said. Absent: it stays until someone removes it.
     pub remove_offline_after_minutes: Option<u32>,
+    /// How its microVMs are, for a runner whose host runs sessions in AWS
+    /// Lambda MicroVMs: counts, its image and what stops it, without the
+    /// list of microVMs (`GET /api/v1/runners/{id}/microvms` has it).
+    /// Absent for other runners.
+    pub microvms: Option<crate::microvm::MicrovmReport>,
+    /// Whether it has microVM settings (`PUT /api/v1/runners/{id}/microvms`),
+    /// for those who manage it. Absent for other runners and people.
+    pub microvms_configured: Option<bool>,
+}
+
+/// A runner's microVMs: their settings, for those who manage it, and how
+/// they are, with every one of them and the sessions they run
+/// (`GET /api/v1/runners/{id}/microvms`).
+#[skip_serializing_none]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
+pub struct RunnerMicrovms {
+    pub runner: RunnerId,
+    /// Absent while nobody has set them.
+    pub settings: Option<crate::microvm::MicrovmSettings>,
+    /// When they were last changed, and by whom.
+    pub updated_at: Option<Millis>,
+    pub updated_by: Option<UserRef>,
+    /// What its host said last, while it is connected or was recently.
+    pub report: Option<crate::microvm::MicrovmReport>,
+    /// The sessions its microVMs run, of those you can see.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<MicrovmSessionRef>>", optional))]
+    pub sessions: Vec<MicrovmSessionRef>,
+    /// Whether you may change the settings: you manage the runner.
+    #[serde(default)]
+    pub manage: bool,
+}
+
+/// A session one of a runner's microVMs runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MicrovmSessionRef {
+    pub id: SessionId,
+    /// Sequential per project (`#12`).
+    pub number: u32,
+    pub title: String,
+    /// Its project's slug and name.
+    pub project_slug: String,
+    pub project_name: String,
+    pub status: SessionStatus,
+}
+
+/// `PUT /api/v1/runners/{id}/microvms`: the settings of a runner's
+/// microVMs, all of them. Its host gets them at once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PutRunnerMicrovmsRequest {
+    pub settings: crate::microvm::MicrovmSettings,
 }
 
 /// How a runner enrolled in its workspace: what its workspace's admins see

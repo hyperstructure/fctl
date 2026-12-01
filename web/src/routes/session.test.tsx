@@ -270,6 +270,36 @@ describe("the session page", () => {
     expect(nowSays(p.container)).toMatch(/^Working/);
   });
 
+  it("says when the session's microVM is suspended, and that a message resumes it", () => {
+    const p = page();
+    const since = Date.now() - 60_000;
+    p.hear({
+      type: "snapshot",
+      session: { ...session("idle"), runner: { id: "rnr_1", name: "microvms" } },
+      role: "owner",
+      events: [],
+      has_more_before: false,
+      next_seq: 1,
+      live: [],
+      viewers: [],
+      runner_connected: true,
+      sandbox_suspended: { since, until: since + 3_600_000, microvm: "mvm-1" },
+    });
+    expect(p.text()).toContain("microVM suspended");
+    const note = [...document.querySelectorAll("[title]")].find((e) =>
+      e.getAttribute("title")?.startsWith("Its microVM is suspended"),
+    );
+    expect(note?.getAttribute("title")).toContain("A message resumes it as it was, in a second or two.");
+    expect(document.querySelector("textarea")?.getAttribute("placeholder")).toBe(
+      "Message the agent (its microVM resumes for it)…",
+    );
+
+    // Resumed.
+    p.hear({ type: "runner_connected", connected: true });
+    expect(p.text()).not.toContain("microVM suspended");
+    expect(document.querySelector("textarea")?.getAttribute("placeholder")).toBe("Message the agent…");
+  });
+
   it("opens the changes at the first file with c, and says when there are none", () => {
     const p = page();
     press("c");

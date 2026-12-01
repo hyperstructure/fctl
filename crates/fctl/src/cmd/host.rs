@@ -33,7 +33,9 @@ pub enum HostCmd {
         /// Runner name (default: the hostname).
         #[arg(long)]
         name: Option<String>,
-        /// apple, docker, firecracker, lima, process, or auto.
+        /// apple, docker, firecracker, lambda (sessions in AWS Lambda
+        /// microVMs, from a machine that may manage them), lima, process,
+        /// or auto.
         #[arg(long, default_value = "auto")]
         driver: String,
         /// Maximum concurrent sessions.
@@ -147,6 +149,38 @@ pub enum HostCmd {
     /// Pull the sandbox image, or build it with this runner's driver.
     #[command(subcommand)]
     Image(ImageCmd),
+    /// Write what AWS Lambda builds a microVM image of your own from, for a
+    /// runner of the lambda driver whose settings name it: a Dockerfile
+    /// from the sandbox image (or yours, with --from) and this fctl's
+    /// fctl-agent, in a ZIP archive, and print the commands that build it.
+    /// A runner can have fctl build and update one instead (its settings'
+    /// --artifacts and --build-role).
+    #[command(
+        name = "microvm-image",
+        after_help = "Examples:
+  fctl host microvm-image                                   # ./fctl-microvm-image.zip, arm64
+  fctl host microvm-image --arch x86_64 --memory 4g --out x86.zip
+  fctl host microvm-image --from ghcr.io/acme/agent:3 --user dev"
+    )]
+    MicrovmImage {
+        /// Where to write the archive.
+        #[arg(long, default_value = "fctl-microvm-image.zip")]
+        out: std::path::PathBuf,
+        /// The image's CPU architecture: arm64 or x86_64.
+        #[arg(long, default_value = "arm64")]
+        arch: String,
+        /// The container image to build it from: one made from the sandbox
+        /// image, or with what it has (default: the sandbox image of this
+        /// version).
+        #[arg(long)]
+        from: Option<String>,
+        /// The user the image's sessions run as.
+        #[arg(long, default_value = "agent")]
+        user: String,
+        /// Its microVMs' baseline memory, for the commands: 512m, 1g, 2g, 4g or 8g.
+        #[arg(long, default_value = "2g", value_parser = memory_arg)]
+        memory: u32,
+    },
     /// Keep your Claude token on this runner rather than in fctl.
     #[command(subcommand)]
     Claude(super::host_claude::HostClaudeCmd),
@@ -355,25 +389,43 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
             if build_image {
                 fctl_host::image::build(&d, &cfg.image(), &cfg.download_base, None).await?;
             }
-            let info = d.probe().await;
-            if !info.available {
-                bail!(
-                    "The {} driver is not ready: {}. Nothing was registered; run this again once it is.",
-                    info.name,
-                    info.detail.unwrap_or_default()
-                );
+            match d.lambda() {
+                // Its microVMs' settings come once it is a runner: what
+                // matters now is that this machine may manage them.
+                Some(lambda) => {
+                    let reach = lambda.check_access().await.map_err(|e| {
+                        anyhow::anyhow!(
+                            "The lambda driver can't manage microVMs from this machine: {e:#}. Nothing was registered; run this again once it can."
+                        )
+                    })?;
+                    println!("{} Driver: lambda ({reach})", style::accent("✓"));
+                    println!(
+                        "{} Sandboxes: a microVM each, of the size its settings say, which you set on the runner's page once it is online",
+                        style::accent("✓"),
+                    );
+                }
+                None => {
+                    let info = d.probe().await;
+                    if !info.available {
+                        bail!(
+                            "The {} driver is not ready: {}. Nothing was registered; run this again once it is.",
+                            info.name,
+                            info.detail.unwrap_or_default()
+                        );
+                    }
+                    println!(
+                        "{} Driver: {} ({})",
+                        style::accent("✓"),
+                        info.name,
+                        info.detail.unwrap_or_default()
+                    );
+                    println!(
+                        "{} Sandboxes: {}",
+                        style::accent("✓"),
+                        size::limits(&cfg.sandbox_limits(d.resources().await))
+                    );
+                }
             }
-            println!(
-                "{} Driver: {} ({})",
-                style::accent("✓"),
-                info.name,
-                info.detail.unwrap_or_default()
-            );
-            println!(
-                "{} Sandboxes: {}",
-                style::accent("✓"),
-                size::limits(&cfg.sandbox_limits(d.resources().await))
-            );
             // The service would fail to install after the runner exists.
             if !no_service {
                 service::preflight()?;
@@ -648,6 +700,53 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
             Ok(None) => bail!("{}", service::why_no_log()),
             Err(e) => Err(e),
         },
+        HostCmd::MicrovmImage {
+            out,
+            arch,
+            from,
+            user,
+            memory,
+        } => {
+            let cfg = HostConfig::load().unwrap_or_default();
+            let Some(arch) = fctl_proto::microvm::MicrovmArch::parse(&arch.to_lowercase()) else {
+                bail!("--arch: use arm64 or x86_64");
+            };
+            if fctl_proto::microvm::microvm_size(memory).is_none() {
+                bail!("--memory: use 512m, 1g, 2g, 4g or 8g");
+            }
+            let agent = fctl_host::agentbin::linux_agent_for(&cfg, arch.rust())
+                .await
+                .context("getting fctl-agent for the image")?;
+            let agent = std::fs::read(&agent)?;
+            let from = from.unwrap_or_else(|| cfg.image());
+            let zip = fctl_host::driver::lambda::image::artifact(&from, &user, &agent)?;
+            std::fs::write(&out, &zip)?;
+            let hooks = serde_json::to_string(&fctl_host::driver::lambda::image::hooks())?;
+            let name = out.display().to_string();
+            println!(
+                "{} Wrote {name}: a Dockerfile from {from}, and fctl-agent {} for {}.",
+                style::accent("✓"),
+                fctl_host::agentbin::VERSION,
+                arch.rust()
+            );
+            println!();
+            println!(
+                "Build the image in the runner's region with it, as a role that reads the bucket:"
+            );
+            println!();
+            println!("  aws s3 cp {name} s3://BUCKET/{name}");
+            println!(
+                "  aws lambda-microvms create-microvm-image --name fctl-sandbox \\\n    --code-artifact uri=s3://BUCKET/{name} \\\n    --base-image-arn arn:aws:lambda:REGION:aws:microvm-image:al2023-1 \\\n    --build-role-arn BUILD_ROLE_ARN \\\n    --cpu-configurations architecture={} \\\n    --resources minimumMemoryInMiB={memory} \\\n    --additional-os-capabilities ALL \\\n    --hooks '{hooks}'",
+                arch.api()
+            );
+            println!();
+            println!("Then name it in the runner's settings:");
+            println!();
+            println!(
+                "  fctl runners microvms set RUNNER --image arn:aws:lambda:REGION:ACCOUNT:microvm-image:fctl-sandbox"
+            );
+            Ok(())
+        }
         HostCmd::Image(ImageCmd::Pull) => {
             let cfg = HostConfig::load().unwrap_or_default();
             let d = Driver::select(&cfg.driver, &cfg).await?;

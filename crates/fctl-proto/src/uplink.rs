@@ -245,6 +245,12 @@ pub enum UplinkUp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         paused: Option<SandboxPaused>,
+        /// The host suspended the sandbox, a microVM, as the session waited
+        /// with nothing running, and resumes it for whatever comes for the
+        /// agent. Absent while it runs, and from other hosts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        suspended: Option<crate::microvm::SandboxSuspended>,
     },
     /// Something the host itself says in the transcript, such as that it
     /// paused the sandbox (`sandbox_paused`). Older hosts send none, and
@@ -286,6 +292,7 @@ mod tests {
                 reason: "nothing came from fctl-agent for a minute".into(),
             }),
             paused: None,
+            suspended: None,
         };
         let json = serde_json::to_value(&down)?;
         assert_eq!(json["type"], "agent_link");
@@ -296,6 +303,7 @@ mod tests {
         let up = UplinkUp::AgentLink {
             unreachable: None,
             paused: None,
+            suspended: None,
         };
         assert_eq!(
             serde_json::to_string(&up)?,
@@ -316,6 +324,7 @@ mod tests {
                 since: 2_000,
                 reason: "it is nearly out of disk, with 800 MiB free".into(),
             }),
+            suspended: None,
         };
         let json = serde_json::to_value(&paused)?;
         assert_eq!(json["paused"]["since"], 2_000);

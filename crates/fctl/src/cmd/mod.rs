@@ -12,6 +12,7 @@ pub mod host;
 pub mod host_claude;
 pub mod id_token;
 pub mod memory;
+pub mod microvms;
 pub mod notifications;
 pub mod passkeys;
 pub mod project_members;

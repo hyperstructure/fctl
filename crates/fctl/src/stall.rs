@@ -37,6 +37,8 @@ pub struct Watch {
     said: Option<Said>,
     /// How short of disk the runner was, as last told.
     disk_said: Option<DiskRoom>,
+    /// Whether the session's microVM was suspended, as last told.
+    suspended_said: bool,
 }
 
 impl Watch {
@@ -93,6 +95,30 @@ impl Watch {
             None => return None,
         };
         Some(line)
+    }
+
+    /// Whether the runner suspended the session's sandbox, a microVM, from
+    /// the snapshot or `runner_connected`. Returns a line to print when
+    /// that changed.
+    pub fn suspended(
+        &mut self,
+        suspended: Option<&fctl_proto::microvm::SandboxSuspended>,
+    ) -> Option<String> {
+        let now = suspended.is_some() && self.active;
+        if now == self.suspended_said {
+            return None;
+        }
+        self.suspended_said = now;
+        match suspended.filter(|_| now) {
+            Some(s) => Some(style::dim(&format!(
+                "☾ Its microVM is suspended, as it waits with nothing running: your next message resumes it, in a second or two{}",
+                s.until
+                    .map(|u| format!(" (until {})", style::until(u)))
+                    .unwrap_or_default()
+            ))),
+            None if self.active => Some(style::dim("● Its microVM resumed")),
+            None => None,
+        }
     }
 
     /// `runner now`, or `the runner`.

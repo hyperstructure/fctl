@@ -44,7 +44,7 @@ pub const SETUP_TOKEN: &str = "dev-setup-token";
 static SERVER: OnceLock<String> = OnceLock::new();
 
 /// The control plane's origin: wrangler dev's, or `--server`.
-fn api() -> &'static str {
+pub(crate) fn api() -> &'static str {
     SERVER.get().map_or(LOCAL_API, String::as_str)
 }
 
@@ -55,6 +55,9 @@ pub struct DevOpts {
     pub no_vite: bool,
     /// Run one fake-claude session to the end, then stop everything (CI).
     pub smoke: bool,
+    /// Also run a host of the `lambda` driver, `dev-microvms`, against the
+    /// stand-in for AWS Lambda MicroVMs, where sessions run first.
+    pub microvms: bool,
     /// Use the control plane at this origin instead of starting wrangler dev.
     pub server: Option<String>,
 }
@@ -151,6 +154,14 @@ pub fn dev(root: &Path, opts: DevOpts) -> Result<()> {
     if !opts.no_host {
         let host = host(root, &state, &token)?;
         children.0.push(("host", host));
+    }
+    if opts.microvms && !opts.no_host {
+        if !local {
+            bail!("--microvms runs against the dev stack's own control plane: leave out --server");
+        }
+        crate::lambda::start(root, &state.join("lambda"), &mut children)?;
+        let host = crate::lambda::host(root, &state, &token)?;
+        children.0.push(("microvm host", host));
     }
 
     if opts.smoke {

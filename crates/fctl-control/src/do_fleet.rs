@@ -18,6 +18,7 @@ use fctl_domain::reconcile::{self, Known, Unassigned};
 use fctl_domain::schedule::{Home, Slot, TokenWait, Unready, Wait};
 use fctl_proto::api::{ClaudeLoginJob, ClaudeLoginState, FeedServer, Placement};
 use fctl_proto::event::{Notice, NoticeLevel};
+use fctl_proto::microvm::FEATURE_MICROVMS;
 use fctl_proto::runner::{
     ClaudeLoginUpdate, CredentialKind, DriverInfo, FEATURE_DRIVERS, FEATURE_REVIEWS,
     FEATURE_SNAPSHOTS, FEATURE_TRIAGE, FleetToHost, HostHello, HostSessionReport, HostToFleet,
@@ -196,6 +197,12 @@ struct LiveRow {
     /// Its enrollment token removes it once it has been offline this long.
     #[serde(default)]
     remove_after_ms: Option<f64>,
+    /// The sessions its last heartbeat reported (JSON).
+    #[serde(default)]
+    sessions: Option<String>,
+    /// Its microVM settings have it take sessions before other runners.
+    #[serde(default)]
+    microvms_first: Option<f64>,
 }
 
 impl LiveRow {
@@ -314,6 +321,8 @@ struct Candidate {
     /// bucket it keeps them in, under its prefix, if it has one of its own.
     snapshots: bool,
     snapshot_bucket: Option<fctl_domain::snapshots::Bucket>,
+    /// Its microVM settings have it take sessions before other runners.
+    first: bool,
 }
 
 /// Whose sessions a runner runs, and the pool it is in, as D1 had it at
@@ -387,6 +396,7 @@ impl Candidate {
                 .as_ref()
                 .map(|(driver, why)| Unready { driver, why }),
             packed: self.packed,
+            first: self.first,
         }
     }
 }
@@ -516,6 +526,10 @@ impl DurableObject for FleetObject {
         // What its sessions were told about its disk (JSON,
         // `fctl_domain::disk::Told`).
         add_column(&sql, "runners", "disk_told", "TEXT");
+        // What its host said last of its microVMs, with every one (JSON,
+        // `MicrovmReport`), and whether its settings have it go first.
+        add_column(&sql, "runners", "microvms", "TEXT");
+        add_column(&sql, "runners", "microvms_first", "INTEGER");
         // What a sign-in needs to go on to another runner (`LoginRow`).
         add_column(&sql, "logins", "runners", "TEXT");
         add_column(&sql, "logins", "user", "TEXT");
@@ -588,6 +602,23 @@ impl DurableObject for FleetObject {
                 }
                 Err(e) => Err(ApiError::bad_request(e.to_string())),
             },
+            (worker::Method::Post, "/runner-microvms") => {
+                match req.json::<internal::RunnerMicrovms>().await {
+                    Ok(b) => {
+                        self.microvms_changed(&b.runner_id, b.settings, None).await;
+                        self.feed_runner(&b.runner_id).await;
+                        self.dispatch().await;
+                        Ok(serde_json::json!({ "ok": true }))
+                    }
+                    Err(e) => Err(ApiError::bad_request(e.to_string())),
+                }
+            }
+            (worker::Method::Post, "/microvms-report") => {
+                match req.json::<internal::MicrovmsReportOf>().await {
+                    Ok(b) => Ok(serde_json::json!(self.microvms_report(&b.runner_id))),
+                    Err(e) => Err(ApiError::bad_request(e.to_string())),
+                }
+            }
             (worker::Method::Post, "/sweep") => {
                 let forgot = self.sweep().await;
                 Ok(serde_json::json!({ "removed": forgot }))
@@ -849,7 +880,7 @@ impl FleetObject {
     fn live_rows(&self) -> Vec<LiveRow> {
         self.sql
             .exec(
-                "SELECT id, name, hello, connected, last_seen, memory_available_mb, disk_available_mb, draining_since, drained_by, remove_after_ms FROM runners",
+                "SELECT id, name, hello, connected, last_seen, memory_available_mb, disk_available_mb, draining_since, drained_by, remove_after_ms, sessions, microvms_first FROM runners",
                 None,
             )
             .and_then(|c| c.to_array::<LiveRow>())
@@ -1256,6 +1287,8 @@ impl FleetObject {
                 let token_changed = self.note_claude_token(&rs.id, hb.claude_token).await;
                 let drivers_changed = self.note_drivers(&rs.id, hb.drivers).await;
                 let store_changed = self.note_snapshot_store(&rs.id, hb.snapshot_store).await;
+                let capacity_changed = self.note_capacity(&rs.id, hb.capacity).await;
+                let microvms_changed = self.note_microvms(&rs.id, hb.microvms).await;
                 let (told, tell) = fctl_domain::disk::heard(
                     &disk.told,
                     &rs.name,
@@ -1282,6 +1315,8 @@ impl FleetObject {
                 if token_changed
                     || drivers_changed
                     || store_changed
+                    || capacity_changed
+                    || microvms_changed
                     || room(hb.disk_available_mb) != room(disk.free_mb)
                 {
                     self.feed_runner(&rs.id).await;
@@ -1436,6 +1471,23 @@ impl FleetObject {
         if let Ok(text) = serde_json::to_string(&Self::welcome(rs, now)) {
             let _ = ws.send_with_str(&text);
         }
+        // A host of microVMs runs them with its runner's settings.
+        if hello.features.iter().any(|f| f == FEATURE_MICROVMS) {
+            if let Some(report) = &hello.microvms {
+                let _ = self.sql.exec(
+                    "UPDATE runners SET microvms = ? WHERE id = ?",
+                    Some(vec![
+                        sv(&serde_json::to_string(report).unwrap_or_default()),
+                        sv(&rs.id),
+                    ]),
+                );
+            }
+            // What D1 didn't say, the host goes on without: it keeps its own.
+            match self.microvm_settings(&rs.id).await {
+                Ok(settings) => self.microvms_changed(&rs.id, settings, Some(ws)).await,
+                Err(e) => worker::console_error!("{}'s microVM settings: {e}", rs.name),
+            }
+        }
         self.reconcile(rs, &hello.sessions, now).await;
         self.stop_idle_if_draining(&rs.id, &hello.sessions).await;
         self.feed_runner(&rs.id).await;
@@ -1571,6 +1623,128 @@ impl FleetObject {
             true
         })
         .await
+    }
+
+    /// Notes how many sessions a runner runs at once, from a heartbeat that
+    /// says it: a host of microVMs follows its runner's settings. Whether
+    /// it changed.
+    async fn note_capacity(&self, runner_id: &str, capacity: Option<u32>) -> bool {
+        let Some(capacity) = capacity else {
+            return false;
+        };
+        self.change_hello(runner_id, |hello| {
+            if hello.capacity == capacity {
+                return false;
+            }
+            hello.capacity = capacity;
+            true
+        })
+        .await
+    }
+
+    /// Keeps what a heartbeat says of a runner's microVMs: all of it here,
+    /// for the runner's page, and its counts in the hello, for the runners
+    /// list. Whether the counts changed.
+    async fn note_microvms(
+        &self,
+        runner_id: &str,
+        report: Option<fctl_proto::microvm::MicrovmReport>,
+    ) -> bool {
+        let Some(report) = report else { return false };
+        let _ = self.sql.exec(
+            "UPDATE runners SET microvms = ? WHERE id = ?",
+            Some(vec![
+                sv(&serde_json::to_string(&report).unwrap_or_default()),
+                sv(runner_id),
+            ]),
+        );
+        let summary = report.summary();
+        self.change_hello(runner_id, |hello| {
+            if hello.microvms.as_ref() == Some(&summary) {
+                return false;
+            }
+            hello.microvms = Some(summary);
+            true
+        })
+        .await
+    }
+
+    /// The settings of a runner's microVMs, from D1.
+    /// A runner's microVM settings in D1: `None` where it has none, an
+    /// error where D1 didn't say, which leaves its host with what it has.
+    async fn microvm_settings(
+        &self,
+        runner_id: &str,
+    ) -> std::result::Result<Option<fctl_proto::microvm::MicrovmSettings>, String> {
+        #[derive(Deserialize)]
+        struct Row {
+            microvm_settings: Option<String>,
+        }
+        let db = self.env.d1("DB").map_err(|e| e.to_string())?;
+        let row: Option<Row> = crate::db::q(
+            &db,
+            "SELECT microvm_settings FROM runners WHERE id = ?",
+            &[crate::db::s(runner_id)],
+        )
+        .map_err(|e| e.0.message)?
+        .first()
+        .await
+        .map_err(|e| e.0.message)?;
+        match row.and_then(|r| r.microvm_settings) {
+            None => Ok(None),
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| format!("its settings don't read: {e}")),
+        }
+    }
+
+    /// Sends a runner's host its microVM settings, and places sessions with
+    /// them: on `ws`, the connection that said hello, or the runner's.
+    async fn microvms_changed(
+        &self,
+        runner_id: &str,
+        settings: Option<fctl_proto::microvm::MicrovmSettings>,
+        ws: Option<&WebSocket>,
+    ) {
+        let first = settings.as_ref().is_some_and(|s| s.first);
+        let _ = self.sql.exec(
+            "UPDATE runners SET microvms_first = ? WHERE id = ?",
+            Some(vec![iv(i64::from(first)), sv(runner_id)]),
+        );
+        let msg = FleetToHost::Microvms { settings };
+        match ws {
+            Some(ws) => {
+                if let Ok(text) = serde_json::to_string(&msg) {
+                    let _ = ws.send_with_str(&text);
+                }
+            }
+            None => {
+                self.send_runner(runner_id, &msg);
+            }
+        }
+    }
+
+    /// What a runner's host said last of its microVMs.
+    fn microvms_report(&self, runner_id: &str) -> internal::MicrovmsReport {
+        #[derive(Deserialize)]
+        struct Row {
+            microvms: Option<String>,
+        }
+        let report = self
+            .sql
+            .exec(
+                "SELECT microvms FROM runners WHERE id = ?",
+                Some(vec![sv(runner_id)]),
+            )
+            .and_then(|c| c.to_array::<Row>())
+            .ok()
+            .and_then(|rows| rows.into_iter().next())
+            .and_then(|r| r.microvms)
+            .and_then(|t| serde_json::from_str(&t).ok());
+        internal::MicrovmsReport {
+            report,
+            connected: self.runner_socket(runner_id).is_some(),
+        }
     }
 
     /// Changes the hello its host said last as `change` does, where that
@@ -2674,6 +2848,19 @@ impl FleetObject {
                     .iter()
                     .find(|c| c.runner_id == r.id)
                     .map_or(0, |c| c.n as u32);
+                // A host of microVMs lets the longest suspended go to make
+                // room for a new session: those don't hold a place.
+                let suspended = match hello.features.iter().any(|f| f == FEATURE_MICROVMS) {
+                    true => r
+                        .sessions
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Vec<HostSessionReport>>(s).ok())
+                        .map_or(0, |s| {
+                            s.iter().filter(|r| r.suspended_since.is_some()).count() as u32
+                        }),
+                    false => 0,
+                };
+                let n = n.saturating_sub(suspended);
                 let serves = self
                     .runner_workspaces
                     .borrow()
@@ -2713,6 +2900,7 @@ impl FleetObject {
                         .as_ref()
                         .and_then(|s| fctl_domain::snapshots::Bucket::parse(&s.url).ok()),
                     serves,
+                    first: r.microvms_first.is_some_and(|f| f > 0.0),
                 })
             })
             .collect()
@@ -4191,6 +4379,7 @@ mod tests {
             packed: false,
             snapshots,
             snapshot_bucket: bucket.and_then(|b| fctl_domain::snapshots::Bucket::parse(b).ok()),
+            first: false,
         }
     }
 

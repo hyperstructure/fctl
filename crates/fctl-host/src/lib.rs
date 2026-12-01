@@ -4,6 +4,7 @@
 //! config and a launchd/systemd service. See docs/architecture.md.
 
 pub mod agentbin;
+pub mod aws;
 pub mod build;
 pub mod caches;
 pub mod claude_relay;

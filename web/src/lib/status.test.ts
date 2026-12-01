@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Stall } from "./stall";
 import { stallLabel } from "./stall";
-import { besidePill, statusNotes, statusReason, waitsForYou } from "./status";
+import { besidePill, statusNotes, statusReason, suspendedTitle, waitsForYou } from "./status";
 
 describe("status", () => {
   const background = { status: "idle", status_reason: "Waiting for 2 background tasks" } as const;
@@ -69,6 +69,20 @@ describe("status", () => {
     expect(
       statusNotes({ status: "provisioning", status_reason: "Creating the sandbox" }, quiet, now),
     ).toEqual([{ text: "Creating the sandbox" }]);
+  });
+
+  it("says a session's microVM is suspended while it waits, and what a message does", () => {
+    const now = Date.UTC(2026, 9, 20, 12);
+    const suspended = { since: now - 60_000, until: now + 55 * 60_000, microvm: "mvm-1" };
+    const waiting = { status: "idle", status_reason: "Waiting for a message" } as const;
+    expect(statusNotes(waiting, { reconnecting: false, suspended }, now)).toEqual([
+      { text: "microVM suspended", suspended: true },
+    ]);
+    // A session at work again says nothing of the microVM it left.
+    expect(statusNotes({ status: "running" }, { reconnecting: false, suspended }, now)).toEqual([]);
+    expect(suspendedTitle(suspended, now)).toBe(
+      "Its microVM is suspended while the session waits with nothing running, and costs no compute. A message resumes it as it was, in a second or two. In 55 min it goes, and a message after that carries the session on in a new microVM.",
+    );
   });
 
   it("leaves out the word the status pill says already", () => {

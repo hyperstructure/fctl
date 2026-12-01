@@ -109,6 +109,8 @@ export const keys = {
   /** The instance's Slack app, as its admins see it. */
   adminSlack: ["admin", "slack"] as const,
   runners: ["runners"] as const,
+  /** A runner's AWS Lambda microVMs, by runner id. */
+  runnerMicrovms: (id: string) => ["runners", id, "microvms"] as const,
   users: ["users"] as const,
   allowlist: ["allowlist"] as const,
   accessRequests: ["admin", "access-requests"] as const,

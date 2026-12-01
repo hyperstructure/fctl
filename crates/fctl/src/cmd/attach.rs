@@ -116,6 +116,9 @@ pub async fn follow_after(
                             if let Some(l) = watch.disk(snap.runner_disk.as_ref()) {
                                 r.note(&l);
                             }
+                            if let Some(l) = watch.suspended(snap.sandbox_suspended.as_ref()) {
+                                r.note(&l);
+                            }
                         }
                         ViewerServer::Events { events } => {
                             for ev in &events {
@@ -125,11 +128,14 @@ pub async fn follow_after(
                         }
                         ViewerServer::Stream { event } => r.stream(&event),
                         ViewerServer::Session { session } => watch.session(&session),
-                        ViewerServer::RunnerConnected { connected, last_seen_at, agent_unreachable, disk, sandbox_paused } => {
+                        ViewerServer::RunnerConnected { connected, last_seen_at, agent_unreachable, disk, sandbox_paused, sandbox_suspended } => {
                             if let Some(l) = watch.runner(connected, last_seen_at, agent_unreachable.as_ref(), sandbox_paused.as_ref(), Instant::now(), style::now_ms()) {
                                 r.note(&l);
                             }
                             if let Some(l) = watch.disk(disk.as_ref()) {
+                                r.note(&l);
+                            }
+                            if let Some(l) = watch.suspended(sandbox_suspended.as_ref()) {
                                 r.note(&l);
                             }
                         }

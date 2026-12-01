@@ -4,6 +4,7 @@ import type { ApiError } from "./ApiError";
 import type { Presence } from "./Presence";
 import type { RunnerDisk } from "./RunnerDisk";
 import type { SandboxPaused } from "./SandboxPaused";
+import type { SandboxSuspended } from "./SandboxSuspended";
 import type { Session } from "./Session";
 import type { SessionEvent } from "./SessionEvent";
 import type { Snapshot } from "./Snapshot";
@@ -12,4 +13,8 @@ export type ViewerServer = { "type": "snapshot" } & Snapshot | { "type": "events
 /**
  * As the snapshot's `runner_disk`.
  */
-disk?: RunnerDisk, sandbox_paused?: SandboxPaused, } | { "type": "result", client_id: string, ok: boolean, error?: ApiError, } | { "type": "error", error: ApiError, } | { "type": "pong" };
+disk?: RunnerDisk, sandbox_paused?: SandboxPaused, 
+/**
+ * As the snapshot's `sandbox_suspended`.
+ */
+sandbox_suspended?: SandboxSuspended, } | { "type": "result", client_id: string, ok: boolean, error?: ApiError, } | { "type": "error", error: ApiError, } | { "type": "pong" };

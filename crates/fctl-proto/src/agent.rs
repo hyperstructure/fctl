@@ -201,6 +201,15 @@ pub enum HostToAgent {
         #[cfg_attr(feature = "ts", ts(optional))]
         error: Option<ApiError>,
     },
+    /// Save the session's snapshot now, as it waits with nothing running,
+    /// and hand it over as at a stop ([`AgentToHost::SnapshotPart`]), then
+    /// say so ([`AgentToHost::Checkpointed`]): its host is about to suspend
+    /// the sandbox, a microVM that may be let go before the agent runs
+    /// again ([`crate::microvm`]). Only to agents that announce
+    /// [`FEATURE_CHECKPOINTS`].
+    Checkpoint {
+        id: String,
+    },
     Ping,
 }
 
@@ -245,6 +254,12 @@ pub enum AgentToHost {
     },
     State {
         state: SessionState,
+        /// The session waits with nothing running: no background task,
+        /// and Claude said last that it is done. Its idle timeout counts
+        /// from then. Absent from older agents.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        quiet: Option<bool>,
     },
     /// A log line that should not be journaled (progress noise).
     Log {
@@ -323,6 +338,16 @@ pub enum AgentToHost {
     SnapshotWanted {
         id: String,
     },
+    /// The answer to [`HostToAgent::Checkpoint`], after the snapshot's
+    /// last part: whether it saved one, and why not. A session whose
+    /// workspace keeps no snapshots saves none, and says nothing of it.
+    Checkpointed {
+        id: String,
+        saved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
     /// The supervisor is exiting.
     Exited {
         status: SessionStatus,
@@ -357,6 +382,12 @@ pub struct SnapshotSaved {
 /// What agents that save and restore session snapshots announce in their
 /// hello ([`AgentHello::features`]).
 pub const FEATURE_AGENT_SNAPSHOTS: &str = "snapshots";
+
+/// What agents announce that say when the session waits with nothing
+/// running ([`AgentToHost::State`]'s `quiet`) and save a snapshot when
+/// asked to ([`HostToAgent::Checkpoint`]): their host may suspend their
+/// sandbox then.
+pub const FEATURE_CHECKPOINTS: &str = "checkpoints";
 
 /// The environment variable that holds the session socket's path, set for
 /// Claude and everything it runs.

@@ -145,6 +145,19 @@ the name isn't ASCII, which CloudWatch takes only): once, or every
         #[arg(long, env = "FCTL_ENROLL_TOKEN", hide_env_values = true, hide = true)]
         enroll_token: Option<String>,
     },
+    /// A runner whose host runs sessions in AWS Lambda microVMs (`fctl host
+    /// install --driver lambda`): how its microVMs are, and their settings
+    /// (image, size, roles, network, when they suspend and go, the warm
+    /// pool), which its host gets at once.
+    #[command(after_help = "Examples:
+  fctl runners microvms show microvms
+  fctl runners microvms set microvms --artifacts s3://acme-fctl/microvms \\
+    --build-role arn:aws:iam::123456789012:role/fctl-microvm-build
+  fctl runners microvms set microvms --memory 4g --warm 4 --suspend-after 2m")]
+    Microvms {
+        #[command(subcommand)]
+        cmd: crate::cmd::microvms::MicrovmsCmd,
+    },
     /// A workspace's enrollment tokens: machines enroll themselves with one
     /// (`fctl host install --enroll`), without anyone signing in on them,
     /// as autoscaling creates them, and the runners each enrolls are a
@@ -465,6 +478,7 @@ pub async fn run(server: Option<&str>, cmd: RunnersCmd, json: bool) -> Result<()
             );
             Ok(())
         }
+        RunnersCmd::Microvms { cmd } => crate::cmd::microvms::run(&api, cmd, json).await,
         RunnersCmd::Rename { runner, name } => {
             let r = find_runner(&api, &runner).await?;
             let r = update(&api, &r, |u| u.name = Some(name.clone())).await?;

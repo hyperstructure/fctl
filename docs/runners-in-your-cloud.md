@@ -997,6 +997,177 @@ clouds give machines with nested virtualization, such as EC2's C8i, M8i
 and R8i, Compute Engine's N2 and Azure's Dsv6. It hasn't been tried on
 the clouds' machines yet, so this guide uses Docker.
 
+## AWS Lambda microVMs
+
+Rather than a group of machines, Acme's sessions can each run in an
+[AWS Lambda microVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms.html)
+of their own, in its AWS account. One host runs them all, on a machine
+that may manage the account's microVMs, and runs no sandbox itself:
+
+```text
+a session starts ─────▶ takes a warm microVM, or runs a new one
+its turn ends ────────▶ 90 s with nothing running: its snapshot is saved,
+                        the microVM suspends (no compute while it waits)
+a message comes ──────▶ the microVM resumes as it was, in a second or two
+an hour suspended ────▶ the microVM goes; the session stops
+a message comes ──────▶ a new microVM, from the session's snapshot
+```
+
+The diagram: each session takes a microVM as it starts. Once it has
+waited 90 seconds with nothing running, fctl saves its snapshot and
+suspends its microVM, which keeps its memory and disk; a message
+resumes it in a second or two. After an hour suspended the microVM goes
+and the session stops, and the next message carries it on in a new one
+from its snapshot. Both whiles, the microVMs' size, their image and how
+many wait warm are the runner's settings, which its workspace's admins
+change on the Runners tab.
+
+You need an AWS account in a region with Lambda microVMs, quota for as
+many as Acme runs at once, and a machine for the host: a small EC2
+instance or ECS task, with a role. It reaches Lambda's API and the
+microVMs' endpoints, and nothing reaches it.
+
+1. **The host's role.** Give the machine's role this policy, with your
+   region, account and bucket. `Images`' last two actions, `Roles` and
+   `Artifacts` are for an image fctl builds and keeps current; `Roles`
+   also covers an execution role named `fctl-microvm-…`:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "MicroVMs",
+         "Effect": "Allow",
+         "Action": [
+           "lambda:RunMicrovm",
+           "lambda:GetMicrovm",
+           "lambda:ListMicrovms",
+           "lambda:SuspendMicrovm",
+           "lambda:ResumeMicrovm",
+           "lambda:TerminateMicrovm",
+           "lambda:CreateMicrovmAuthToken"
+         ],
+         "Resource": "*"
+       },
+       {
+         "Sid": "Images",
+         "Effect": "Allow",
+         "Action": [
+           "lambda:GetMicrovmImage",
+           "lambda:GetMicrovmImageVersion",
+           "lambda:CreateMicrovmImage",
+           "lambda:UpdateMicrovmImage"
+         ],
+         "Resource": "arn:aws:lambda:us-east-1:123456789012:microvm-image:*"
+       },
+       {
+         "Sid": "Connectors",
+         "Effect": "Allow",
+         "Action": "lambda:PassNetworkConnector",
+         "Resource": [
+           "arn:aws:lambda:us-east-1:aws:network-connector:aws-network-connector:*",
+           "arn:aws:lambda:us-east-1:123456789012:network-connector:*"
+         ]
+       },
+       {
+         "Sid": "Roles",
+         "Effect": "Allow",
+         "Action": "iam:PassRole",
+         "Resource": ["arn:aws:iam::123456789012:role/fctl-microvm-*"]
+       },
+       {
+         "Sid": "Artifacts",
+         "Effect": "Allow",
+         "Action": "s3:PutObject",
+         "Resource": "arn:aws:s3:::acme-fctl/microvms/*"
+       }
+     ]
+   }
+   ```
+
+   The Runners tab shows the same policy while the workspace has no
+   runner of microVMs. On a machine of another account, put it on a role
+   in Acme's that the machine assumes: `role_arn` and `external_id` in
+   the `[lambda]` table of the host's `host.toml`.
+2. **The build role**, for an image fctl builds: one Lambda assumes as
+   it builds it (`fctl-microvm-build`), which trusts
+   `lambda.amazonaws.com`, reads the bucket, and writes the build's logs:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::acme-fctl/microvms/*" },
+       {
+         "Effect": "Allow",
+         "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+         "Resource": "arn:aws:logs:*:*:*"
+       }
+     ]
+   }
+   ```
+
+   Its image is the sandbox image with fctl-agent, which answers Lambda
+   and runs the sessions. An image of your own, built from an image of
+   yours made from the sandbox image, needs no bucket nor build role
+   here: `fctl host microvm-image --from ghcr.io/acme/agent:3` writes
+   what Lambda builds it from, and prints the commands that build it.
+3. **The host.** On the machine, signed in as an admin of `acme`:
+
+   ```sh
+   curl -fsSL https://fctl.sh/install | sh
+   fctl login https://fctl.acme.dev
+   fctl host install --driver lambda --workspace acme --name microvms
+   ```
+
+   From a boot script, give it an enrollment token instead
+   (`FCTL_ENROLL_TOKEN`, [step 1](#1-make-an-enrollment-token)).
+   `fctl host install` checks that the machine may list the account's
+   microVMs, and the runner shows on the Runners tab, with no settings
+   yet.
+4. **Its settings.** On the runner's card on the Runners tab, **Set up**,
+   or with the CLI:
+
+   ```sh
+   fctl runners microvms set microvms --artifacts s3://acme-fctl/microvms \
+     --build-role arn:aws:iam::123456789012:role/fctl-microvm-build
+   fctl runners microvms show microvms
+   ```
+
+   The host puts what Lambda builds the image from in the bucket, and
+   Lambda builds it in a few minutes; the card says how it goes. Then
+   the warm microVMs start, and sessions with them. The host builds the
+   image again as fctl updates, and sessions run on the version before
+   meanwhile.
+
+The defaults are a microVM of 2 GiB and 1 vCPU, which bursts to 8 GiB
+and 4 vCPUs as the session needs, suspended after 90 seconds with
+nothing running, gone after an hour suspended, and 2 waiting warm of 20
+at most (`--memory`, `--suspend-after`, `--terminate-after`, `--warm`,
+`--max`: [the CLI](cli.md#runners-of-microvms)). Two settings deserve a
+choice:
+
+- **What its agents reach.** Without egress connectors, microVMs reach
+  the internet through Lambda's. To reach a VPC of Acme's, its
+  databases or a proxy, make a
+  [network connector](https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html)
+  of it (`aws lambda-core create-network-connector`) and give its ARN
+  (`--egress`). An execution role (`--execution-role`) gives every
+  agent in the microVMs its permissions: none, the default, puts no AWS
+  credentials in them.
+- **Whether sessions go there first.** `--first` makes the workspace's
+  sessions start in microVMs while the runner has room, before its other
+  runners, which take what doesn't fit; without it, the runner is one
+  more among them.
+
+Sessions of every kind run there, review agents' and schedules' too,
+and take warm microVMs as they start. A review agent's microVM never
+suspends: its session stops once its review is posted. `cargo xtask dev
+--microvms` runs all of it locally, against a stand-in for Lambda
+([Development](development.md#aws-lambda-microvms)), and
+[Architecture](architecture.md#aws-lambda-microvms) has the details.
+
 ## What goes wrong
 
 | What you see | Why | What to do |
@@ -1005,6 +1176,8 @@ the clouds' machines yet, so this guide uses Docker.
 | This enrollment token for Acme expired on 2027-11-23 | Tokens expire | Make another, put it in the secret store |
 | The host service is a systemd user unit, and fctl's systemd manager doesn't answer | The image has no lingering for `fctl` | `loginctl enable-linger fctl` in `provision.sh` |
 | `AccessDeniedException`, `PERMISSION_DENIED` or `403` reading the secret | The machine's role doesn't reach the secret, or not yet | Check the role's scope; the boot script tries for a few minutes |
+| AWS refused …: the host's role lacks a permission, on the runner's card | The host's role lacks an action of [its policy](#aws-lambda-microvms), which the runner's sheet shows for its settings | Add it; the host tries again within a minute |
+| Lambda couldn't build the image for fctl 0.40.0 | The build role can't read the bucket, or the sandbox image couldn't be pulled; the build's CloudWatch logs say which | Fix the role; the host tries again after 30 minutes |
 
 - **The machine runs, but no runner shows.** Its boot log
   (`/var/log/cloud-init-output.log`, or `journalctl -u

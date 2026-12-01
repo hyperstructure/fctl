@@ -68,6 +68,12 @@ pub struct Daemon {
     /// Starts that wait for the previous run of the same session to finish,
     /// or for a chore on its sandbox.
     pending_starts: HashMap<SessionId, Box<SessionSpec>>,
+    /// Sessions asked to let their suspended microVM go, to make room for
+    /// another, with when the suspension they were asked in began: each is
+    /// asked once a suspension, and the next start picks another. An ask
+    /// ends with the session's run, or as it resumes (one that resumes as
+    /// it is asked declines).
+    letting_go: HashMap<SessionId, i64>,
     next_request: u64,
     /// When to remove expired stopped sandboxes (see `expiry`).
     sweep: tokio::time::Interval,
@@ -112,6 +118,9 @@ pub struct Daemon {
     /// The drivers as the control plane last heard of them, in the hello
     /// or a heartbeat since: a heartbeat says them again once they change.
     drivers_said: Vec<DriverInfo>,
+    /// The capacity and microVMs the control plane last heard of.
+    capacity_said: u32,
+    microvms_said: u64,
     /// Since when nothing has run here, for a machine that retires once
     /// idle (`retire_idle_minutes`).
     idle: retire::Idle,
@@ -241,6 +250,8 @@ const DISK_EVERY: Duration = Duration::from_secs(30);
 /// [`DISK_EVERY`].
 const DISK_LOW_EVERY: Duration = Duration::from_secs(5);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(15);
+/// How often a host of microVMs looks for news of them between heartbeats.
+const MICROVMS_EVERY: Duration = Duration::from_secs(2);
 /// How often the host probes its drivers while the one it uses isn't ready.
 const NOT_READY_EVERY: Duration = Duration::from_secs(30);
 /// How often the host probes the driver it uses alone while it is ready,
@@ -379,6 +390,7 @@ impl Daemon {
             chores_rx,
             outbox: VecDeque::new(),
             pending_starts: HashMap::new(),
+            letting_go: HashMap::new(),
             next_request: 0,
             sweep: tokio::time::interval_at(tokio::time::Instant::now() + SWEEP_EVERY, SWEEP_EVERY),
             sweeping: false,
@@ -397,6 +409,8 @@ impl Daemon {
             waiting_for_approval: false,
             awake: None,
             drivers_said: Vec::new(),
+            capacity_said: 0,
+            microvms_said: 0,
             idle: retire::Idle::default(),
             retiring: None,
             owe_undrain,
@@ -1464,6 +1478,7 @@ impl Daemon {
                     session_id: id.clone(),
                     status: r.status,
                     agent_seq: r.agent_seq,
+                    suspended_since: r.suspended_since,
                 })
             })
             .collect()
@@ -1481,7 +1496,7 @@ impl Daemon {
             memory_mb: sysinfo::memory_mb(),
             drivers: self.ctx.drivers(),
             driver: self.ctx.driver.name().into(),
-            capacity: self.ctx.cfg.capacity,
+            capacity: self.capacity(),
             labels: self.ctx.cfg.labels.clone(),
             sessions: self.reports(),
             image: Some(images.own),
@@ -1493,16 +1508,51 @@ impl Daemon {
             // know agents that triage, and save and restore snapshots; it
             // says when its driver becomes ready or stops being, and takes
             // no session while it isn't.
-            features: vec![
-                fctl_proto::runner::FEATURE_REVIEWS.to_owned(),
-                fctl_proto::runner::FEATURE_TRIAGE.to_owned(),
-                fctl_proto::runner::FEATURE_DRIVERS.to_owned(),
-                fctl_proto::runner::FEATURE_SNAPSHOTS.to_owned(),
-            ],
+            features: [
+                fctl_proto::runner::FEATURE_REVIEWS,
+                fctl_proto::runner::FEATURE_TRIAGE,
+                fctl_proto::runner::FEATURE_DRIVERS,
+                fctl_proto::runner::FEATURE_SNAPSHOTS,
+            ]
+            .into_iter()
+            // It runs sessions in microVMs, and suspends them.
+            .chain(
+                self.ctx
+                    .driver
+                    .lambda()
+                    .map(|_| fctl_proto::microvm::FEATURE_MICROVMS),
+            )
+            .map(str::to_owned)
+            .collect(),
             claude_token: Some(claude_token::announce(&self.ctx.cfg.claude_token())),
             auto_update: Some(self.updates.is_some()),
             snapshot_store: self.ctx.snapshot_store.as_ref().map(|s| s.report()),
+            microvms: self.ctx.driver.lambda().map(|d| d.report().summary()),
         }
+    }
+
+    /// How many sessions it runs at once: `capacity` in host.toml, or, with
+    /// the lambda driver, as many as its runner may have microVMs.
+    fn capacity(&self) -> u32 {
+        self.ctx
+            .driver
+            .lambda()
+            .and_then(|d| d.capacity())
+            .unwrap_or(self.ctx.cfg.capacity)
+    }
+
+    /// Whether a host of microVMs has news for the control plane: its
+    /// microVMs changed, or whether its driver is ready did (its settings
+    /// came, its image is ready), which it probes again then.
+    async fn microvms_changed(&mut self) -> bool {
+        let Some(d) = self.ctx.driver.lambda() else {
+            return false;
+        };
+        let info = d.probe().await;
+        if !self.ctx.drivers().contains(&info) {
+            self.ctx.recheck_driver().await;
+        }
+        d.version() != self.microvms_said || self.ctx.drivers_differ(&self.drivers_said)
     }
 
     /// The hello for a new connection. Heartbeats that waited for one go:
@@ -1514,6 +1564,8 @@ impl Daemon {
             .retain(|m| !matches!(m, HostToFleet::Heartbeat(_)));
         let hello = self.hello();
         self.drivers_said = hello.drivers.clone();
+        self.capacity_said = hello.capacity;
+        self.microvms_said = self.ctx.driver.lambda().map_or(0, |d| d.version());
         hello
     }
 
@@ -1524,6 +1576,20 @@ impl Daemon {
         if changed {
             self.drivers_said = drivers.clone();
         }
+        // Its runner's settings may have changed how many microVMs it has.
+        let capacity = self.capacity();
+        let capacity = (capacity != self.capacity_said).then(|| {
+            self.capacity_said = capacity;
+            capacity
+        });
+        // Its microVMs, when anything of them changed.
+        let microvms = self.ctx.driver.lambda().and_then(|d| {
+            let version = d.version();
+            (version != self.microvms_said).then(|| {
+                self.microvms_said = version;
+                d.report()
+            })
+        });
         HostHeartbeat {
             sessions: self.reports(),
             load1: sysinfo::load1(),
@@ -1533,6 +1599,8 @@ impl Daemon {
             claude_token: Some(claude_token::announce(&self.ctx.cfg.claude_token())),
             drivers: changed.then_some(drivers),
             snapshot_store: self.ctx.snapshot_store.as_ref().map(|s| s.report()),
+            capacity,
+            microvms,
         }
     }
 
@@ -1560,6 +1628,9 @@ impl Daemon {
             wait = (wait * 2).min(Duration::from_secs(60));
         }
         // Once the runtime answers.
+        if let Some(d) = self.ctx.driver.lambda() {
+            d.start_upkeep();
+        }
         self.refresh_image();
         self.start_sweep();
         refresh_facts_every(self.ctx.clone(), FACTS_EVERY, self.chores_tx.clone());
@@ -1614,6 +1685,9 @@ impl Daemon {
         ws::send_json(&mut sink, &HostToFleet::Hello(Box::new(hello))).await?;
         let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
         heartbeat.tick().await;
+        // A host of microVMs says how they are within seconds of a change.
+        let mut microvms = tokio::time::interval(MICROVMS_EVERY);
+        microvms.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             // The drivers changed since the control plane last heard of
             // them: it hears now, rather than at the next beat, since it
@@ -1652,6 +1726,13 @@ impl Daemon {
                     let hb = self.heartbeat();
                     self.outbox.push_back(HostToFleet::Heartbeat(hb));
                     self.check_idle();
+                }
+                _ = microvms.tick(), if self.ctx.driver.lambda().is_some() => {
+                    if self.microvms_changed().await {
+                        let hb = self.heartbeat();
+                        self.outbox.push_back(HostToFleet::Heartbeat(hb));
+                        heartbeat.reset();
+                    }
                 }
                 _ = &mut *shutdown, if self.may_stop() => {
                     tracing::info!("shutting down; sessions keep running in their sandboxes");
@@ -1789,6 +1870,9 @@ impl Daemon {
                     }
                     None => tracing::info!("registered as {} ({})", runner.name, runner.id),
                 }
+                if let Some(d) = self.ctx.driver.lambda() {
+                    d.set_runner(runner.id.as_str());
+                }
                 if let Ok(mut r) = self.ctx.runner_id.lock() {
                     *r = Some(runner.id);
                 }
@@ -1797,6 +1881,29 @@ impl Daemon {
                 }
             }
             FleetToHost::Ping => self.outbox.push_back(HostToFleet::Pong),
+            FleetToHost::Microvms { settings } => match self.ctx.driver.lambda() {
+                Some(d) => {
+                    tracing::info!(
+                        "{} microVM settings",
+                        if settings.is_some() {
+                            "got its"
+                        } else {
+                            "has no"
+                        }
+                    );
+                    d.set_settings(settings);
+                    // How ready it is follows them: the next heartbeat says.
+                    let (ctx, chores) = (self.ctx.clone(), self.chores_tx.clone());
+                    tokio::spawn(async move {
+                        ctx.recheck_driver().await;
+                        let _ = chores.send(Chore::Drivers);
+                    });
+                }
+                None => tracing::debug!(
+                    "microVM settings for a host of the {} driver",
+                    self.ctx.driver.name()
+                ),
+            },
             FleetToHost::StartSession { spec } => {
                 let id = spec.session_id.clone();
                 // A machine that retires takes nothing more: the control
@@ -1893,6 +2000,13 @@ impl Daemon {
     /// Takes on a session, or says why not.
     fn start_session(&mut self, mut spec: Box<SessionSpec>) -> Result<(), String> {
         let id = spec.session_id.clone();
+        // A session waits for a message, suspended, until its host lets its
+        // microVM go: its agent mustn't stop by itself before.
+        if let Some(t) = self.ctx.driver.lambda().and_then(|d| d.idle_timeout_secs())
+            && spec.review.is_none()
+        {
+            spec.idle_timeout_secs = spec.idle_timeout_secs.max(t);
+        }
         // Its person keeps their Claude token on their runners: this one's.
         claude_token::fill(
             &self.ctx.cfg.claude_token(),
@@ -1963,8 +2077,36 @@ impl Daemon {
             .keys()
             .filter(|id| !self.sessions.contains_key(*id))
             .count();
-        if (self.sessions.len() + waiting) as u32 >= self.ctx.cfg.capacity {
+        // Sessions whose microVMs are suspended make room: the one
+        // suspended longest goes as a new one needs it.
+        let suspended: Vec<(String, i64)> = self
+            .sessions
+            .iter()
+            .filter_map(|(id, h)| {
+                let since = h.report.lock().ok()?.suspended_since?;
+                Some((id.as_str().to_owned(), since))
+            })
+            .collect();
+        let running = self.sessions.len() - suspended.len();
+        if (running + waiting) as u32 >= self.capacity() {
             return Err("the host is at capacity".into());
+        }
+        // Only one whose snapshot was saved lets its microVM go (losing
+        // nothing), and only once a suspension: one already asked holds no
+        // room for this.
+        if let Some(d) = self.ctx.driver.lambda() {
+            let weighed = weigh_suspended(&suspended, &mut self.letting_go, |s| {
+                d.checkpointed(&sandbox_name(s))
+            });
+            if d.full()
+                && let Some(longest) = fctl_domain::microvm::make_room(&weighed)
+                && let Some(h) = self.sessions.get(&SessionId(longest.clone()))
+                && let Some((_, since)) = suspended.iter().find(|(s, _)| *s == longest)
+            {
+                tracing::info!("{longest}'s microVM goes to make room for {id}'s");
+                let _ = h.tx.send(SessionCmd::LetGo);
+                self.letting_go.insert(SessionId(longest), *since);
+            }
         }
         if self.busy.contains_key(&sandbox_name(id.as_str())) {
             tracing::info!("{id} starts once its sandbox is stopped or removed");
@@ -2218,6 +2360,31 @@ fn updates_itself(cfg: &HostConfig) -> Result<update::Install, String> {
     }
 }
 
+/// The sessions whose microVMs are suspended, as the host weighs letting
+/// one go to make room for a new session. Drops the asks that no longer
+/// hold first: those whose session's run ended, or that resumed since they
+/// were asked (a session that resumes as it is asked declines).
+fn weigh_suspended(
+    suspended: &[(String, i64)],
+    asked: &mut HashMap<SessionId, i64>,
+    checkpointed: impl Fn(&str) -> bool,
+) -> Vec<fctl_domain::microvm::Suspended> {
+    asked.retain(|s, asked_in| {
+        suspended
+            .iter()
+            .any(|(id, since)| id == s.as_str() && since == asked_in)
+    });
+    suspended
+        .iter()
+        .map(|(s, since)| fctl_domain::microvm::Suspended {
+            session: s.clone(),
+            since: *since,
+            checkpointed: checkpointed(s),
+            asked: asked.get(&SessionId(s.clone())) == Some(since),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2225,6 +2392,25 @@ mod tests {
 
     const GIB: u64 = 1024;
     const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn an_ask_to_make_room_holds_for_one_suspension_of_a_running_session() {
+        let mut asked: HashMap<SessionId, i64> = HashMap::new();
+        asked.insert(SessionId("ses_a".into()), 100);
+        asked.insert(SessionId("ses_b".into()), 100);
+        asked.insert(SessionId("ses_gone".into()), 100);
+        // ses_a still suspended since it was asked; ses_b resumed and
+        // suspended again; ses_gone's run ended.
+        let suspended = [("ses_a".to_owned(), 100), ("ses_b".to_owned(), 300)];
+        let weighed = weigh_suspended(&suspended, &mut asked, |_| true);
+        let asked_now: Vec<(&str, bool)> = weighed
+            .iter()
+            .map(|w| (w.session.as_str(), w.asked))
+            .collect();
+        assert_eq!(asked_now, [("ses_a", true), ("ses_b", false)]);
+        assert_eq!(asked.len(), 1);
+        assert!(asked.contains_key(&SessionId("ses_a".into())));
+    }
 
     /// A process-driver daemon whose data directory has stopped session
     /// sandboxes, each stopped `minutes` ago.
@@ -2490,6 +2676,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let report = Arc::new(std::sync::Mutex::new(session::Report {
             status: SessionStatus::Running,
+            suspended_since: None,
             agent_seq: 0,
         }));
         d.sessions
@@ -2924,6 +3111,7 @@ mod tests {
                 tx,
                 report: Arc::new(std::sync::Mutex::new(session::Report {
                     status: SessionStatus::Running,
+                    suspended_since: None,
                     agent_seq: 0,
                 })),
             },
@@ -3269,6 +3457,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let report = Arc::new(std::sync::Mutex::new(session::Report {
             status,
+            suspended_since: None,
             agent_seq: 0,
         }));
         d.sessions.insert(

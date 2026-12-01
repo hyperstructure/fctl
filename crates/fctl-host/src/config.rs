@@ -3,7 +3,7 @@
 //! ```toml
 //! server = "https://app.fctl.sh"
 //! name = "studio-mac"
-//! driver = "auto"          # apple | docker | firecracker | lima | process | auto
+//! driver = "auto"          # apple | docker | firecracker | lambda | lima | process | auto
 //! capacity = 4
 //! image = "ghcr.io/acme/agent:1"  # unset: the published image of this version
 //! cpus = 4                 # per sandbox, when its project sets none
@@ -36,6 +36,10 @@
 //! [snapshots]              # sessions' snapshots in a bucket of the organization's own
 //! url = "s3://acme-fctl/sessions"
 //! region = "eu-north-1"    # unset: AWS_REGION, the machine's own on EC2, else us-east-1
+//!
+//! [lambda]                 # the lambda driver: sessions in AWS Lambda MicroVMs
+//! region = "us-east-1"     # unset: the image's, AWS_REGION, the machine's own on EC2
+//! role_arn = "arn:aws:iam::123456789012:role/fctl-microvms"  # assume it (unset: the machine's keys)
 //!
 //! [firecracker]            # the firecracker driver
 //! firecracker = "/usr/local/bin/firecracker"  # unset: the release fctl pins, downloaded
@@ -179,6 +183,39 @@ pub struct HostConfig {
     /// organization's own rather than the control plane.
     #[serde(skip_serializing_if = "SnapshotsConfig::is_default")]
     pub snapshots: SnapshotsConfig,
+    /// The `lambda` driver's: how the host reaches AWS. What its microVMs
+    /// are comes from the control plane, where the runner's settings are.
+    #[serde(skip_serializing_if = "LambdaConfig::is_default")]
+    pub lambda: LambdaConfig,
+}
+
+/// How a host of the `lambda` driver reaches AWS Lambda MicroVMs:
+/// `[lambda]` in `host.toml` (`crate::driver::lambda`). The image, the
+/// roles, the size and the rest are the runner's settings, which its
+/// managers keep in the control plane.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LambdaConfig {
+    /// The region its microVMs run in. Unset: the image's, where its
+    /// settings name one of the account's own; else `AWS_REGION`, the
+    /// machine's own on EC2, or `us-east-1`.
+    pub region: Option<String>,
+    /// A role the machine's keys assume to manage microVMs: one of
+    /// another account's, say. Unset: the machine's own keys (the `AWS_*`
+    /// variables, a web identity or a container's credentials on EKS and
+    /// ECS, the instance's role on EC2).
+    pub role_arn: Option<String>,
+    /// What the role's trust policy asks for (`sts:ExternalId`).
+    pub external_id: Option<String>,
+    /// Lambda's API somewhere else: the dev stack's stand-in
+    /// (`http://127.0.0.1:8792`). Unset: AWS's.
+    pub endpoint: Option<String>,
+}
+
+impl LambdaConfig {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// A bucket of the organization's own that the host keeps its sessions'
@@ -320,6 +357,7 @@ impl Default for HostConfig {
             kubernetes: KubernetesConfig::default(),
             firecracker: FirecrackerConfig::default(),
             snapshots: SnapshotsConfig::default(),
+            lambda: LambdaConfig::default(),
         }
     }
 }

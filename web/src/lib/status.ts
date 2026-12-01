@@ -49,6 +49,8 @@ export interface StatusNote {
   text: string;
   warn?: boolean;
   danger?: boolean;
+  /** Its microVM is suspended: a moon beside the words, which say the rest when hovered. */
+  suspended?: boolean;
 }
 
 /**
@@ -59,7 +61,7 @@ export interface StatusNote {
  */
 export function statusNotes(
   s: Status & Pick<G.Session, "resume_at">,
-  live: { reconnecting: boolean; stall?: Stall; disk?: DiskShort },
+  live: { reconnecting: boolean; stall?: Stall; disk?: DiskShort; suspended?: G.SandboxSuspended },
   now = Date.now(),
 ): StatusNote[] {
   const notes: StatusNote[] = [];
@@ -67,7 +69,20 @@ export function statusNotes(
   if (live.stall) notes.push({ text: stallLabel(live.stall, now), warn: true });
   if (live.disk) notes.push({ text: diskLabel(live.disk), warn: true, danger: live.disk.room === "out" });
   if (s.resume_at) notes.push({ text: `resumes in ${until(s.resume_at, now)}`, warn: true });
+  // Calm: it waits as any session does, its microVM costing nothing meanwhile.
+  if (live.suspended && s.status === "idle") notes.push({ text: "microVM suspended", suspended: true });
   const reason = statusReason(s);
   if (reason) notes.push({ text: reason });
   return notes;
+}
+
+/**
+ * What a session whose microVM is suspended says when hovered: what it costs, what a message does,
+ * and when it goes.
+ */
+export function suspendedTitle(s: G.SandboxSuspended, now = Date.now()): string {
+  const goes = s.until
+    ? ` In ${until(s.until, now)} it goes, and a message after that carries the session on in a new microVM.`
+    : "";
+  return `Its microVM is suspended while the session waits with nothing running, and costs no compute. A message resumes it as it was, in a second or two.${goes}`;
 }

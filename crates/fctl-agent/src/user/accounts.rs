@@ -21,6 +21,20 @@ pub fn find(spec: Option<&str>) -> Result<User, String> {
     find_in(spec, &passwd, &group)
 }
 
+/// The user this process runs as, as [`find`] would say them, with `HOME`
+/// where the system's files don't know it.
+pub fn myself() -> Result<User, String> {
+    let uid = nix::unistd::getuid().as_raw();
+    let mut me = find(Some(&uid.to_string()))?;
+    me.gid = nix::unistd::getgid().as_raw();
+    if me.name.is_none()
+        && let Ok(home) = std::env::var("HOME")
+    {
+        me.home = home;
+    }
+    Ok(me)
+}
+
 /// A line of `/etc/passwd`: name, uid, gid, home.
 fn accounts(passwd: &str) -> impl Iterator<Item = (&str, u32, u32, &str)> {
     passwd.lines().filter_map(|line| {

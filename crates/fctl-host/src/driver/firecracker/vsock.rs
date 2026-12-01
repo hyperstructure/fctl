@@ -40,7 +40,7 @@ pub async fn connect(socket: &Path, port: u32) -> Result<(Reader, OwnedWriteHalf
 }
 
 /// Reads one reply line.
-pub async fn read_reply(r: &mut Reader) -> Result<Reply> {
+pub async fn read_reply<R: AsyncRead + Unpin>(r: &mut BufReader<R>) -> Result<Reply> {
     let mut line = Vec::new();
     r.take(MAX_LINE as u64).read_until(b'\n', &mut line).await?;
     if line.is_empty() {
@@ -120,7 +120,11 @@ pub async fn wait_ready(
     }
 }
 
-async fn send_frame(w: &mut OwnedWriteHalf, kind: u8, data: &[u8]) -> std::io::Result<()> {
+async fn send_frame<W: AsyncWrite + Unpin>(
+    w: &mut W,
+    kind: u8,
+    data: &[u8],
+) -> std::io::Result<()> {
     w.write_all(&frame::header(kind, data.len())).await?;
     w.write_all(data).await
 }
@@ -140,7 +144,17 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 pub async fn run(socket: &Path, mut exec: Exec, input: Option<&[u8]>) -> Result<Output> {
     exec.stdin = input.is_some();
     exec.now_ms = Some(now_ms());
-    let (mut r, mut w) = request(socket, &Request::Exec(exec)).await?;
+    let (r, w) = request(socket, &Request::Exec(exec)).await?;
+    run_on(r, w, input).await
+}
+
+/// [`run`]'s program on a connection that has sent its request and read
+/// the first reply: feeds it `input`, and reads its output to its exit.
+pub async fn run_on<R, W>(mut r: BufReader<R>, mut w: W, input: Option<&[u8]>) -> Result<Output>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let feed = async {
         if let Some(input) = input {
             for chunk in input.chunks(frame::MAX) {
@@ -260,7 +274,17 @@ pub async fn start(socket: &Path, mut exec: Exec) -> Result<Started> {
     exec.stdin = true;
     exec.detach = false;
     exec.now_ms = Some(now_ms());
-    let (mut from_vm, mut to_vm) = request(socket, &Request::Exec(exec)).await?;
+    let (from_vm, to_vm) = request(socket, &Request::Exec(exec)).await?;
+    Ok(start_on(from_vm, to_vm))
+}
+
+/// [`start`]'s program on a connection that has sent its request and read
+/// the first reply: its input and output as pipes.
+pub fn start_on<R, W>(mut from_vm: BufReader<R>, mut to_vm: W) -> Started
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let (stdin, mut stdin_rx) = tokio::io::duplex(256 * 1024);
     let (mut stdout_tx, stdout) = tokio::io::duplex(256 * 1024);
     let (mut stderr_tx, stderr) = tokio::io::duplex(64 * 1024);
@@ -320,7 +344,7 @@ pub async fn start(socket: &Path, mut exec: Exec) -> Result<Started> {
         std::future::pending::<()>().await;
     });
     let tasks = Arc::new(Tasks(vec![output, input]));
-    Ok(Started {
+    Started {
         stdin: Pipe {
             inner: stdin,
             _tasks: tasks.clone(),
@@ -334,7 +358,7 @@ pub async fn start(socket: &Path, mut exec: Exec) -> Result<Started> {
             _tasks: tasks,
         },
         exit,
-    })
+    }
 }
 
 /// What a VM unpacked of an image's layers.

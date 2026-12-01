@@ -17,6 +17,7 @@
 //! | [`runner`] | FleetDO ⇄ hosts (control connection) |
 //! | [`uplink`] | SessionDO ⇄ hosts (one connection per session) |
 //! | [`agent`] | hosts ⇄ fctl-agent inside a sandbox, and `fctl` ⇄ fctl-agent within it |
+//! | [`microvm`] | AWS Lambda MicroVMs: a runner's settings for them, and what its host says of them |
 //! | [`tickets`] | tickets in a project's tracker, whatever the tracker, and Linear's connections |
 //! | [`slack`] | Slack's connections, people's Slack accounts, and what agents read and post there |
 //! | [`vm`] | hosts ⇄ the init of a Firecracker microVM, over its vsock |
@@ -29,6 +30,7 @@ pub mod event;
 pub mod hooks;
 pub mod identity;
 pub mod ids;
+pub mod microvm;
 pub mod runner;
 pub mod service_accounts;
 pub mod session;

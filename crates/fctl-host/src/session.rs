@@ -16,11 +16,12 @@ use fctl_domain::disk;
 use fctl_domain::image::ImageWant;
 use fctl_domain::size::{self, Want};
 use fctl_proto::agent::{
-    AgentConfig, AgentToHost, ClaudeRelay, FEATURE_CLAUDE_RELAY, HostToAgent, MAX_FRAME_BYTES,
-    SandboxCache,
+    AgentConfig, AgentToHost, ClaudeRelay, FEATURE_CHECKPOINTS, FEATURE_CLAUDE_RELAY, HostToAgent,
+    MAX_FRAME_BYTES, SandboxCache,
 };
 use fctl_proto::api::{AgentAnswer, AgentCall};
 use fctl_proto::event::{LogLevel, LogLine, LogSource, Notice, NoticeLevel, PublishedFile};
+use fctl_proto::microvm::SandboxSuspended;
 use fctl_proto::runner::{
     CLAUDE_STAND_IN, ClaudeCredential, CredentialKind, DriverInfo, GithubCredential, SandboxLimits,
     SandboxSize, SessionSpec, StopReason,
@@ -214,6 +215,10 @@ impl HostCtx {
             self.driver.measure(),
             self.driver.disk_spot(&data_dir)
         );
+        // The lambda driver only the host that uses it probes.
+        if !drivers.iter().any(|d| d.name == self.driver.name()) {
+            drivers.push(self.driver.probe().await);
+        }
         // What holds up the driver this host uses only it knows: a VM that
         // doesn't answer, which the host doesn't stop (`driver::stuck`), or
         // sandboxes that lost their network, which it couldn't bring back
@@ -233,8 +238,15 @@ impl HostCtx {
         }
         *self.drivers.lock().unwrap_or_else(PoisonError::into_inner) = drivers;
         if let Some(size) = size {
-            *self.sandbox.lock().unwrap_or_else(PoisonError::into_inner) =
-                self.cfg.sandbox_limits(size);
+            // A microVM is of its image's size, whatever a session asks for.
+            let limits = match self.driver.sizes_itself() {
+                true => SandboxLimits {
+                    default: size,
+                    max: size,
+                },
+                false => self.cfg.sandbox_limits(size),
+            };
+            *self.sandbox.lock().unwrap_or_else(PoisonError::into_inner) = limits;
         }
         if let Some(spot) = spot {
             *self
@@ -328,6 +340,10 @@ pub enum SessionCmd {
     },
     /// A newer run of this session waits to start: skip the final status.
     Superseded,
+    /// Let the session's suspended microVM go to make room for a new
+    /// session's, its session stopping (`driver::lambda`): nothing, unless
+    /// its sandbox is suspended with its snapshot saved.
+    LetGo,
     Credentials {
         request_id: Option<String>,
         claude: Option<ClaudeCredential>,
@@ -361,6 +377,8 @@ pub enum SessionEvent {
 pub struct Report {
     pub status: SessionStatus,
     pub agent_seq: u64,
+    /// Since when its sandbox, a microVM, has been suspended.
+    pub suspended_since: Option<Millis>,
 }
 
 pub struct SessionHandle {
@@ -377,6 +395,7 @@ pub fn spawn(
     let report = Arc::new(Mutex::new(Report {
         status: SessionStatus::Provisioning,
         agent_seq: 0,
+        suspended_since: None,
     }));
     let r = report.clone();
     tokio::spawn(async move {
@@ -962,7 +981,33 @@ fn report_reach(uplink: &Uplink, reached: Reached, paused: Option<&SandboxPaused
     uplink.send(UplinkUp::AgentLink {
         unreachable,
         paused: paused.cloned(),
+        suspended: None,
     });
+}
+
+/// What the host says as it suspended a session's microVM, and as it
+/// resumed it.
+fn suspended_words(after_secs: u32) -> String {
+    format!(
+        "Suspended its microVM after {} with nothing running. Anything for the agent resumes it as it was, in a second or two",
+        fctl_domain::microvm::span(u64::from(after_secs))
+    )
+}
+
+fn resumed_words(took: Duration, suspended_for_ms: Millis) -> String {
+    format!(
+        "Resumed its microVM in {:.1} s, after {} suspended",
+        took.as_secs_f64(),
+        fctl_domain::microvm::span(u64::try_from(suspended_for_ms / 1000).unwrap_or(0))
+    )
+}
+
+/// A checkpoint the host asked of the agent before it suspends the sandbox.
+struct Checkpoint {
+    id: String,
+    asked: Instant,
+    /// What the agent answered: whether it saved a snapshot.
+    saved: Option<bool>,
 }
 
 /// `t` as milliseconds since the Unix epoch.
@@ -1311,6 +1356,21 @@ async fn run(
             }
         }
     };
+    let set_suspended = |since: Option<Millis>| {
+        if let Ok(mut r) = report.lock() {
+            r.suspended_since = since;
+        }
+    };
+    let reported_seq = || report.lock().map(|r| r.agent_seq).unwrap_or(u64::MAX);
+    // A session's sandbox the host suspends as it waits with nothing
+    // running, a microVM (`driver::lambda`): not a review agent's, which
+    // stops as soon as its review is posted.
+    let microvms = ctx
+        .driver
+        .lambda()
+        .filter(|_| spec.as_ref().is_none_or(|s| s.review.is_none()));
+    // The sandbox, while the host holds it suspended.
+    let mut suspended: Option<SandboxSuspended> = None;
     // Where the agent finds the project's package caches.
     let mut cache = None;
     // A sandbox found paused as the host restarted.
@@ -1409,9 +1469,31 @@ async fn run(
         }
         None => {
             let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
+            // Suspended as it waited with nothing running: it stays so
+            // until something comes for the agent, which runs on as it was.
+            let found_suspended = microvms.and_then(|d| d.suspended(&sb.name));
+            if let (Some(d), Some(since)) = (microvms, found_suspended) {
+                tracing::info!("{} is suspended since {since}", sb.name);
+                let s = SandboxSuspended {
+                    since,
+                    until: d
+                        .settings()
+                        .map(|st| fctl_domain::microvm::terminate_at(since, &st)),
+                    microvm: d.microvm_id(&sb.name),
+                };
+                uplink.send(UplinkUp::AgentLink {
+                    unreachable: None,
+                    paused: None,
+                    suspended: Some(s.clone()),
+                });
+                set_suspended(Some(since));
+                set_report(SessionStatus::Idle, None);
+                suspended = Some(s);
+            }
             // Paused while the disk was nearly full: it stays so until the
             // disk has room, and its agent runs on once it resumes.
-            if ctx.driver.pauses() && ctx.driver.paused(&sb).await {
+            if suspended.is_some() {
+            } else if ctx.driver.pauses() && ctx.driver.paused(&sb).await {
                 tracing::info!("{} is paused until there is room on the disk", sb.name);
                 found_paused = true;
             } else if let Err(e) = start_again(&ctx, &sb, &uplink).await {
@@ -1507,6 +1589,7 @@ async fn run(
         uplink.send(UplinkUp::AgentLink {
             unreachable: None,
             paused: Some(p.clone()),
+            suspended: None,
         });
         held = Some(p);
     }
@@ -1517,12 +1600,42 @@ async fn run(
     // Whether the transcript said why the host starts fctl-agent again,
     // since the agent last said hello.
     let mut told_restart = false;
+    // When the agent last said that the session waits with nothing
+    // running, and whether it saves a snapshot when asked to: the host
+    // suspends a microVM after the settings' while.
+    let mut quiet_since: Option<Instant> = None;
+    let mut agent_checkpoints = false;
+    let mut checkpoint: Option<Checkpoint> = None;
+    // The agent saved its snapshot as the host last suspended the sandbox:
+    // a microVM let go of then loses nothing.
+    let mut checkpointed = spec.is_none() && microvms.is_some_and(|d| d.checkpointed(&sb.name));
+    // Why the session stopped, where the host stopped it for its microVM
+    // rather than the agent saying.
+    let mut ending_reason: Option<String> = None;
+    // Suspending (true) or resuming the sandbox, in a task of its own: what
+    // came of it, and since when.
+    let mut changing: Option<tokio::task::JoinHandle<(bool, Result<()>, Instant)>> = None;
 
     let outcome = loop {
+        // Something for the agent comes while its microVM is suspended: it
+        // resumes, and the host attaches once it has.
+        if let Some(d) = microvms
+            && suspended.is_some()
+            && changing.is_none()
+            && (!queued.is_empty() || !unconfirmed.is_empty())
+        {
+            let (d, sb) = (d.clone(), sb.clone());
+            changing = Some(tokio::spawn(async move {
+                let at = Instant::now();
+                (false, d.resume(&sb).await, at)
+            }));
+        }
         if link.is_none()
             && attaching.is_none()
             && exited.is_none()
             && held.is_none()
+            && suspended.is_none()
+            && changing.is_none()
             && attach_at.is_some_and(|at| Instant::now() >= at)
         {
             attach_at = None;
@@ -1620,6 +1733,7 @@ async fn run(
                         agent_files = h.features.iter().any(|f| f == FEATURE_ATTACHMENTS);
                         agent_settings = h.features.iter().any(|f| f == FEATURE_SETTINGS);
                         agent_relays = h.features.iter().any(|f| f == FEATURE_CLAUDE_RELAY);
+                        agent_checkpoints = h.features.iter().any(|f| f == FEATURE_CHECKPOINTS);
                         hello_seen = true;
                         if h.configured && h.claude_relay {
                             relaying = true;
@@ -1691,9 +1805,24 @@ async fn run(
                             uplink.send(UplinkUp::Stream { event });
                         }
                     }
-                    AgentToHost::State { state: st } => {
+                    AgentToHost::State { state: st, quiet } => {
                         set_report(st.status, None);
                         uplink.state(st);
+                        if let Some(q) = quiet {
+                            quiet_since = if q { quiet_since.or(Some(Instant::now())) } else { None };
+                        }
+                    }
+                    AgentToHost::Checkpointed { id, saved, error } => {
+                        match checkpoint.as_mut().filter(|c| c.id == id) {
+                            // At work again: the next quiet while counts.
+                            Some(_) if error.is_some() && !saved => {
+                                tracing::info!("{session_id}: no checkpoint: {}", error.unwrap_or_default());
+                                checkpoint = None;
+                                quiet_since = None;
+                            }
+                            Some(c) => c.saved = Some(saved),
+                            None => tracing::debug!("{session_id}: an answer to a checkpoint it didn't ask for"),
+                        }
                     }
                     AgentToHost::Log { line } => uplink.log(line),
                     AgentToHost::Diff { files } => uplink.diffs(files),
@@ -1947,7 +2076,7 @@ async fn run(
                             Ok(()) => {
                                 let p = paused_for(free);
                                 tracing::warn!("paused {}: {}", sb.name, p.reason);
-                                uplink.send(UplinkUp::AgentLink { unreachable: None, paused: Some(p.clone()) });
+                                uplink.send(UplinkUp::AgentLink { unreachable: None, paused: Some(p.clone()), suspended: None });
                                 uplink.send(UplinkUp::Notice { notice: paused_notice(&ctx.cfg.name, free) });
                                 held = Some(p);
                                 // The viewers hear of the pause now, not of the link.
@@ -1980,7 +2109,88 @@ async fn run(
                     _ => {}
                 }
             }
+            r = async { match changing.as_mut() { Some(c) => c.await, None => std::future::pending().await } } => {
+                changing = None;
+                let Some(d) = microvms else { continue };
+                let (suspending, result, at) = match r {
+                    Ok(r) => r,
+                    Err(e) => (suspended.is_none(), Err(anyhow::Error::from(e)), Instant::now()),
+                };
+                match (suspending, result) {
+                    (true, Ok(())) => {
+                        let since = crate::expiry::now_ms();
+                        let settings = d.settings();
+                        let s = SandboxSuspended {
+                            since,
+                            until: settings.as_ref().map(|st| fctl_domain::microvm::terminate_at(since, st)),
+                            microvm: d.microvm_id(&sb.name),
+                        };
+                        tracing::info!("suspended {}", sb.name);
+                        uplink.send(UplinkUp::AgentLink { unreachable: None, paused: None, suspended: Some(s.clone()) });
+                        if let Some(st) = &settings {
+                            host_log(&uplink, LogLevel::Info, suspended_words(st.suspend_after_secs));
+                        }
+                        set_suspended(Some(since));
+                        reach.told_nothing(Instant::now());
+                        suspended = Some(s);
+                    }
+                    (true, Err(e)) => {
+                        tracing::warn!("suspending {}: {e:#}", sb.name);
+                        host_log(&uplink, LogLevel::Warn, format!("Its host couldn't suspend its microVM, which runs on: {e:#}"));
+                        quiet_since = None;
+                        attach_at = Some(Instant::now());
+                    }
+                    (false, Ok(())) => {
+                        let since = suspended.take().map_or(0, |s| crate::expiry::now_ms() - s.since);
+                        tracing::info!("resumed {} in {:?}", sb.name, at.elapsed());
+                        uplink.send(UplinkUp::AgentLink { unreachable: None, paused: None, suspended: None });
+                        host_log(&uplink, LogLevel::Info, resumed_words(at.elapsed(), since));
+                        set_suspended(None);
+                        reach.told_nothing(Instant::now());
+                        quiet_since = None;
+                        checkpointed = false;
+                        attach_at = Some(Instant::now());
+                    }
+                    (false, Err(e)) => {
+                        // Gone, or it won't resume: what came for the agent
+                        // waits for the session's next run, in a new one.
+                        tracing::warn!("resuming {}: {e:#}", sb.name);
+                        let _ = d.remove(&sb).await;
+                        break (
+                            SessionStatus::Stopped,
+                            Some(fctl_domain::microvm::unresumed_reason(&format!("{e:#}"), checkpointed)),
+                        );
+                    }
+                }
+            }
             c = cmds.recv() => match c {
+                Some(SessionCmd::LetGo) => {
+                    if let Some(d) = microvms
+                        && suspended.is_some()
+                        && changing.is_none()
+                        && checkpointed
+                    {
+                        tracing::info!("letting {} go to make room", sb.name);
+                        let _ = d.remove(&sb).await;
+                        break (SessionStatus::Stopped, Some(fctl_domain::microvm::evicted_reason()));
+                    }
+                }
+                // Its microVM suspended with its snapshot saved: it goes, and
+                // the session's next run carries on in a new one. One without
+                // a snapshot resumes, so that its agent stops as it would.
+                Some(SessionCmd::Stop { reason, destroy }) if microvms.is_some() && suspended.is_some() && changing.is_none() && checkpointed => {
+                    let _ = (reason, destroy);
+                    if let Some(d) = microvms {
+                        let _ = d.remove(&sb).await;
+                    }
+                    let why = match reason {
+                        StopReason::User => "Stopped",
+                        StopReason::Idle => "Stopped after being idle",
+                        StopReason::Deleted => "Stopped because the session was deleted",
+                        StopReason::Shutdown => "Stopped because the host is shutting down",
+                    };
+                    break (SessionStatus::Stopped, Some(why.to_owned()));
+                }
                 Some(SessionCmd::Stop { reason, destroy }) => {
                     // The agent stops what it does, and the sandbox writes
                     // out its disk, only once it runs: one that stays paused
@@ -2069,9 +2279,123 @@ async fn run(
                     resume_again_at = None;
                     free_disk.mark_changed();
                 }
+                if let Some(d) = microvms {
+                    let now = crate::expiry::now_ms();
+                    let settings = d.settings();
+                    let ends = d.ends_at(&sb.name);
+                    let nears_end = ends.is_some_and(|e| e - now <= fctl_domain::microvm::ENDING_MS);
+                    // Suspended: it goes once its while is up, or as Lambda's
+                    // end for it nears; with its snapshot saved, at once,
+                    // otherwise once its agent has stopped and saved one.
+                    if let Some(sus) = &suspended {
+                        let due = sus.until.is_some_and(|u| now >= u);
+                        if changing.is_none() && (due || nears_end) {
+                            // Its snapshot: saved, or saved as its agent stops now.
+                            let kept = checkpointed || saves_by_spec(spec.as_deref());
+                            let why = match (due, &settings) {
+                                (true, Some(st)) => fctl_domain::microvm::let_go_reason(st, kept),
+                                _ => fctl_domain::microvm::ending_reason(kept),
+                            };
+                            if checkpointed || !saves_by_spec(spec.as_deref()) {
+                                tracing::info!("letting {} go: {why}", sb.name);
+                                let _ = d.remove(&sb).await;
+                                break (SessionStatus::Stopped, Some(why));
+                            }
+                            if stop.is_none() {
+                                stop = Some((true, Instant::now() + crate::snapshots::STOP_SAVING));
+                                stop_since = Some(Instant::now());
+                                ending_reason = Some(why);
+                                queued.push(HostToAgent::Stop { reason: StopReason::Idle, grace_ms: 30_000 });
+                            }
+                        }
+                        continue;
+                    }
+                    // Waited with nothing running for the settings' while:
+                    // the agent saves the session's snapshot, then the host
+                    // suspends the microVM.
+                    if let Some(st) = &settings
+                        && changing.is_none()
+                        && stop.is_none()
+                        && exited.is_none()
+                        && held.is_none()
+                    {
+                        let quiet_for = Duration::from_secs(st.suspend_after_secs.into());
+                        match &checkpoint {
+                            None if agent_checkpoints
+                                && welcomed
+                                && said_hello
+                                && link.is_some()
+                                && quiet_since.is_some_and(|t| t.elapsed() >= quiet_for)
+                                && unconfirmed.is_empty()
+                                && queued.is_empty()
+                                && in_flight == 0
+                                && spool.is_none()
+                                && upload.is_none()
+                                && acked >= reported_seq() =>
+                            {
+                                let id = fctl_domain::ids::new_id("ckp", now);
+                                if let Some(l) = &link {
+                                    l.send(HostToAgent::Checkpoint { id: id.clone() });
+                                }
+                                checkpoint = Some(Checkpoint { id, asked: Instant::now(), saved: None });
+                            }
+                            Some(c) if c.saved.is_some() && spool.is_none() && upload.as_ref().is_none_or(|u| u.is_finished()) => {
+                                let mut saved = c.saved == Some(true);
+                                if let Some(up) = upload.take() {
+                                    match up.await {
+                                        Ok(Ok(())) => {}
+                                        Ok(Err(e)) => {
+                                            saved = false;
+                                            host_log(&uplink, LogLevel::Warn, format!("The session's snapshot wasn't saved as its microVM suspended: {}. Its agent saves one as the session stops", e.why));
+                                        }
+                                        Err(e) => {
+                                            saved = false;
+                                            tracing::warn!("{session_id}: its snapshot's upload: {e}");
+                                        }
+                                    }
+                                }
+                                checkpoint = None;
+                                checkpointed = saved;
+                                d.set_checkpointed(&sb.name, saved);
+                                // What came meanwhile keeps it running.
+                                if quiet_since.is_some() && unconfirmed.is_empty() && queued.is_empty() {
+                                    link = None;
+                                    if let Some(a) = attaching.take() {
+                                        a.abort();
+                                    }
+                                    let (d, sb) = (d.clone(), sb.clone());
+                                    changing = Some(tokio::spawn(async move {
+                                        let at = Instant::now();
+                                        (true, d.suspend(&sb).await, at)
+                                    }));
+                                    continue;
+                                }
+                            }
+                            Some(c) if c.asked.elapsed() > Duration::from_secs(5 * 60) => {
+                                tracing::warn!("{session_id}: its agent never answered the checkpoint");
+                                checkpoint = None;
+                                quiet_since = None;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // At work as Lambda's end for its microVM nears: the
+                    // agent stops, saving its work, and a message carries the
+                    // session on in a new one.
+                    if stop.is_none() && exited.is_none() && changing.is_none() && nears_end {
+                        stop = Some((true, Instant::now() + crate::snapshots::STOP_SAVING));
+                        stop_since = Some(Instant::now());
+                        ending_reason = Some(fctl_domain::microvm::ending_reason(saves_by_spec(spec.as_deref())));
+                        let frame = HostToAgent::Stop { reason: StopReason::Shutdown, grace_ms: 30_000 };
+                        match &link {
+                            Some(l) => l.send(frame),
+                            None => queued.push(frame),
+                        }
+                    }
+                }
                 // A link that goes quiet is replaced. A paused sandbox's
                 // says nothing, and the viewers know why.
-                if held.is_some() {
+                if held.is_some() || suspended.is_some() || changing.is_some() {
                     continue;
                 }
                 if let Some(l) = link.as_mut() {
@@ -2155,6 +2479,11 @@ async fn run(
         });
     }
     let destroy = stop.map(|(d, _)| d).unwrap_or(false);
+    // Stopped for its microVM: the host's reason is the session's.
+    let outcome = match (ending_reason, outcome) {
+        (Some(why), (SessionStatus::Stopped, _)) => (SessionStatus::Stopped, Some(why)),
+        (_, outcome) => outcome,
+    };
     let (stopped, removed) = ctx.driver.finish(&sb, destroy).await;
     if let Err(e) = stopped {
         tracing::warn!("stopping {}: {e:#}", sb.name);
@@ -2200,6 +2529,7 @@ async fn resume(ctx: &HostCtx, sb: &Sandbox, uplink: &Uplink, notice: Notice) ->
     uplink.send(UplinkUp::AgentLink {
         unreachable: None,
         paused: None,
+        suspended: None,
     });
     if resumed {
         uplink.send(UplinkUp::Notice { notice });

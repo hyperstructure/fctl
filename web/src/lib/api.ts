@@ -584,6 +584,13 @@ export const api = {
   approveRunner: (id: string) => request<G.Runner>("POST", `/runners/${enc(id)}/approve`, {}),
   /** Removes a runner that waits for approval: its token stops working. */
   rejectRunner: (id: string) => request<G.Ok>("POST", `/runners/${enc(id)}/reject`, {}),
+  /** A runner's AWS Lambda microVMs: each one, how they are, and their settings for those who manage it. */
+  runnerMicrovms: (id: string) => request<G.RunnerMicrovms>("GET", `/runners/${enc(id)}/microvms`),
+  /** Sets a runner's microVM settings; its host runs new microVMs with them at once. */
+  putRunnerMicrovms: (id: string, settings: G.MicrovmSettings) =>
+    request<G.RunnerMicrovms>("PUT", `/runners/${enc(id)}/microvms`, {
+      settings,
+    } satisfies G.PutRunnerMicrovmsRequest),
 
   users: () => request<G.UserList>("GET", "/admin/users"),
   updateUser: (id: string, b: G.UpdateUserRequest) => request<G.User>("PATCH", `/admin/users/${enc(id)}`, b),

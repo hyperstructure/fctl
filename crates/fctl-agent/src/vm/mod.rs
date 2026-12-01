@@ -29,7 +29,7 @@ mod unpack;
 
 pub use boot::init;
 pub use mount::mount;
-pub use serve::serve;
+pub use serve::{Serving, handle_stream, serve};
 
 /// What the init reports to the host's `hello`.
 const VERSION: &str = env!("CARGO_PKG_VERSION");

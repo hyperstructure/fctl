@@ -1939,6 +1939,28 @@ impl Api {
         self.patch(&format!("/runners/{}", enc(id)), req).await
     }
 
+    /// A runner's AWS Lambda microVMs: how they are, every one, with their
+    /// settings for those who manage it.
+    pub async fn runner_microvms(&self, id: &str) -> Result<RunnerMicrovms> {
+        self.get(&format!("/runners/{}/microvms", enc(id))).await
+    }
+
+    /// Sets the settings of a runner's microVMs (its owner, the admins of
+    /// the workspace it belongs to): its host gets them at once.
+    pub async fn put_runner_microvms(
+        &self,
+        id: &str,
+        settings: &fctl_proto::microvm::MicrovmSettings,
+    ) -> Result<RunnerMicrovms> {
+        self.put(
+            &format!("/runners/{}/microvms", enc(id)),
+            &PutRunnerMicrovmsRequest {
+                settings: settings.clone(),
+            },
+        )
+        .await
+    }
+
     /// A new token for a runner (its owner, or the admins of the workspace
     /// it belongs to): the old one stops working, and its host
     /// disconnects until it has the new one.

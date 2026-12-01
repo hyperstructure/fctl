@@ -131,6 +131,10 @@ struct SocketInfo {
     /// An uplink: its host paused the sandbox, as it last said.
     #[serde(default)]
     sandbox_paused: Option<SandboxPaused>,
+    /// An uplink: its host suspended the sandbox, a microVM, as it last
+    /// said.
+    #[serde(default)]
+    sandbox_suspended: Option<fctl_proto::microvm::SandboxSuspended>,
     /// A viewer: when its access was last checked; an uplink: when its
     /// runner was.
     #[serde(default)]
@@ -160,6 +164,7 @@ struct RunnerView {
     /// How short of disk it is, as FleetObject last said.
     disk: Option<RunnerDisk>,
     sandbox_paused: Option<SandboxPaused>,
+    sandbox_suspended: Option<fctl_proto::microvm::SandboxSuspended>,
 }
 
 #[derive(Default)]
@@ -2565,6 +2570,12 @@ impl SessionObject {
         {
             runner_fields.push_str(&format!(r#","sandbox_paused":{p}"#));
         }
+        if let Some(s) = runner
+            .sandbox_suspended
+            .and_then(|s| serde_json::to_string(&s).ok())
+        {
+            runner_fields.push_str(&format!(r#","sandbox_suspended":{s}"#));
+        }
         format!(
             r#"{{"type":"snapshot","session":{session},"role":{role},"events":[{}],"has_more_before":{has_more_before},"next_seq":{},"live":[{live}],"viewers":{viewers},"runner_connected":{}{runner_fields}}}"#,
             events.join(","),
@@ -3264,6 +3275,7 @@ impl SessionObject {
             UplinkUp::AgentLink {
                 unreachable,
                 paused,
+                suspended,
             } => {
                 let unreachable = unreachable.map(|mut a| {
                     clip(&mut a.reason, REASON_MAX_CHARS);
@@ -3274,10 +3286,13 @@ impl SessionObject {
                     p
                 });
                 if let Ok(Some(mut info)) = ws.deserialize_attachment::<SocketInfo>()
-                    && (info.agent_unreachable != unreachable || info.sandbox_paused != paused)
+                    && (info.agent_unreachable != unreachable
+                        || info.sandbox_paused != paused
+                        || info.sandbox_suspended != suspended)
                 {
                     info.agent_unreachable = unreachable;
                     info.sandbox_paused = paused;
+                    info.sandbox_suspended = suspended;
                     let _ = ws.serialize_attachment(&info);
                     self.broadcast_runner(None);
                 }
@@ -3348,10 +3363,11 @@ impl SessionObject {
                 agent_unreachable: None,
                 disk,
                 sandbox_paused: None,
+                sandbox_suspended: None,
             },
             Some(info) => {
-                let (agent_unreachable, sandbox_paused) = info
-                    .map(|i| (i.agent_unreachable, i.sandbox_paused))
+                let (agent_unreachable, sandbox_paused, sandbox_suspended) = info
+                    .map(|i| (i.agent_unreachable, i.sandbox_paused, i.sandbox_suspended))
                     .unwrap_or_default();
                 RunnerView {
                     connected: true,
@@ -3359,6 +3375,7 @@ impl SessionObject {
                     agent_unreachable,
                     disk,
                     sandbox_paused,
+                    sandbox_suspended,
                 }
             }
             None => RunnerView {
@@ -3367,6 +3384,7 @@ impl SessionObject {
                 agent_unreachable: None,
                 disk,
                 sandbox_paused: None,
+                sandbox_suspended: None,
             },
         }
     }
@@ -3379,6 +3397,7 @@ impl SessionObject {
             agent_unreachable: view.agent_unreachable,
             disk: view.disk,
             sandbox_paused: view.sandbox_paused,
+            sandbox_suspended: view.sandbox_suspended,
         }) {
             self.broadcast(&text);
         }

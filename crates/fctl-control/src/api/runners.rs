@@ -146,7 +146,7 @@ async fn managed(ctx: &Ctx, id: &str) -> AppResult<Managed> {
 /// remove): who registered it, the admins of the workspace it belongs to,
 /// or an instance admin (`fctl_domain::workspace::can_manage_runner`). A
 /// new token is for its owners alone ([`rotate_token`]).
-async fn require_manager(ctx: &Ctx, id: &str) -> AppResult<Managed> {
+pub(crate) async fn require_manager(ctx: &Ctx, id: &str) -> AppResult<Managed> {
     let runner = managed(ctx, id).await?;
     let owner = runner.owner(ctx).await?;
     if fctl_domain::workspace::can_manage_runner(owner, ctx.user()?.is_admin()) {
@@ -158,6 +158,24 @@ async fn require_manager(ctx: &Ctx, id: &str) -> AppResult<Managed> {
         }
         RunnerOwner::Person { .. } => "Only the runner's owner and instance admins can do this",
     }))
+}
+
+/// A runner the caller sees, as they see it; not found otherwise.
+pub(crate) async fn visible_runner(ctx: &Ctx, id: &str) -> AppResult<Runner> {
+    let viewer = Viewer::instance(ctx).await?;
+    let view = viewer.view();
+    let rows: Vec<RunnerRow> = q(
+        &ctx.db,
+        &format!("{RUNNER_SELECT} WHERE r.id = ?"),
+        &[s(id)],
+    )?
+    .all()
+    .await?;
+    let row = rows
+        .first()
+        .filter(|r| r.visible_to(&view))
+        .ok_or_else(|| not_found("Runner"))?;
+    Ok(row.to_runner(&live(ctx).await, &view))
 }
 
 /// One runner as the caller sees it.
