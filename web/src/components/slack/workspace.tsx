@@ -2,8 +2,9 @@
 // workspace leads to, with a thread as Slack would show it, and Add to Slack for its admins (or, on an
 // instance without a Slack app, how its admins create one). Once connected: the Slack workspace, what
 // agents can see there in a sentence, and what the workspace lets people and agents do, grouped as
-// people meet it: who starts sessions where, what agents read, what they post, who fctl knows, what
-// Slack hears besides threads, and what transcripts keep. Members read it all; its admins change it.
+// people meet it: who starts sessions where, what agents read, what they post and how they write it,
+// who fctl knows, what Slack hears besides threads, and what transcripts keep. Members read it all;
+// its admins change it.
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -52,6 +53,7 @@ import {
 import { ChannelPicker } from "./channels";
 import { SlackThreadPreview } from "./preview";
 import { SlackAppSetup } from "./setup";
+import { SlackWriting } from "./writing";
 
 const isAdmin = (w: G.Workspace) => w.role === "owner" || w.role === "admin";
 
@@ -707,6 +709,7 @@ function Choices({
             }
           />
         </Settings>
+        <SlackWriting w={w} c={c} admin={admin} className="mt-6" />
       </Section>
       <Section
         title="People"

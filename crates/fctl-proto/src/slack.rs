@@ -408,6 +408,7 @@ pub struct SlackSettings {
     /// Absent: fctl's guidance ([`DEFAULT_SLACK_INSTRUCTIONS`]), which
     /// changes with fctl; empty: nothing. At most
     /// [`MAX_SLACK_INSTRUCTIONS`] characters.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub instructions: Option<String>,
 }
 

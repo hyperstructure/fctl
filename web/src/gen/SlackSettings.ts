@@ -49,4 +49,4 @@ match_email: boolean, transcripts: SlackTranscripts,
  * changes with fctl; empty: nothing. At most
  * [`MAX_SLACK_INSTRUCTIONS`] characters.
  */
-instructions: string | null, };
+instructions?: string | null, };
