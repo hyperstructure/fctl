@@ -21,7 +21,7 @@ pub const VERSION: &str = "2025-09-09";
 
 /// How many times a request goes in all while AWS asks to try again
 /// (throttling, a 5xx, no capacity just now).
-const TRIES: u32 = 4;
+pub(crate) const TRIES: u32 = 4;
 
 /// What AWS answered instead of what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,7 +152,7 @@ struct Page<T> {
 }
 
 /// Lambda's idle policy for a microVM.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdlePolicy {
     pub auto_resume_enabled: bool,
@@ -161,20 +161,20 @@ pub struct IdlePolicy {
 }
 
 /// `{"cloudWatch": {"logGroup": …}}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Logging {
     pub cloud_watch: CloudWatch,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudWatch {
     pub log_group: String,
 }
 
 /// What `RunMicrovm` takes.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRequest {
     pub client_token: String,
@@ -352,6 +352,19 @@ impl Api {
             host,
             first_wait: Duration::from_millis(500),
         })
+    }
+
+    /// The same, trying again sooner: for tests.
+    #[cfg(test)]
+    pub fn with_first_wait(mut self, wait: Duration) -> Self {
+        self.first_wait = wait;
+        self
+    }
+
+    /// The keys it signs with, for what else the host asks of AWS as it
+    /// does: the image's archive in S3.
+    pub fn keys(&self) -> Arc<Keys> {
+        self.keys.clone()
     }
 
     pub fn region(&self) -> &str {

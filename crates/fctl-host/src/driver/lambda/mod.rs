@@ -66,6 +66,9 @@ const IMAGE_EVERY: Duration = Duration::from_secs(10 * 60);
 const BUILDING_EVERY: Duration = Duration::from_secs(15);
 /// How long after a failed build it builds again.
 const REBUILD_AFTER: Duration = Duration::from_secs(30 * 60);
+/// How long the host waits before it tries again to terminate a microVM
+/// AWS hasn't let go of.
+const GOING_AGAIN: Duration = Duration::from_secs(30);
 
 fn now_ms() -> Millis {
     crate::expiry::now_ms()
@@ -115,11 +118,21 @@ struct Vm {
     /// it: letting it go loses nothing.
     #[serde(default)]
     checkpointed: bool,
+    /// What `RunMicrovm` was asked, until Lambda answered with its id: the
+    /// same request again (its client token) finds a microVM that Lambda
+    /// ran though its answer never came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<api::RunRequest>,
 }
 
 impl Vm {
     fn warm(&self) -> bool {
         self.name.starts_with("warm-")
+    }
+
+    /// One the host lets go of, which AWS hasn't said is gone yet.
+    fn going(&self) -> bool {
+        self.name.starts_with("going-")
     }
 }
 
@@ -166,6 +179,9 @@ struct Inner {
     upkeep_started: AtomicBool,
     listed_at: Mutex<Option<Instant>>,
     region: Mutex<Option<String>>,
+    /// Held across a save's snapshot of `saved` and its write, so that
+    /// saves write one at a time, the newest last.
+    save_lock: Mutex<()>,
 }
 
 /// Runs sessions in AWS Lambda microVMs.
@@ -218,6 +234,7 @@ impl LambdaDriver {
                 wake: Notify::new(),
                 changed: AtomicU64::new(1),
                 upkeep_started: AtomicBool::new(false),
+                save_lock: Mutex::new(()),
                 listed_at: Mutex::new(None),
                 region: Mutex::new(None),
             }),
@@ -285,6 +302,7 @@ impl LambdaDriver {
     }
 
     fn save(&self) {
+        let _one = lock(&self.inner.save_lock);
         let text = match serde_json::to_string_pretty(&*lock(&self.inner.saved)) {
             Ok(t) => t,
             Err(e) => {
@@ -731,6 +749,7 @@ impl LambdaDriver {
             arch: None,
             ended: false,
             checkpointed: false,
+            run: None,
         }
     }
 
@@ -829,13 +848,20 @@ impl LambdaDriver {
             maximum_duration_in_seconds: MAX_LIFETIME_SECS,
             run_hook_payload: payload,
         };
-        // Kept before it runs: a host that stops now finds it again.
+        // Kept before it runs, with what it asks: a host that stops now,
+        // or whose answer never comes, finds it again.
         self.put(Vm {
             name: name.to_owned(),
+            run: Some(req.clone()),
             ..vm
         });
         let ran = match api.run(&req).await {
             Ok(ran) => ran,
+            // Lambda may have run it: the upkeep asks again, and lets it go.
+            Err(e) if e.transient() => {
+                self.let_go(name);
+                return Err(self.fail(e, "running a microVM"));
+            }
             Err(e) => {
                 self.forget(name);
                 return Err(self.fail(e, "running a microVM"));
@@ -845,11 +871,17 @@ impl LambdaDriver {
         let id = ran.microvm_id.clone();
         self.update(name, |v| {
             v.id = Some(id.clone());
+            v.run = None;
             v.endpoint.clone_from(&ran.endpoint);
             v.started_at = ran.started_at_ms().unwrap_or(v.started_at);
             v.image_version.clone_from(&ran.image_version);
         });
-        self.wait_running(name, &id).await
+        if let Err(e) = self.wait_running(name, &id).await {
+            // One that never ran, or went, is let go of; none is left behind.
+            self.terminate_vm(name).await;
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Waits for Lambda to say the microVM runs.
@@ -1195,27 +1227,135 @@ impl LambdaDriver {
     async fn terminate_vm(&self, name: &str) {
         let Some(vm) = self.vm(name) else { return };
         let Some(id) = vm.id.clone() else {
-            self.forget(name);
+            // Asked to run with no answer yet: the upkeep asks again for its
+            // id, then lets it go. Never asked: nothing ran.
+            match vm.run {
+                Some(_) => self.let_go(name),
+                None => self.forget(name),
+            }
             return;
         };
         self.update(name, |v| {
             v.state = MicrovmState::Terminating;
             v.since = now_ms();
         });
-        match self.api().await {
-            Ok(api) => match api.terminate(&id).await {
-                Ok(()) => {}
-                Err(e) if e.not_found() => {}
-                Err(e) => {
-                    tracing::warn!("terminating {id}: {e}");
-                    self.note(Err(&e), "letting a microVM go");
-                    // Lambda lets it go by itself: its idle policy, or its
-                    // lifetime.
-                }
-            },
-            Err(e) => tracing::warn!("terminating {id}: {e:#}"),
+        let api = match self.api().await {
+            Ok(api) => api,
+            Err(e) => {
+                tracing::warn!("terminating {id}: {e:#}");
+                self.let_go(name);
+                return;
+            }
+        };
+        match api.terminate(&id).await {
+            Ok(()) => self.forget(name),
+            Err(e) if e.not_found() => self.forget(name),
+            Err(e) => {
+                tracing::warn!("terminating {id}: {e}");
+                self.note(Err(&e), "letting a microVM go");
+                // Kept, and tried again, until AWS says it's gone: one left
+                // running costs and counts against the quota for hours.
+                self.let_go(name);
+            }
         }
-        self.forget(name);
+    }
+
+    /// Keeps a microVM the host lets go of, which AWS hasn't said is gone,
+    /// as `going-…`, which the upkeep terminates: its sandbox's name is
+    /// free for the next run.
+    fn let_go(&self, name: &str) {
+        {
+            let mut saved = lock(&self.inner.saved);
+            let taken: Vec<String> = saved.vms.iter().map(|v| v.name.clone()).collect();
+            let Some(v) = saved.vms.iter_mut().find(|v| v.name == name) else {
+                return;
+            };
+            if !v.going() {
+                let tag: String =
+                    v.id.as_deref()
+                        .unwrap_or(&v.client_token)
+                        .trim_start_matches("mvm-")
+                        .chars()
+                        .filter(char::is_ascii_alphanumeric)
+                        .take(12)
+                        .collect();
+                let mut going = format!("going-{tag}");
+                let mut n = 1;
+                while taken.contains(&going) {
+                    n += 1;
+                    going = format!("going-{tag}-{n}");
+                }
+                v.name = going;
+            }
+            v.state = MicrovmState::Terminating;
+            v.ended = true;
+            v.since = now_ms();
+        }
+        self.save();
+        self.note_changed();
+    }
+
+    /// Terminates the microVMs the host let go of that AWS hasn't said are
+    /// gone, every [`GOING_AGAIN`]: asking again to run one whose answer
+    /// never came (its client token finds it) to learn its id first. Lambda
+    /// ends any microVM 8 hours after it started, so one older than that is
+    /// forgotten.
+    async fn retry_going(&self) {
+        let now = now_ms();
+        let due: Vec<Vm> = lock(&self.inner.saved)
+            .vms
+            .iter()
+            .filter(|v| v.going() && now - v.since >= GOING_AGAIN.as_millis() as i64)
+            .cloned()
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let Ok(api) = self.api().await else { return };
+        for vm in due {
+            if now > rules::ends_at(vm.started_at) + rules::ENDING_MS {
+                tracing::info!("{}: Lambda has ended it by now", vm.name);
+                self.forget(&vm.name);
+                continue;
+            }
+            let id = match (&vm.id, &vm.run) {
+                (Some(id), _) => id.clone(),
+                (None, Some(req)) => match api.run(req).await {
+                    Ok(ran) => {
+                        let id = ran.microvm_id.clone();
+                        self.update(&vm.name, |v| {
+                            v.id = Some(id.clone());
+                            v.run = None;
+                        });
+                        id
+                    }
+                    // Refused: it never ran.
+                    Err(e) if !e.transient() => {
+                        tracing::info!("{}: {e}", vm.name);
+                        self.forget(&vm.name);
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!("{}: asking again for its microVM: {e}", vm.name);
+                        self.update(&vm.name, |v| v.since = now_ms());
+                        continue;
+                    }
+                },
+                (None, None) => {
+                    self.forget(&vm.name);
+                    continue;
+                }
+            };
+            match api.terminate(&id).await {
+                Ok(()) => self.forget(&vm.name),
+                Err(e) if e.not_found() => self.forget(&vm.name),
+                Err(e) => {
+                    tracing::warn!("terminating {id} again: {e}");
+                    self.note(Err(&e), "letting a microVM go");
+                    self.update(&vm.name, |v| v.since = now_ms());
+                }
+            }
+        }
     }
 
     // ───────────────────────────── upkeep ─────────────────────────────
@@ -1224,6 +1364,7 @@ impl LambdaDriver {
     /// microVMs' states current, the warm pool full, and lets go of the
     /// microVMs no session or pool needs.
     async fn upkeep(&self) {
+        self.retry_going().await;
         let Some(settings) = self.settings() else {
             return;
         };
@@ -1459,7 +1600,9 @@ impl LambdaDriver {
             return Ok(());
         };
         let arch = settings.arch.unwrap_or_default();
-        let uri = self.upload_artifact(artifacts, &region, arch).await?;
+        let uri = self
+            .upload_artifact(artifacts, &region, arch, api.keys())
+            .await?;
         let req = image::request(&image::Build {
             settings,
             fctl,
@@ -1520,13 +1663,15 @@ impl LambdaDriver {
         Ok(())
     }
 
-    /// Puts the archive Lambda builds the image from in `artifacts`; its
+    /// Puts the archive Lambda builds the image from in `artifacts`, with
+    /// the keys the host calls Lambda with (a role it assumes, say); its
     /// `s3://` URI.
     async fn upload_artifact(
         &self,
         artifacts: &str,
         region: &str,
         arch: fctl_proto::microvm::MicrovmArch,
+        keys: Arc<Keys>,
     ) -> Result<String> {
         let bucket =
             fctl_domain::snapshots::Bucket::parse(artifacts).map_err(anyhow::Error::msg)?;
@@ -1545,7 +1690,8 @@ impl LambdaDriver {
             ..crate::config::SnapshotsConfig::default()
         })
         .await?
-        .context("no bucket for the image's archive")?;
+        .context("no bucket for the image's archive")?
+        .with_keys(keys);
         let key = match bucket.prefix.as_str() {
             "" => format!("fctl-{}-{}.zip", crate::agentbin::VERSION, arch.rust()),
             p => format!("{p}/fctl-{}-{}.zip", crate::agentbin::VERSION, arch.rust()),
@@ -1603,16 +1749,16 @@ impl LambdaDriver {
         }
     }
 
-    /// Lets go of microVMs no session or pool needs: suspended ones whose
-    /// session stopped once they have been suspended for the settings'
-    /// while, and those near their end.
+    /// Lets go of microVMs no session or pool needs: those whose session's
+    /// run ended, once suspended for the settings' while or near their end.
+    /// A session that runs lets its own go, saving its snapshot first.
     async fn let_go_of_stale(&self, settings: &MicrovmSettings) {
         let now = now_ms();
         let busy: Vec<String> = lock(&self.inner.busy).keys().cloned().collect();
         let stale: Vec<String> = lock(&self.inner.saved)
             .vms
             .iter()
-            .filter(|v| !v.warm() && !busy.contains(&v.name))
+            .filter(|v| v.ended && !v.warm() && !v.going() && !busy.contains(&v.name))
             .filter(|v| {
                 let suspended = v.state == MicrovmState::Suspended
                     && rules::terminate_at(v.suspended_at.unwrap_or(v.since), settings) <= now;
@@ -1773,5 +1919,256 @@ pub fn problem_words(e: &api::Error, doing: &str) -> String {
         "unreachable" => format!("The host couldn't reach Lambda for {doing}: {}", e.message),
         "settings" => format!("Lambda refused {doing}: {e}"),
         _ => format!("Lambda failed {doing}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A stand-in for Lambda's API: `TerminateMicrovm` answers a server
+    /// error to its first `fail` requests, then as it should, and
+    /// `RunMicrovm` runs `mvm-found`, as Lambda answers a request again
+    /// with its client token. Its URL, and the requests it had.
+    async fn lambda(fail: usize) -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let had: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = had.clone();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = vec![0u8; 1 << 14];
+                    let end = loop {
+                        let n = match conn.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => n,
+                        };
+                        buf.extend(chunk.iter().take(n));
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let head =
+                        String::from_utf8_lossy(buf.get(..end).unwrap_or_default()).to_string();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.split_once(':')
+                                .filter(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+                        })
+                        .and_then(|(_, v)| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    while buf.len() < end + length {
+                        match conn.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend(chunk.iter().take(n)),
+                        }
+                    }
+                    let first = head.lines().next().unwrap_or_default().to_owned();
+                    let mut parts = first.split(' ');
+                    let request = format!(
+                        "{} {}",
+                        parts.next().unwrap_or_default(),
+                        parts.next().unwrap_or_default()
+                    );
+                    let terminates = {
+                        let Ok(mut log) = log.lock() else { return };
+                        log.push(request.clone());
+                        log.iter().filter(|r| r.starts_with("DELETE ")).count()
+                    };
+                    let (status, body) = if request.starts_with("DELETE ") {
+                        if terminates <= fail {
+                            ("500 Internal Server Error", r#"{"message":"try again"}"#)
+                        } else {
+                            ("200 OK", "{}")
+                        }
+                    } else if request == format!("POST /{}/microvms", api::VERSION) {
+                        ("200 OK", r#"{"microvmId":"mvm-found","state":"PENDING"}"#)
+                    } else {
+                        ("404 Not Found", r#"{"message":"no such thing"}"#)
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = conn.write_all(answer.as_bytes()).await;
+                    let _ = conn.shutdown().await;
+                });
+            }
+        });
+        Ok((url, had))
+    }
+
+    fn driver(dir: &std::path::Path, url: &str) -> anyhow::Result<LambdaDriver> {
+        let mut cfg = HostConfig {
+            data_dir: Some(dir.to_path_buf()),
+            ..HostConfig::default()
+        };
+        cfg.lambda.endpoint = Some(url.to_owned());
+        cfg.lambda.region = Some("us-east-1".into());
+        let d = LambdaDriver::new(&cfg);
+        let keys = Keys::fixed(
+            "us-east-1",
+            fctl_domain::sigv4::Credentials {
+                access_key_id: "AKIDTEST".into(),
+                secret_access_key: "test".into(),
+                session_token: None,
+            },
+        );
+        let api = Api::new(Arc::new(keys), Some(url))
+            .map_err(anyhow::Error::msg)?
+            .with_first_wait(Duration::from_millis(1));
+        *lock(&d.inner.api) = Some(Arc::new(api));
+        Ok(d)
+    }
+
+    fn names(d: &LambdaDriver) -> Vec<String> {
+        lock(&d.inner.saved)
+            .vms
+            .iter()
+            .map(|v| v.name.clone())
+            .collect()
+    }
+
+    /// Makes the records due for the upkeep's next try.
+    fn age(d: &LambdaDriver) {
+        for v in &mut lock(&d.inner.saved).vms {
+            v.since -= GOING_AGAIN.as_millis() as i64 + 1_000;
+        }
+    }
+
+    #[tokio::test]
+    async fn microvms_aws_hasnt_let_go_of_are_kept_and_terminated_again() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        // Each call tries four times: the first call fails throughout.
+        let (url, had) = lambda(api::TRIES as usize).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut vm = d.new_vm("fctl-ses-a", "f");
+        vm.id = Some("mvm-a1b2c3d4".into());
+        vm.state = MicrovmState::Suspended;
+        d.put(vm);
+
+        d.terminate_vm("fctl-ses-a").await;
+        // Its sandbox's name is free, and the host keeps it as going.
+        assert_eq!(names(&d), ["going-a1b2c3d4"]);
+        assert!(d.list().is_empty());
+        let kept = d
+            .vm("going-a1b2c3d4")
+            .ok_or_else(|| anyhow::anyhow!("not kept"))?;
+        assert_eq!(kept.state, MicrovmState::Terminating);
+        // It survives a restart.
+        let again = driver(dir.path(), &url)?;
+        assert_eq!(names(&again), ["going-a1b2c3d4"]);
+
+        // Not yet due: nothing is asked.
+        d.retry_going().await;
+        assert_eq!(names(&d), ["going-a1b2c3d4"]);
+        age(&d);
+        d.retry_going().await;
+        assert!(names(&d).is_empty());
+        let deletes = lock(&had)
+            .iter()
+            .filter(|r| r.as_str() == format!("DELETE /{}/microvms/mvm-a1b2c3d4", api::VERSION))
+            .count();
+        assert_eq!(deletes, api::TRIES as usize + 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_microvm_whose_run_went_unanswered_is_found_by_its_token_and_let_go()
+    -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (url, had) = lambda(0).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut vm = d.new_vm("warm-1", "f");
+        vm.run = Some(api::RunRequest {
+            client_token: vm.client_token.clone(),
+            image_identifier: "arn:aws:lambda:us-east-1:123456789012:microvm-image:fctl-sandbox"
+                .into(),
+            image_version: Some("1".into()),
+            execution_role_arn: None,
+            idle_policy: api::IdlePolicy {
+                auto_resume_enabled: false,
+                max_idle_duration_seconds: 28_800,
+                suspended_duration_seconds: 4_200,
+            },
+            ingress_network_connectors: vec![],
+            egress_network_connectors: vec![],
+            kms_key_identifier: None,
+            logging: None,
+            maximum_duration_in_seconds: MAX_LIFETIME_SECS,
+            run_hook_payload: "{}".into(),
+        });
+        d.put(vm);
+        d.terminate_vm("warm-1").await;
+        let going = names(&d);
+        assert_eq!(going.len(), 1);
+        assert!(going.iter().all(|n| n.starts_with("going-")), "{going:?}");
+        age(&d);
+        d.retry_going().await;
+        assert!(names(&d).is_empty());
+        let asked = lock(&had).clone();
+        assert_eq!(
+            asked,
+            [
+                format!("POST /{}/microvms", api::VERSION),
+                format!("DELETE /{}/microvms/mvm-found", api::VERSION),
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_upkeep_lets_go_only_of_microvms_whose_run_ended() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (url, had) = lambda(0).await?;
+        let d = driver(dir.path(), &url)?;
+        let settings = rules::defaults(MicrovmImage::Own {
+            arn: "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents".into(),
+            version: None,
+        });
+        // Both near Lambda's end for them, and both suspended past the
+        // settings' while: the session that runs lets its own go.
+        let long_ago = now_ms() - MAX_LIFETIME_SECS as i64 * 1000 + 5 * 60_000;
+        for (name, ended) in [("fctl-ses-live", false), ("fctl-ses-done", true)] {
+            let mut vm = d.new_vm(name, "f");
+            vm.id = Some(format!("mvm-{name}"));
+            vm.state = MicrovmState::Suspended;
+            vm.started_at = long_ago;
+            vm.suspended_at = Some(long_ago);
+            vm.ended = ended;
+            d.put(vm);
+        }
+        d.let_go_of_stale(&settings).await;
+        assert_eq!(names(&d), ["fctl-ses-live"]);
+        assert_eq!(
+            lock(&had).clone(),
+            [format!(
+                "DELETE /{}/microvms/mvm-fctl-ses-done",
+                api::VERSION
+            )]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_past_lambdas_end_for_it_is_forgotten_without_asking() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (url, had) = lambda(0).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut vm = d.new_vm("going-old", "f");
+        vm.id = Some("mvm-old".into());
+        vm.state = MicrovmState::Terminating;
+        vm.started_at = now_ms() - 9 * 3_600_000;
+        d.put(vm);
+        age(&d);
+        d.retry_going().await;
+        assert!(names(&d).is_empty());
+        assert!(lock(&had).is_empty());
+        Ok(())
     }
 }

@@ -15,7 +15,7 @@ use fctl_proto::runner::SnapshotStore;
 use http::Method;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Objects up to this size go in one PUT; larger ones in parts of
@@ -53,6 +53,9 @@ enum Source {
     /// The machine's: the `AWS_*` variables, a web identity, a container's
     /// credentials, or the instance's role.
     Machine,
+    /// Another part of the host's, which keeps them: a lambda host's,
+    /// which may be a role it assumes (`[lambda] role_arn`).
+    Keys(Arc<crate::aws::Keys>),
 }
 
 pub struct Store {
@@ -426,7 +429,17 @@ impl Store {
         Ok((url, signed))
     }
 
+    /// The same bucket, reached with `keys` rather than the machine's.
+    pub fn with_keys(mut self, keys: Arc<crate::aws::Keys>) -> Self {
+        self.source = Source::Keys(keys);
+        self
+    }
+
     async fn credentials(&self) -> Result<Credentials, String> {
+        // They keep and renew their own.
+        if let Source::Keys(keys) = &self.source {
+            return keys.get().await;
+        }
         if let Ok(cached) = self.cached.lock()
             && let Some((creds, at)) = cached.as_ref()
             && at.elapsed() < CREDENTIALS_FOR
@@ -443,6 +456,7 @@ impl Store {
                 session_token: None,
             },
             Source::Machine => machine_credentials(&self.http, &self.region).await?,
+            Source::Keys(keys) => keys.get().await?,
         };
         if let Ok(mut cached) = self.cached.lock() {
             *cached = Some((creds.clone(), Instant::now()));
