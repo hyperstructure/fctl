@@ -124,8 +124,6 @@ impl Error {
             )
     }
 
-    /// What kind of trouble it is, as [`fctl_proto::microvm::MicrovmProblem::kind`]
-    /// says.
     /// Lambda refused the request itself as one it would never carry out:
     /// asked again, the same request never ran before either.
     pub fn invalid_request(&self) -> bool {
@@ -139,6 +137,8 @@ impl Error {
             )
     }
 
+    /// What kind of trouble it is, as [`fctl_proto::microvm::MicrovmProblem::kind`]
+    /// says.
     pub fn kind(&self) -> &'static str {
         match self.code.as_str() {
             "AccessDeniedException"
