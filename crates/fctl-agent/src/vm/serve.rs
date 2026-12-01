@@ -63,7 +63,7 @@ async fn reply(w: &mut (impl AsyncWrite + Unpin), r: &Reply) -> Result<()> {
 
 async fn handle(conn: VsockStream) -> Result<()> {
     let (r, w) = conn.into_split();
-    handle_stream(r, w, &Serving::default()).await
+    handle_stream(r, w, &Serving::firecracker()).await
 }
 
 /// What a server of [`fctl_proto::vm`]'s requests is: the init of a
@@ -85,6 +85,18 @@ pub struct Serving {
     /// It may power the machine off when asked (Firecracker's init); in a
     /// Lambda microVM, Lambda terminates it.
     pub shutdown: bool,
+}
+
+impl Serving {
+    /// A Firecracker VM's init: it powers the VM off when the host asks,
+    /// writing what its disks hold first, so that a VM stopped without its
+    /// memory saved boots again with all its session wrote.
+    pub fn firecracker() -> Self {
+        Self {
+            shutdown: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Answers one request on a connection, and carries what follows it.
@@ -376,6 +388,13 @@ async fn shutdown() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_firecracker_vm_powers_off_when_asked_and_a_lambda_microvm_doesnt() {
+        assert!(Serving::firecracker().shutdown);
+        assert!(!Serving::firecracker().as_itself);
+        assert!(!Serving::default().shutdown);
+    }
 
     #[test]
     fn programs_get_the_images_environment_and_a_home() {
