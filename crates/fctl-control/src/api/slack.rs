@@ -952,9 +952,10 @@ pub async fn update(ctx: &mut Ctx, req: &mut Request, id: &str, team: &str) -> A
         st.instructions = match v {
             None => None,
             Some(text) => {
+                // Counted as kept, with Unix line ends, as the web app counts it.
                 let text = fctl_domain::validate::text(
                     "instructions",
-                    &text,
+                    &text.replace("\r\n", "\n"),
                     fctl_proto::slack::MAX_SLACK_INSTRUCTIONS,
                 )?;
                 task::kept_instructions(&text)
