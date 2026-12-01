@@ -515,17 +515,29 @@ pub fn fingerprint(s: &MicrovmSettings, image_version: &str) -> String {
     )
 }
 
-/// Of the sessions whose microVMs are suspended, each with when it was, the
-/// `n` the host lets go first to make room for new ones: those suspended
-/// longest.
-pub fn evict(suspended: &[(String, Millis)], n: usize) -> Vec<String> {
-    let mut by_age: Vec<&(String, Millis)> = suspended.iter().collect();
-    by_age.sort_by_key(|(id, since)| (*since, id.clone()));
-    by_age
-        .into_iter()
-        .take(n)
-        .map(|(id, _)| id.clone())
-        .collect()
+/// A session whose microVM is suspended, as the host weighs letting it go
+/// to make room for a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suspended {
+    pub session: String,
+    /// Since when.
+    pub since: Millis,
+    /// Its snapshot was saved as it suspended: letting it go loses nothing.
+    pub checkpointed: bool,
+    /// Asked already to make room for another.
+    pub asked: bool,
+}
+
+/// The session whose suspended microVM the host lets go to make room for a
+/// new one: of those whose snapshot was saved and that weren't asked
+/// already, the one suspended longest. `None`: none can go, and the new
+/// session waits for room.
+pub fn make_room(suspended: &[Suspended]) -> Option<String> {
+    suspended
+        .iter()
+        .filter(|s| s.checkpointed && !s.asked)
+        .min_by_key(|s| (s.since, s.session.clone()))
+        .map(|s| s.session.clone())
 }
 
 /// "90 seconds", "2 minutes", "1 hour", "1h 30m": a span of seconds as the
@@ -792,17 +804,30 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_suspended_go_first() {
-        let suspended = [
-            ("ses_b".to_owned(), 300),
-            ("ses_a".to_owned(), 100),
-            ("ses_c".to_owned(), 200),
+    fn the_longest_suspended_whose_snapshot_was_saved_goes_once() {
+        let s = |session: &str, since, checkpointed, asked| Suspended {
+            session: session.into(),
+            since,
+            checkpointed,
+            asked,
+        };
+        let mut suspended = vec![
+            s("ses_b", 300, true, false),
+            // The longest, but its snapshot wasn't saved: it would lose
+            // its conversation, so it doesn't go.
+            s("ses_a", 100, false, false),
+            s("ses_c", 200, true, false),
         ];
-        assert_eq!(
-            evict(&suspended, 2),
-            vec!["ses_a".to_owned(), "ses_c".to_owned()]
-        );
-        assert!(evict(&suspended, 0).is_empty());
+        assert_eq!(make_room(&suspended).as_deref(), Some("ses_c"));
+        // Asked already: the next start picks the next.
+        if let Some(c) = suspended.iter_mut().find(|x| x.session == "ses_c") {
+            c.asked = true;
+        }
+        assert_eq!(make_room(&suspended).as_deref(), Some("ses_b"));
+        if let Some(b) = suspended.iter_mut().find(|x| x.session == "ses_b") {
+            b.asked = true;
+        }
+        assert_eq!(make_room(&suspended), None);
     }
 
     #[test]

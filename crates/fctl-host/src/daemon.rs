@@ -68,6 +68,9 @@ pub struct Daemon {
     /// Starts that wait for the previous run of the same session to finish,
     /// or for a chore on its sandbox.
     pending_starts: HashMap<SessionId, Box<SessionSpec>>,
+    /// Sessions asked to let their suspended microVM go, to make room for
+    /// another: each is asked once, and the next start picks another.
+    letting_go: std::collections::HashSet<SessionId>,
     next_request: u64,
     /// When to remove expired stopped sandboxes (see `expiry`).
     sweep: tokio::time::Interval,
@@ -384,6 +387,7 @@ impl Daemon {
             chores_rx,
             outbox: VecDeque::new(),
             pending_starts: HashMap::new(),
+            letting_go: std::collections::HashSet::new(),
             next_request: 0,
             sweep: tokio::time::interval_at(tokio::time::Instant::now() + SWEEP_EVERY, SWEEP_EVERY),
             sweeping: false,
@@ -2084,13 +2088,29 @@ impl Daemon {
         if (running + waiting) as u32 >= self.capacity() {
             return Err("the host is at capacity".into());
         }
+        // Only one whose snapshot was saved lets its microVM go (losing
+        // nothing), and only once: one already asked holds no room for this.
         if let Some(d) = self.ctx.driver.lambda()
             && d.full()
-            && let Some(longest) = fctl_domain::microvm::evict(&suspended, 1).first()
-            && let Some(h) = self.sessions.get(&SessionId(longest.clone()))
         {
-            tracing::info!("{longest}'s microVM goes to make room for {id}'s");
-            let _ = h.tx.send(SessionCmd::LetGo);
+            let sessions = &self.sessions;
+            self.letting_go.retain(|s| sessions.contains_key(s));
+            let weighed: Vec<fctl_domain::microvm::Suspended> = suspended
+                .iter()
+                .map(|(s, since)| fctl_domain::microvm::Suspended {
+                    session: s.clone(),
+                    since: *since,
+                    checkpointed: d.checkpointed(&sandbox_name(s)),
+                    asked: self.letting_go.contains(&SessionId(s.clone())),
+                })
+                .collect();
+            if let Some(longest) = fctl_domain::microvm::make_room(&weighed)
+                && let Some(h) = self.sessions.get(&SessionId(longest.clone()))
+            {
+                tracing::info!("{longest}'s microVM goes to make room for {id}'s");
+                let _ = h.tx.send(SessionCmd::LetGo);
+                self.letting_go.insert(SessionId(longest));
+            }
         }
         if self.busy.contains_key(&sandbox_name(id.as_str())) {
             tracing::info!("{id} starts once its sandbox is stopped or removed");
