@@ -428,9 +428,21 @@ read what theirs see in `fctl workspaces show`.
 whether fctl's app may still act there, what agents read, what it lets
 people and agents do (`set`: `--channels`, `--direct-messages`,
 `--search`, `--agent-replies`, `--notifications`, `--project-events`,
-`--match-email`, each `on` or `off`, and `--transcripts keep` or `drop`),
+`--match-email`, each `on` or `off`, `--transcripts keep` or `drop`, and
+how agents write what they post there, `--instructions` or
+`--instructions-file`: `default` for fctl's guidance, `""` for none),
 its mapped and readable channels, and how many members linked their
-Slack account; `--team` names one where it works in several. Only public
+Slack account; `--team` names one where it works in several. `fctl
+workspaces slack instructions` prints what agents are told about writing
+there, to start your own from:
+
+```sh
+fctl workspaces slack instructions > slack.md
+fctl workspaces slack set --instructions-file slack.md
+fctl workspaces slack set --instructions default   # fctl's guidance again
+```
+
+Only public
 channels are listed, mapped and made readable from here: a private
 channel's members invite fctl's app, and an admin who mentions it there
 can remember the project they choose for the channel

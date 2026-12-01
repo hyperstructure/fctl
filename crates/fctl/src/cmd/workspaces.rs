@@ -2512,7 +2512,10 @@ mod tests {
         assert!(set(&["--instructions-file", "-"]).is_ok_and(|s| s.1.is_some()));
         assert!(set(&["--instructions", "x", "--instructions-file", "-"]).is_err());
         assert_eq!(
-            writing_words(&Some("Answer in one line.\n\n- No tables.\n".into()), "Acme"),
+            writing_words(
+                &Some("Answer in one line.\n\n- No tables.\n".into()),
+                "Acme"
+            ),
             "Agents write in Slack as Acme's admins ask: Answer in one line. (and 1 more line)"
         );
         assert_eq!(

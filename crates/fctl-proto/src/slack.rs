@@ -947,6 +947,17 @@ mod tests {
     }
 
     #[test]
+    fn the_slack_docs_show_fctls_guidance_as_it_is() {
+        let docs =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/slack.md"))
+                .must();
+        assert!(
+            docs.contains(&format!("```text\n{DEFAULT_SLACK_INSTRUCTIONS}\n```")),
+            "docs/slack.md shows fctl's guidance for writing in Slack as DEFAULT_SLACK_INSTRUCTIONS says it"
+        );
+    }
+
+    #[test]
     fn an_update_tells_fctls_guidance_from_none_and_from_leaving_it_out() {
         let u: UpdateSlackRequest = serde_json::from_str("{}").must();
         assert_eq!(u.instructions, None);

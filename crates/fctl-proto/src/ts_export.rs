@@ -447,8 +447,8 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
     // Values the web app shows as they are here, beside the types.
     let instructions = serde_json::to_string(session::DEFAULT_PULL_REQUEST_INSTRUCTIONS)
         .map_err(std::io::Error::other)?;
-    let slack = serde_json::to_string(slack::DEFAULT_SLACK_INSTRUCTIONS)
-        .map_err(std::io::Error::other)?;
+    let slack =
+        serde_json::to_string(slack::DEFAULT_SLACK_INSTRUCTIONS).map_err(std::io::Error::other)?;
     std::fs::write(
         dir.join(DEFAULTS_FILE),
         format!(

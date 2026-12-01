@@ -248,6 +248,40 @@ A workspace's admins choose, for each Slack workspace it works in, on the
 | Projects' events (`--project-events`) | on | Projects post the events they choose to a channel |
 | Know people by their verified address (`--match-email`) | off | People who haven't linked an account are known by their address, where the instance allows it |
 | Transcripts (`--transcripts keep` or `drop`) | keep | **Drop them once a session ends**: fctl drops what Slack's messages said from sessions' transcripts ([below](#transcripts)) |
+| How agents write there (`--instructions`, `--instructions-file`) | fctl's guidance | What agents are told about the messages they post in Slack ([below](#how-agents-write-in-slack)) |
+
+### How agents write in Slack
+
+A thread reads best a few lines at a time, so agents are told how to
+write what they post there: the last message of each of their turns, and
+their own replies. Until a workspace's admins change it, that's fctl's
+guidance, which changes with fctl:
+
+```text
+People read your replies in a Slack thread, often on their phones: write a message, not a report.
+
+- Lead with the answer or the outcome, in a sentence or two.
+- Keep it to a few short lines, or a handful of bullets. No headings and no tables.
+- Link to the pull request, the issue or the page rather than retelling what it says.
+- Leave out the steps you took, the commands you ran and the files you changed, unless someone asks.
+- When you need someone, say what you need from them, last.
+```
+
+Admins edit it on the **Integrations** tab, under **Slack** → **What
+agents post** → **How agents write there**: start from fctl's guidance,
+add a rule with a click (three sentences at most, the pull request
+first, plain words, no emoji, the asker's language), or write your own,
+up to 4,000 characters. Yours take the place of fctl's; **Use fctl's
+guidance** goes back to it, and an empty text tells agents nothing. It
+changes only what agents post in Slack, not what they write on GitHub,
+and sessions take it as they next start or resume.
+
+```sh
+fctl workspaces slack instructions                 # what agents are told now
+fctl workspaces slack set --instructions "Answer in three sentences at most, then link the pull request."
+fctl workspaces slack set --instructions-file slack.md
+fctl workspaces slack set --instructions default   # fctl's guidance ("" for none)
+```
 
 ### Channels
 

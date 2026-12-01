@@ -257,7 +257,11 @@ fn writing(text: Option<&str>, reply: bool) -> String {
     };
     format!(
         "\n### Writing in Slack\n\nWrite what you post in Slack (the last message of each of your turns{}) as follows. It doesn't change how you write elsewhere, on GitHub for one.\n\n{text}\n",
-        if reply { ", and `fctl slack reply`" } else { "" }
+        if reply {
+            ", and `fctl slack reply`"
+        } else {
+            ""
+        }
     )
 }
 
@@ -507,7 +511,10 @@ mod tests {
     fn instructions_that_say_what_fctls_say_are_fctls() {
         let d = fctl_proto::slack::DEFAULT_SLACK_INSTRUCTIONS;
         assert_eq!(kept_instructions(d), None);
-        assert_eq!(kept_instructions(&format!("\n{}\n", d.replace('\n', "\r\n"))), None);
+        assert_eq!(
+            kept_instructions(&format!("\n{}\n", d.replace('\n', "\r\n"))),
+            None
+        );
         assert_eq!(kept_instructions(" One line. "), Some("One line.".into()));
         assert_eq!(kept_instructions(" \n"), Some(String::new()));
     }
