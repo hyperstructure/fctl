@@ -2,6 +2,20 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.39.0 (2026-12-01)
+
+### Features
+
+- **agent:** Let setup scripts mint identity tokens with fctl id-token ([#654](https://github.com/hyperstructure/fctl/pull/654))
+- **control:** Limit how long sign-ins last, and where they come from ([#657](https://github.com/hyperstructure/fctl/pull/657))
+- **control:** Let a workspace require Google sign-in of its members ([#659](https://github.com/hyperstructure/fctl/pull/659))
+- **control:** Let autopilots manage the sessions people start ([#661](https://github.com/hyperstructure/fctl/pull/661))
+- Start and steer agents from Slack ([#660](https://github.com/hyperstructure/fctl/pull/660))
+
+### Other changes
+
+- **docs:** Check that every fctl command the docs show parses ([#656](https://github.com/hyperstructure/fctl/pull/656))
+
 ## 0.38.1 (2026-11-25)
 
 ### Features
