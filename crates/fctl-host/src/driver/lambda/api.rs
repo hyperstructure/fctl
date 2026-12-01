@@ -36,6 +36,9 @@ pub struct Error {
     /// With no answer: the request may have reached Lambda (it timed out,
     /// or the connection broke once made), rather than never left.
     pub reached: bool,
+    /// An earlier try of the same call may have been carried out: a later
+    /// throttle doesn't undo a microVM an earlier try started.
+    pub before: bool,
 }
 
 impl std::fmt::Display for Error {
@@ -58,6 +61,7 @@ impl Error {
             message: e.to_string(),
             retry_after: None,
             reached: false,
+            before: false,
         }
     }
 
@@ -83,17 +87,20 @@ impl Error {
     /// it, or a failure within it (a 5xx). A throttle, no capacity, a
     /// refusal or a request that never left did nothing.
     pub fn may_have_happened(&self) -> bool {
-        match self.status {
-            0 => self.reached,
-            s if s >= 500 => !matches!(
-                self.code.as_str(),
-                "ThrottlingException"
-                    | "InsufficientCapacityException"
-                    | "ServiceUnavailableException"
-                    | "TooManyRequestsException"
-            ),
-            _ => false,
-        }
+        self.before
+            || match self.status {
+                0 => self.reached,
+                // Carried out, though its answer didn't read.
+                200..=299 => true,
+                s if s >= 500 => !matches!(
+                    self.code.as_str(),
+                    "ThrottlingException"
+                        | "InsufficientCapacityException"
+                        | "ServiceUnavailableException"
+                        | "TooManyRequestsException"
+                ),
+                _ => false,
+            }
     }
 
     pub fn not_found(&self) -> bool {
@@ -420,6 +427,8 @@ impl Api {
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let mut wait = self.first_wait;
         let mut tries = 1;
+        // Whether a try so far may have been carried out.
+        let mut before = false;
         loop {
             let answer = self.send(method.clone(), path, query, &body).await;
             match answer {
@@ -434,20 +443,23 @@ impl Api {
                         code: "Decode".into(),
                         message: format!("reading Lambda's answer: {e}"),
                         retry_after: None,
-                        reached: false,
+                        reached: true,
+                        before,
                     });
                 }
                 Err(e) if e.transient() && tries < TRIES => {
+                    before |= e.may_have_happened();
                     let after = e.retry_after.map(Duration::from_secs).unwrap_or(wait);
                     tracing::debug!("{method} {path}: {e}; again in {after:?}");
                     tokio::time::sleep(after.min(Duration::from_secs(20))).await;
                     wait *= 3;
                     tries += 1;
                 }
-                Err(e) => {
+                Err(mut e) => {
                     if e.kind() == "access" {
                         self.keys.forget();
                     }
+                    e.before |= before;
                     return Err(e);
                 }
             }
@@ -467,6 +479,7 @@ impl Api {
             message: e,
             retry_after: None,
             reached: false,
+            before: false,
         })?;
         let content_type = "application/json";
         let sha = sigv4::sha256_hex(body.as_bytes());
@@ -592,6 +605,7 @@ impl Api {
                 message: "Lambda's answer had no X-aws-proxy-auth token".into(),
                 retry_after: None,
                 reached: false,
+                before: false,
             })
     }
 
@@ -705,6 +719,7 @@ fn error_of(status: u16, headers: &http::HeaderMap, body: &[u8]) -> Error {
         message,
         retry_after,
         reached: true,
+        before: false,
     }
 }
 
@@ -803,6 +818,73 @@ mod tests {
             .err()
             .ok_or_else(|| anyhow::anyhow!("no answer came"))?;
         assert!(broke.may_have_happened(), "{broke:?}");
+        Ok(())
+    }
+
+    /// Answers each request in turn with `answers`, hanging up without one
+    /// where it says `None`, and the last one again once they run out.
+    async fn answering(
+        answers: Vec<Option<(&'static str, &'static str)>>,
+    ) -> anyhow::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move {
+            let mut n = 0;
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut buf = [0u8; 8192];
+                let _ = conn.read(&mut buf).await;
+                let answer = answers.get(n).or(answers.last()).cloned().flatten();
+                n += 1;
+                let Some((status, body)) = answer else {
+                    drop(conn);
+                    continue;
+                };
+                let text = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(text.as_bytes()).await;
+                let _ = conn.shutdown().await;
+            }
+        });
+        Ok(url)
+    }
+
+    /// A throttle on a later try doesn't undo what an earlier try may have
+    /// started, and an answer that doesn't read was carried out still.
+    #[tokio::test]
+    async fn a_run_remembers_what_its_earlier_tries_may_have_done() -> anyhow::Result<()> {
+        let throttled = (
+            "429 Too Many Requests",
+            r#"{"__type":"ThrottlingException"}"#,
+        );
+        let url = answering(vec![None, Some(throttled)]).await?;
+        let e = api(&url)
+            .map_err(anyhow::Error::msg)?
+            .get("mvm-1")
+            .await
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("it was throttled"))?;
+        assert_eq!(e.status, 429);
+        assert!(e.may_have_happened(), "{e:?}");
+        let url = answering(vec![Some(throttled)]).await?;
+        let e = api(&url)
+            .map_err(anyhow::Error::msg)?
+            .get("mvm-1")
+            .await
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("it was throttled"))?;
+        assert!(!e.may_have_happened(), "{e:?}");
+        let url = answering(vec![Some(("200 OK", "not what Lambda writes"))]).await?;
+        let e = api(&url)
+            .map_err(anyhow::Error::msg)?
+            .get("mvm-1")
+            .await
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("its answer doesn't read"))?;
+        assert_eq!(e.code, "Decode");
+        assert!(e.may_have_happened(), "{e:?}");
         Ok(())
     }
 

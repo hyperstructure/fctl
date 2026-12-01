@@ -768,17 +768,22 @@ impl LambdaDriver {
         (settings.max_microvms as usize).saturating_sub(have)
     }
 
-    /// Whether a new session would wait for room: no warm microVM, and as
-    /// many as it may have. The host lets the longest suspended go then.
+    /// Whether a new session would wait for room that sessions hold: no
+    /// warm microVM, and as many sessions' and warm ones as it may have.
+    /// The host lets the longest suspended go then. Those it lets go of make
+    /// room by themselves as AWS lets them go: letting a session's go too
+    /// would free nothing sooner.
     pub fn full(&self) -> bool {
         let Some(settings) = self.settings() else {
             return false;
         };
-        let warm = lock(&self.inner.saved)
+        let saved = lock(&self.inner.saved);
+        let warm = saved
             .vms
             .iter()
             .any(|v| v.warm() && v.state == MicrovmState::Suspended);
-        !warm && self.room(&settings) == 0
+        let held = saved.vms.iter().filter(|v| !v.going()).count();
+        !warm && held >= settings.max_microvms as usize
     }
 
     async fn wait_for_room(&self, settings: &MicrovmSettings) -> Result<()> {
@@ -1352,8 +1357,8 @@ impl LambdaDriver {
                         });
                         id
                     }
-                    // Refused: it never ran.
-                    Err(e) if !e.transient() => {
+                    // Refused or throttled: it never ran.
+                    Err(e) if !e.may_have_happened() => {
                         tracing::info!("{}: {e}", vm.name);
                         self.forget(&vm.name);
                         continue;
@@ -2202,6 +2207,35 @@ mod tests {
         going.state = MicrovmState::Terminating;
         d.put(going);
         assert_eq!(d.room(&settings), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sessions_make_room_only_where_they_hold_it() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (url, _) = lambda(0).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut settings = rules::defaults(MicrovmImage::Own {
+            arn: "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents".into(),
+            version: None,
+        });
+        settings.max_microvms = 2;
+        settings.warm = 0;
+        *lock(&d.inner.settings) = Some(settings);
+        let mut session = d.new_vm("fctl-ses-a", "f");
+        session.id = Some("mvm-a".into());
+        session.state = MicrovmState::Suspended;
+        d.put(session);
+        let mut going = d.new_vm("going-b", "f");
+        going.id = Some("mvm-b".into());
+        going.state = MicrovmState::Terminating;
+        d.put(going);
+        // No room, but what holds it goes by itself: no session is let go.
+        assert!(!d.full());
+        let mut other = d.new_vm("fctl-ses-c", "f");
+        other.id = Some("mvm-c".into());
+        d.put(other);
+        assert!(d.full());
         Ok(())
     }
 
