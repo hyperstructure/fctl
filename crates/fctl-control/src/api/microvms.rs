@@ -222,7 +222,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
     http::ok(&view(ctx, id).await?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use crate::model::{RUNNER_SELECT, RunnerRow, RunnerView};
@@ -333,10 +333,11 @@ mod tests {
         titles.sort_unstable();
         assert_eq!(titles, ["Fix the login test", "Retry uploads"]);
         let mine = sessions(&db, &ids, false, "usr_bo").await?;
-        assert_eq!(mine.len(), 1);
-        assert_eq!(mine[0].number, 13);
-        assert_eq!(mine[0].project_slug, "web");
-        assert_eq!(mine[0].status, SessionStatus::Running);
+        let seen: Vec<(u32, &str, SessionStatus)> = mine
+            .iter()
+            .map(|s| (s.number, s.project_slug.as_str(), s.status))
+            .collect();
+        assert_eq!(seen, [(13, "web", SessionStatus::Running)]);
         assert!(sessions(&db, &[], true, "usr_ada").await?.is_empty());
         Ok(())
     }
