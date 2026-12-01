@@ -33,6 +33,9 @@ pub struct Error {
     pub code: String,
     pub message: String,
     pub retry_after: Option<u64>,
+    /// With no answer: the request may have reached Lambda (it timed out,
+    /// or the connection broke once made), rather than never left.
+    pub reached: bool,
 }
 
 impl std::fmt::Display for Error {
@@ -54,6 +57,42 @@ impl Error {
             code: "Unreachable".into(),
             message: e.to_string(),
             retry_after: None,
+            reached: false,
+        }
+    }
+
+    /// A transport error, which says whether the request may have reached
+    /// Lambda: a timeout or a connection that broke may have; one that
+    /// never connected, or found no address, didn't.
+    fn of_transport(e: &fctl_client::http::Error) -> Self {
+        let reached = match e {
+            fctl_client::http::Error::Timeout(_) => true,
+            fctl_client::http::Error::Network { message, .. } => {
+                !(message.contains("(Connect)") || message.contains("dns error"))
+            }
+            _ => false,
+        };
+        Self {
+            reached,
+            ..Self::unreachable(e)
+        }
+    }
+
+    /// Whether Lambda may have done what was asked though it said it
+    /// failed or said nothing: no answer to a request that may have reached
+    /// it, or a failure within it (a 5xx). A throttle, no capacity, a
+    /// refusal or a request that never left did nothing.
+    pub fn may_have_happened(&self) -> bool {
+        match self.status {
+            0 => self.reached,
+            s if s >= 500 => !matches!(
+                self.code.as_str(),
+                "ThrottlingException"
+                    | "InsufficientCapacityException"
+                    | "ServiceUnavailableException"
+                    | "TooManyRequestsException"
+            ),
+            _ => false,
         }
     }
 
@@ -395,6 +434,7 @@ impl Api {
                         code: "Decode".into(),
                         message: format!("reading Lambda's answer: {e}"),
                         retry_after: None,
+                        reached: false,
                     });
                 }
                 Err(e) if e.transient() && tries < TRIES => {
@@ -426,6 +466,7 @@ impl Api {
             code: "Credentials".into(),
             message: e,
             retry_after: None,
+            reached: false,
         })?;
         let content_type = "application/json";
         let sha = sigv4::sha256_hex(body.as_bytes());
@@ -466,7 +507,7 @@ impl Api {
             .http
             .send_with(method, &url, &headers, body)
             .await
-            .map_err(Error::unreachable)?;
+            .map_err(|e| Error::of_transport(&e))?;
         if status.is_success() {
             return Ok(answer);
         }
@@ -550,6 +591,7 @@ impl Api {
                 code: "Decode".into(),
                 message: "Lambda's answer had no X-aws-proxy-auth token".into(),
                 retry_after: None,
+                reached: false,
             })
     }
 
@@ -662,6 +704,7 @@ fn error_of(status: u16, headers: &http::HeaderMap, body: &[u8]) -> Error {
         code,
         message,
         retry_after,
+        reached: true,
     }
 }
 
@@ -698,6 +741,69 @@ mod tests {
         assert_eq!(e.code, "HTTP 404");
         let e = error_of(403, &http::HeaderMap::new(), b"{}");
         assert_eq!(e.kind(), "access");
+    }
+
+    #[test]
+    fn only_a_request_lambda_may_have_carried_out_counts_as_happened() {
+        let of = |status, code: &str| {
+            error_of(
+                status,
+                &http::HeaderMap::new(),
+                format!(r#"{{"__type":"{code}"}}"#).as_bytes(),
+            )
+        };
+        assert!(of(500, "InternalServerException").may_have_happened());
+        assert!(of(502, "").may_have_happened());
+        assert!(!of(429, "ThrottlingException").may_have_happened());
+        assert!(!of(500, "InsufficientCapacityException").may_have_happened());
+        assert!(!of(503, "ServiceUnavailableException").may_have_happened());
+        assert!(!of(400, "ValidationException").may_have_happened());
+        assert!(!of(402, "ServiceQuotaExceededException").may_have_happened());
+    }
+
+    fn api(url: &str) -> Result<Api, String> {
+        let keys = Keys::fixed(
+            "us-east-1",
+            sigv4::Credentials {
+                access_key_id: "AKIDTEST".into(),
+                secret_access_key: "test".into(),
+                session_token: None,
+            },
+        );
+        Ok(Api::new(Arc::new(keys), Some(url))?.with_first_wait(Duration::from_millis(1)))
+    }
+
+    /// A request that never connected did nothing; one whose connection
+    /// broke as it waited for its answer may have.
+    #[tokio::test]
+    async fn requests_say_whether_they_may_have_reached_lambda() -> anyhow::Result<()> {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let refused = api(&format!("http://{closed}"))
+            .map_err(anyhow::Error::msg)?
+            .get("mvm-1")
+            .await
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("nothing answers there"))?;
+        assert!(!refused.may_have_happened(), "{refused:?}");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            while let Ok((mut conn, _)) = listener.accept().await {
+                // Takes the request, and hangs up without an answer.
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf).await;
+                drop(conn);
+            }
+        });
+        let broke = api(&url)
+            .map_err(anyhow::Error::msg)?
+            .get("mvm-1")
+            .await
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("no answer came"))?;
+        assert!(broke.may_have_happened(), "{broke:?}");
+        Ok(())
     }
 
     #[test]
