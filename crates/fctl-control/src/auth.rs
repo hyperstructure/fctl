@@ -757,8 +757,9 @@ pub async fn revoke_tokens(ctx: &Ctx, user_id: &str, keep: Option<&str>) -> AppR
 }
 
 /// What revokes every token of `user_id` but `keep`: their browsers' and
-/// CLIs' sign-ins, their access tokens, their admin tokens, and the CLI
-/// sign-ins they approved that no CLI picked up yet. Whatever signs them
+/// CLIs' sign-ins, their access tokens, their admin tokens, their Slack
+/// links (which act on the sign-in that made them), and the CLI sign-ins
+/// they approved that no CLI picked up yet. Whatever signs them
 /// out everywhere (a new password, a reset, a disabled account) runs all
 /// of it, so that nothing made while someone else held the account
 /// outlasts it.
@@ -777,6 +778,11 @@ pub fn sign_out_everywhere(
             db,
             "DELETE FROM admin_tokens WHERE user_id = ? AND id != ?",
             &[s(user_id), s(keep.unwrap_or(""))],
+        )?,
+        q(
+            db,
+            "DELETE FROM slack_accounts WHERE user_id = ?",
+            &[s(user_id)],
         )?,
         refuse_device_codes(db, user_id)?,
     ])
@@ -817,11 +823,31 @@ mod tests {
              ('tok_web', 'h1', 'web', 'usr_ada', 0), ('tok_pat', 'h2', 'pat', 'usr_ada', 0), ('tok_bob', 'h3', 'pat', 'usr_bob', 0)",
             "INSERT INTO admin_tokens (id, hash, name, user_id, created_at) VALUES \
              ('adt_ada', 'h4', 'Okta', 'usr_ada', 0), ('adt_bob', 'h5', 'HR sync', 'usr_bob', 0)",
+            "INSERT INTO slack_accounts (user_id, team_id, team_name, slack_user_id, name, via, auth_method, linked_at) VALUES \
+             ('usr_ada', 'T1', 'Acme', 'U_ADA', 'Ada', 'linked', 'password', 0), \
+             ('usr_bob', 'T1', 'Acme', 'U_BOB', 'Bob', 'linked', 'password', 0)",
         ] {
             q(&db, sql, &[])?.run().await?;
         }
         // The browser that changed the password stays signed in.
         batch(&db, sign_out_everywhere(&db, "usr_ada", Some("tok_web"))?).await?;
+        // Her Slack link acted on a sign-in, as a token does: it goes.
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) AS n FROM slack_accounts WHERE user_id = 'usr_ada'"
+            )
+            .await?,
+            0
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) AS n FROM slack_accounts WHERE user_id = 'usr_bob'"
+            )
+            .await?,
+            1
+        );
         assert_eq!(
             count(
                 &db,
