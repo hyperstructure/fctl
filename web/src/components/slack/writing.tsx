@@ -48,9 +48,9 @@ export function SlackWriting({
   // What an admin typed, until it's saved or dropped: the stored text shows otherwise.
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? shownWriting(stored);
-  // A text saved, here or by another admin, replaces the draft.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the stored text drops it
-  useEffect(() => setDraft(null), [stored]);
+  // Once the stored text is what the draft says (saved here, or by another admin), the draft goes.
+  // A draft that says more, typed while it saved, stays, and stays unsaved.
+  useEffect(() => setDraft((d) => (d !== null && writingChanged(d, stored) ? d : null)), [stored]);
   const kind = writingKind(text);
   const dirty = draft !== null && writingChanged(draft, stored);
   const left = charactersLeft(text);

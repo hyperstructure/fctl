@@ -106,6 +106,19 @@ describe("how agents write in Slack", () => {
     expect(button(c, "Save")).toBeUndefined();
   });
 
+  it("keeps what was typed while it saved, unsaved", async () => {
+    let answer: (s: G.WorkspaceSlack) => void = () => {};
+    updateSlack.mockReturnValue(new Promise((done) => (answer = done)));
+    const { container: c, draw } = render(connection());
+    type(c, "Answer in one line.");
+    await click(button(c, "Save"));
+    type(c, "Answer in one line.\n- Use no emoji.");
+    await act(async () => answer({ connections: [] } as unknown as G.WorkspaceSlack));
+    draw(connection({ instructions: "Answer in one line." }));
+    expect(field(c).value).toBe("Answer in one line.\n- Use no emoji.");
+    expect(button(c, "Save")).toBeDefined();
+  });
+
   it("goes back to fctl's guidance as none, and saves an empty text as nothing", async () => {
     updateSlack.mockResolvedValue({ connections: [] });
     const { container: c, draw } = render(connection({ instructions: "Answer in one line." }));
