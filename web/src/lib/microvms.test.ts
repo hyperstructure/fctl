@@ -87,12 +87,14 @@ describe("microVMs", () => {
   });
 
   it("say what each does and what comes next", () => {
-    expect(vmWords(vm("running", "ses_1"), now)).toEqual({ state: "Running", detail: "for 5m" });
-    expect(vmWords(vm("suspended"), now)).toEqual({ state: "Warm", detail: "ready for 5m" });
+    expect(vmWords(vm("running", "ses_1"), now)).toEqual({ state: "Running", text: "Running for 5m" });
+    expect(vmWords(vm("running", "ses_1", { since: now - 10_000 }), now).text).toBe("Running, just started");
+    expect(vmWords(vm("suspended"), now)).toEqual({ state: "Warm", text: "Warm for 5m" });
     expect(vmWords(vm("suspended", "ses_1", { terminates_at: now + 55 * 60_000 }), now)).toEqual({
       state: "Suspended",
-      detail: "5m · goes in 55 min",
+      text: "Suspended for 5m · goes in 55 min",
     });
+    expect(vmWords(vm("resuming", "ses_1"), now).text).toBe("Resuming");
     expect(lifeUsed(vm("running"), now)).toBe(0.25);
   });
 

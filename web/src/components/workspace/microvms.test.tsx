@@ -166,12 +166,13 @@ describe("the Runners tab's microVMs", () => {
 
   it("show each runner of them, with what its microVMs do and the room left", () => {
     const view = show(<MicrovmsSection w={acme} admin runners={[runner()]} />);
-    const card = view.querySelector("li")?.textContent ?? "";
-    expect(card).toContain("microvms");
-    expect(card).toContain("online · AWS Lambda in us-east-1");
-    expect(card).toContain("3 running · 1 suspended · 2 warm");
-    expect(card).toContain("14 free of 20");
-    expect(card).toContain("fctl-sandbox · 2 GiB, 1 vCPU");
+    const card = view.querySelector("li");
+    expect(card?.textContent).toContain("microvmsonline");
+    // Each fact whole, a dot between each, which wrap between them on a phone.
+    const facts = (n: number) =>
+      [...(card?.querySelectorAll(".flex-wrap.gap-y-1")[n]?.children ?? [])].map((f) => f.textContent);
+    expect(facts(0)).toEqual(["3 running", "1 suspended", "2 warm", "14 free of 20"]);
+    expect(facts(1)).toEqual(["AWS Lambda in us-east-1", "fctl-sandbox", "2 GiB, 1 vCPU"]);
     // A pip for each microVM it may have.
     const pips = view.querySelector('[role="img"]');
     expect(pips?.getAttribute("aria-label")).toBe("3 running · 1 suspended · 2 warm, 14 free of 20");
@@ -289,9 +290,9 @@ describe("a runner's microVMs sheet", () => {
     expect(rows[0]).toContain("web#7 Fix the login redirect");
     expect(rows[0]).toContain("Running for 5m");
     expect(rows[1]).toContain("playground#4 Retry failed uploads");
-    expect(rows[1]).toContain("Suspended 5m · goes in 55 min");
+    expect(rows[1]).toContain("Suspended for 5m · goes in 55 min");
     expect(rows[2]).toContain("Waiting for a session");
-    expect(rows[2]).toContain("Warm ready for 5m");
+    expect(rows[2]).toContain("Warm for 5m");
   });
 
   it("saves the settings its host runs new microVMs with, once they are right", async () => {

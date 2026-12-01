@@ -161,43 +161,50 @@ export function counts(r?: G.MicrovmReport) {
   return { running, suspended, warm, changing, max, used, free: Math.max(0, max - used) };
 }
 
+/** `3 running`, `4 suspended`, `2 warm`: what its microVMs do, leaving out what is none. */
+export function countParts(r?: G.MicrovmReport): string[] {
+  const c = counts(r);
+  return [
+    c.running ? `${c.running} running` : "",
+    c.suspended ? `${c.suspended} suspended` : "",
+    c.warm ? `${c.warm} warm` : "",
+    c.changing ? `${c.changing} changing` : "",
+  ].filter(Boolean);
+}
+
 /** `3 running · 4 suspended · 2 warm`, leaving out what is none. */
 export function countWords(r?: G.MicrovmReport): string {
-  const c = counts(r);
-  const parts = [
-    c.running && `${c.running} running`,
-    c.suspended && `${c.suspended} suspended`,
-    c.warm && `${c.warm} warm`,
-    c.changing && `${c.changing} changing`,
-  ].filter(Boolean);
+  const parts = countParts(r);
   return parts.length ? parts.join(" · ") : "No microVMs";
 }
 
-/** What a microVM does, as its row says it, and what comes next. */
-export function vmWords(vm: G.MicrovmVm, now = Date.now()): { state: string; detail: string } {
-  const since = agoShort(vm.since, now);
-  const left = vm.ends_at - now;
+/**
+ * What a microVM does, as a phrase: `Running for 5m`, `Warm, just started`,
+ * `Suspended for 3m · goes in 55 min`; `state` alone for its icon's title.
+ */
+export function vmWords(vm: G.MicrovmVm, now = Date.now()): { state: string; text: string } {
+  const short = agoShort(vm.since, now);
+  // `for 5m`, or `, just started` within its first minute.
+  const lasted = (fresh: string) => (short === "now" ? fresh : ` for ${short}`);
   const warm = !vm.session;
   switch (vm.state) {
     case "starting":
-      return { state: warm ? "Starting for the pool" : "Starting", detail: since };
+      return { state: "Starting", text: "Starting" };
     case "running":
-      return { state: "Running", detail: `for ${since}` };
+      return { state: "Running", text: `Running${lasted(", just started")}` };
     case "suspending":
-      return { state: "Suspending", detail: since };
-    case "suspended":
-      return warm
-        ? { state: "Warm", detail: `ready for ${since}` }
-        : {
-            state: "Suspended",
-            detail: vm.terminates_at ? `${since} · goes in ${until(vm.terminates_at, now)}` : `for ${since}`,
-          };
+      return { state: "Suspending", text: "Suspending" };
+    case "suspended": {
+      if (warm) return { state: "Warm", text: `Warm${lasted(", just started")}` };
+      const goes = vm.terminates_at ? ` · goes in ${until(vm.terminates_at, now)}` : "";
+      return { state: "Suspended", text: `Suspended${lasted(" just now")}${goes}` };
+    }
     case "resuming":
-      return { state: "Resuming", detail: since };
+      return { state: "Resuming", text: "Resuming" };
     case "terminating":
-      return { state: "Going", detail: since };
+      return { state: "Going", text: "Going" };
   }
-  return { state: vm.state, detail: left > 0 ? `${until(vm.ends_at, now)} left` : "" };
+  return { state: vm.state, text: vm.state };
 }
 
 /** How much of its 8 hours a microVM has had, 0 to 1. */

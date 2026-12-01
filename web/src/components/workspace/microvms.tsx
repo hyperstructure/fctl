@@ -29,6 +29,7 @@ import { cn } from "@/lib/cn";
 import { ago, stamp } from "@/lib/format";
 import { siteUrl } from "@/lib/install";
 import {
+  countParts,
   counts,
   countWords,
   defaultSettings,
@@ -291,18 +292,21 @@ function MicrovmCard({
   const unset = r.microvms_configured === false;
   const image = report?.image && imageWords(report.image);
   const online = r.status === "online";
+  // Each fact whole on its line: on a phone, they wrap between them.
+  const whole = "whitespace-nowrap";
+  const doing = countParts(report);
   return (
     <li className="rounded-xl border border-line bg-surface/40 p-4">
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft">
+        <span className="mt-0.5 hidden size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft sm:flex">
           <Box className="size-4 text-accent" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-[14.5px] font-medium text-ink">{r.name}</span>
+            <span className="min-w-0 truncate text-[14.5px] font-medium text-ink">{r.name}</span>
             <span
               className={cn(
-                "size-1.5 rounded-full",
+                "size-1.5 shrink-0 rounded-full",
                 r.status === "disabled"
                   ? "bg-danger"
                   : r.drain
@@ -312,34 +316,47 @@ function MicrovmCard({
                       : "bg-ink-4",
               )}
             />
-            <span className="text-[12px] text-ink-4">
-              {online && r.drain ? "draining" : r.status}
-              {report?.region ? ` · AWS Lambda in ${report.region}` : " · AWS Lambda"}
-            </span>
+            <span className="text-[12px] text-ink-4">{online && r.drain ? "draining" : r.status}</span>
           </div>
           <FleetBar report={report} />
           <Meta
             parts={[
-              { key: "count", node: <span className="text-ink-3">{countWords(report)}</span> },
+              ...(doing.length ? doing : ["No microVMs"]).map((d) => ({
+                key: d,
+                node: <span className="text-ink-3">{d}</span>,
+                className: whole,
+              })),
               report &&
-                report.max > 0 && { key: "max", node: `${counts(report).free} free of ${report.max}` },
+                report.max > 0 && {
+                  key: "max",
+                  node: `${counts(report).free} free of ${report.max}`,
+                  className: whole,
+                },
+            ]}
+          />
+          <Meta
+            parts={[
+              {
+                key: "where",
+                node: report?.region ? `AWS Lambda in ${report.region}` : "AWS Lambda",
+                className: whole,
+              },
               image && {
                 key: "image",
-                node: (
-                  <span
-                    className={cn(
-                      image.tone === "warn" ? "text-amber" : image.tone === "busy" && "text-blue",
-                    )}
-                  >
-                    {imageName(report?.image?.arn ?? "")}
-                    {report?.image?.size ? ` · ${sizeWords(report.image.size)}` : ""}
-                    {image.tone === "busy" ? " · building" : image.tone === "warn" ? " · can't run" : ""}
-                  </span>
-                ),
+                node: imageName(report?.image?.arn ?? ""),
+                className: cn("min-w-0 truncate", image.tone === "warn" && "text-amber"),
               },
+              report?.image?.size && { key: "size", node: sizeWords(report.image.size), className: whole },
+              image?.tone === "busy" && {
+                key: "building",
+                node: "building its image",
+                className: "text-blue",
+              },
+              image?.tone === "warn" && { key: "warn", node: "its image can't run", className: "text-amber" },
               !online && {
                 key: "seen",
                 node: r.last_seen_at ? `seen ${ago(r.last_seen_at)}` : "never connected",
+                className: whole,
               },
             ]}
           />
@@ -429,13 +446,19 @@ function MicrovmsSheet({ w, runner, onClose }: { w: G.Workspace; runner: G.Runne
     .filter(Boolean)
     .join(" · ");
   return (
-    <Sheet title={`${runner.name}'s microVMs`} description={where || "AWS Lambda microVMs"} onClose={onClose}>
+    <Sheet
+      title={`${runner.name}'s microVMs`}
+      description={where || "AWS Lambda microVMs"}
+      onClose={onClose}
+      wide
+    >
+      {/* As wide as the sheet's header: the sheet pads only that. */}
       {!m ? (
-        <div className="flex items-center gap-2 py-6 text-[13px] text-ink-4">
+        <div className="flex items-center gap-2 px-5 py-6 text-[13px] text-ink-4">
           <Spinner className="size-3.5" /> Reading how its microVMs are
         </div>
       ) : (
-        <div className="flex flex-col gap-7 pb-4">
+        <div className="flex flex-col gap-7 px-5 pt-4 pb-6">
           <div>
             <FleetBar report={report} large />
             <Legend report={report} />
@@ -547,14 +570,14 @@ function VmList({ m }: { m: G.RunnerMicrovms }) {
                     )}
                   </div>
                   <div className="mt-0.5 truncate text-[12px] text-ink-4">
-                    {words.state} {words.detail} ·{" "}
+                    {words.text} ·{" "}
                     <span className="font-mono text-[11px]" title={vm.id}>
-                      {vm.id.slice(0, 13)}
+                      {vm.id.slice(0, 12)}
                     </span>
                   </div>
                 </div>
                 <div
-                  className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-sunken"
+                  className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-line"
                   title={`Ran ${ago(vm.started_at, now)}; Lambda ends it ${stamp(vm.ends_at)}`}
                 >
                   <div
@@ -575,7 +598,7 @@ function VmIcon({ vm }: { vm: G.MicrovmVm }) {
   const box = "flex size-6 shrink-0 items-center justify-center rounded-full";
   if (!vm.session && vm.state === "suspended")
     return (
-      <span className={cn(box, "bg-raised")} title="Warm">
+      <span className={cn(box, "bg-raised")} title={vmWords(vm).state}>
         <Sparkles className="size-3 text-ink-3" />
       </span>
     );
@@ -594,7 +617,7 @@ function VmIcon({ vm }: { vm: G.MicrovmVm }) {
       );
     default:
       return (
-        <span className={cn(box, "bg-raised")} title={vm.state}>
+        <span className={cn(box, "bg-raised")} title={vmWords(vm).state}>
           <Spinner className="size-3" />
         </span>
       );

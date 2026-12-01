@@ -73,11 +73,14 @@ export function Sheet({
   title,
   description,
   onClose,
+  wide,
   children,
 }: {
   title: ReactNode;
   description?: ReactNode;
   onClose: () => void;
+  /** 520 px rather than 340 from 768 px, for a form in two columns. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -204,7 +207,8 @@ export function Sheet({
         // Phones: along the bottom, as tall as what it holds, up to most of the screen.
         "inset-x-0 top-auto -bottom-(--viewport-shift) max-h-[min(88dvh,calc(100dvh-2.5rem))] w-full max-w-none rounded-t-[18px] border-t shadow-[0_-16px_60px_rgb(0_0_0/0.35)] " +
         // From 768 px: along the right, the screen's height.
-        "md:top-(--viewport-shift) md:right-0 md:left-auto md:h-dvh md:max-h-none md:w-[340px] md:rounded-none md:border-t-0 md:border-l md:pt-(--safe-top) md:shadow-[-16px_0_60px_rgb(0_0_0/0.3)]"
+        "md:top-(--viewport-shift) md:right-0 md:left-auto md:h-dvh md:max-h-none md:rounded-none md:border-t-0 md:border-l md:pt-(--safe-top) md:shadow-[-16px_0_60px_rgb(0_0_0/0.3)] " +
+        (wide ? "md:w-[520px]" : "md:w-[340px]")
       }
     >
       <div className="relative shrink-0 border-b border-line px-5 pt-6 pb-4 md:pt-5">
