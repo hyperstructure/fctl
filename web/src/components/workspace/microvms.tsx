@@ -470,6 +470,7 @@ function MicrovmsSheet({ w, runner, onClose }: { w: G.Workspace; runner: G.Runne
           </div>
           {report?.image && <ImageLine image={report.image} />}
           <VmList m={m} />
+          {m.manage && <HostPolicy m={m} refused={report?.problem?.kind === "access"} />}
           {m.manage ? (
             <SettingsForm w={w} runner={runner} m={m} />
           ) : m.settings ? (
@@ -622,6 +623,46 @@ function VmIcon({ vm }: { vm: G.MicrovmVm }) {
         </span>
       );
   }
+}
+
+/**
+ * The policy the role of its host's machine needs, for its region, account, bucket and roles:
+ * shown at once while AWS refuses the host something.
+ */
+function HostPolicy({ m, refused }: { m: G.RunnerMicrovms; refused: boolean }) {
+  const [open, setOpen] = useState(refused);
+  useEffect(() => {
+    if (refused) setOpen(true);
+  }, [refused]);
+  const s = m.settings;
+  const managed = s?.image.kind === "managed" ? s.image : undefined;
+  const policy = hostPolicy({
+    region: m.report?.region,
+    account: m.report?.account,
+    artifacts: managed?.artifacts || undefined,
+    roles: [managed?.build_role_arn, s?.execution_role_arn].filter((r): r is string => !!r),
+  });
+  return (
+    <div>
+      <h4 className="text-[13px] font-medium text-ink-2">Its host's AWS policy</h4>
+      <p className={cn("mt-1 text-[12.5px] leading-relaxed", refused ? "text-amber" : "text-ink-4")}>
+        {refused
+          ? "AWS refuses its host something: the role of the machine it runs on needs this policy, for these settings."
+          : "What the role of the machine its host runs on needs, for these settings."}
+      </p>
+      {open ? (
+        <CodeBox value={policy} />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="mt-1.5 text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink"
+        >
+          Show it
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Where a draft's problem goes, by its field: `image.arn` under the image's ARN. */

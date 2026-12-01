@@ -1193,6 +1193,7 @@ service and is one runner.
 fctl host install                # register this machine as a runner and start the host service
 fctl host install --driver lima --capacity 2 --build-image
 fctl host install --driver firecracker   # Linux with KVM: each session in a microVM of its own
+fctl host install --driver lambda --workspace acme   # each session in an AWS Lambda microVM, in Acme's AWS account
 fctl host install --cpus 4 --memory 8g --max-cpus 8 --max-memory 12g   # sandbox sizes
 fctl host install --name studio-mac --image ghcr.io/acme/agent:1   # its name (default: the hostname), and the image for projects that choose none
 fctl host install --allow-image 'ghcr.io/acme/*' --allow-build 'acme/*'   # what projects may run and build
@@ -1310,7 +1311,7 @@ into the host's settings in `~/.config/fctl/host.toml`:
 ```toml
 server = "https://app.fctl.sh"
 name = "studio-mac"
-driver = "apple"         # apple | lima | docker | firecracker | process | auto (picks at every start)
+driver = "apple"         # apple | lima | docker | firecracker | lambda | process | auto (picks at every start)
 capacity = 4             # concurrent sessions
 # image = "ghcr.io/acme/agent:1"   # unset: the published image of the host's version
 cpus = 4                 # per sandbox, when the project sets none
@@ -1347,6 +1348,11 @@ pod_deletion_cost = true # keep the pod's deletion cost at its number of session
 disk_gb = 64             # each sandbox's own disk, which takes only what its session writes
 snapshots = true         # a stopped sandbox keeps its VM's memory, and resumes as it was
 # jailer = true          # on a host that runs as root: each VM as a user of its own, in a chroot and a cgroup
+
+[lambda]                 # with the lambda driver: AWS Lambda microVMs, whose settings come from the control plane
+# region = "us-east-1"   # unset: the settings' image's, AWS_REGION, the machine's own on EC2, else us-east-1
+# role_arn = "arn:aws:iam::123456789012:role/fctl-microvms"   # a role it assumes (unset: the machine's role or AWS_* variables)
+# external_id = "…"      # what that role's trust policy asks for
 ```
 
 With Docker on Linux, the daemon's socket lets in only root and the
@@ -1451,6 +1457,25 @@ project's package caches from the host over their vsock, and it builds
 projects' images with BuildKit in a VM of each project's own; projects'
 own images run as with Docker.
 [Architecture](architecture.md#firecracker) has the details.
+
+`--driver lambda` runs each session in an
+[AWS Lambda microVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms.html)
+of its own, in your AWS account, from a host on any machine that may
+manage its microVMs: an EC2 instance or ECS task with a role, or a
+machine with AWS keys. The host runs no sandbox itself, and its microVMs'
+settings come from the control plane: until the runner has them (`fctl
+runners microvms set`, or its card on the Runners tab), it runs no
+sessions. `fctl host install` checks that the machine may list the
+account's microVMs. A session's microVM suspends while the session waits
+with nothing running, resumes for the next message, and goes after a while
+suspended, its session carrying on in a new one from its snapshot:
+[Runners of microVMs](#runners-of-microvms) and
+[Runners in your cloud](runners-in-your-cloud.md#aws-lambda-microvms).
+
+```sh
+fctl host install --driver lambda --workspace acme
+fctl host microvm-image --arch x86_64 --memory 4g   # what Lambda builds an image of your own from, and the commands that build it
+```
 
 Sessions start from their project's image or, without one, the host's:
 unless `image` sets another, the published image of the host's own version,
@@ -1731,6 +1756,38 @@ the pool's name as the `Pool` dimension (its id where the name isn't
 ASCII, which CloudWatch takes only): once, or every minute with
 `--watch` (`--every`). Admins see every pool of the workspace, members
 their own; a service account reads them too.
+
+### Runners of microVMs
+
+A runner whose host has the lambda driver runs sessions in AWS Lambda
+microVMs ([Hosts](#hosts)), with settings its managers choose: the image,
+each microVM's size, roles, network, when a session's microVM suspends and
+when it goes, and how many wait warm. Its host gets them within seconds:
+new microVMs start with them, and those that run keep theirs until they go.
+
+```sh
+fctl runners microvms show microvms   # its image, each microVM and its session, and its settings (--json)
+fctl runners microvms set microvms --artifacts s3://acme-fctl/microvms \
+  --build-role arn:aws:iam::123456789012:role/fctl-microvm-build   # fctl builds the image, and keeps it current
+fctl runners microvms set microvms \
+  --image arn:aws:lambda:us-east-1:123456789012:microvm-image:agents   # or one of yours
+fctl runners microvms set microvms --memory 4g --arch x86_64 --warm 4 --max 50
+fctl runners microvms set microvms --suspend-after 2m --terminate-after 3h
+fctl runners microvms set microvms --execution-role none --egress none --log-group /aws/lambda-microvms/fctl
+fctl runners microvms set microvms --first   # sessions start here before the workspace's other runners
+```
+
+`set` changes what it names and keeps the rest; a runner with no settings
+yet needs its image. Without the others, a session's microVM is 2 GiB
+(1 vCPU, bursting to 8 GiB and 4 vCPUs), suspends once the session has
+waited 90 seconds with nothing running (no turn, no background task),
+and goes after an hour suspended; 2 microVMs wait warm, of 20 at most,
+warm and suspended ones included. A message to a session whose microVM
+is suspended resumes it as it was, in a second or two; one after it went
+carries the session on in a new microVM from its snapshot, where the
+workspace keeps them. Only the runner's owner and its workspace's admins
+see and change its settings, and they confirm it's them as they do;
+everyone who sees the runner sees its microVMs.
 
 ## Admin
 

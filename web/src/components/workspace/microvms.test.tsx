@@ -62,7 +62,7 @@ const report = (r: Partial<G.MicrovmReport> = {}): G.MicrovmReport => ({
     status: "ready",
     version: "3.0",
     fctl_version: "0.40.0",
-    size: { memory_mb: 2048, vcpu_milli: 1000, disk_gb: 10 },
+    size: { memory_mb: 2048, vcpu_milli: 1000, disk_gb: 32 },
     arch: "arm64",
   },
   running: 3,
@@ -329,6 +329,35 @@ describe("a runner's microVMs sheet", () => {
       artifacts: "s3://acme-fctl/microvms",
       build_role_arn: "arn:aws:iam::123456789012:role/fctl-microvm-build",
     });
+  });
+
+  it("shows the policy its host needs, for its account, bucket and roles, at once when AWS refuses it", () => {
+    const managed = settings({
+      image: {
+        kind: "managed",
+        artifacts: "s3://acme-fctl/microvms",
+        build_role_arn: "arn:aws:iam::123456789012:role/fctl-microvm-build",
+      },
+    });
+    // The policy's box: the one code that is JSON.
+    const box = (d?: HTMLElement) =>
+      [...(d?.querySelectorAll("code") ?? [])].find((c) => c.textContent?.trim().startsWith("{"));
+    let sheet = open(microvms({ settings: managed }));
+    expect(sheet?.textContent).toContain("Its host's AWS policy");
+    expect(box(sheet)).toBeUndefined();
+    act(() => button("Show it").click());
+    const policy = JSON.parse(box(sheet)?.textContent ?? "{}");
+    const of = (sid: string) => policy.Statement.find((x: { Sid: string }) => x.Sid === sid)?.Resource;
+    expect(of("Images")).toBe("arn:aws:lambda:us-east-1:123456789012:microvm-image:*");
+    expect(of("Roles")).toEqual(["arn:aws:iam::123456789012:role/fctl-microvm-build"]);
+    expect(of("Artifacts")).toBe("arn:aws:s3:::acme-fctl/microvms/*");
+    for (const unmount of roots.splice(0)) unmount();
+    document.body.innerHTML = "";
+
+    const problem = { kind: "access", message: "AWS refused running a microVM", since: now };
+    sheet = open(microvms({ settings: managed, report: report({ problem }) }));
+    expect(box(sheet)).toBeDefined();
+    expect(sheet?.querySelector(".text-amber")?.textContent).toContain("AWS refuses its host something");
   });
 
   it("shows members the settings in words, with no form", () => {

@@ -5495,6 +5495,7 @@ be reached.
 |---|---|---|
 | `apple` | one lightweight VM per session (Apple `container`) | Apple silicon, macOS 26+ |
 | `firecracker` | one microVM per session, with a kernel of its own ([Firecracker](#firecracker)) | Linux with KVM |
+| `lambda` | one AWS Lambda microVM per session, in the workspace's AWS account ([AWS Lambda microVMs](#aws-lambda-microvms)) | any machine that may manage them |
 | `lima` | one full VM per session | macOS, Linux |
 | `docker` | containers in Docker/OrbStack/Colima (a VM on macOS) | macOS, Linux |
 | `process` | none: a directory and a process | development, trusted hosts |
@@ -6065,6 +6066,146 @@ file goes in `/tmp` under a name with a random part. A jailed VM's cache
 server listens in the VM's socket directory, whose path stays short, and
 the host links that socket, given to the jail's user, into the chroot,
 where Firecracker connects for the VM.
+
+### AWS Lambda microVMs
+
+A runner can run each of its sessions in an
+[AWS Lambda microVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms.html)
+of its own, in its workspace's AWS account: the `lambda` driver
+([ADR 0106](adr/0106-runners-run-sessions-in-aws-lambda-microvms.md),
+`crates/fctl-host/src/driver/lambda`). One host runs them all, on any
+machine that may manage the account's microVMs: an EC2 instance or an
+ECS task with a role, or a machine with AWS keys (`aws.rs`: the
+environment's keys, then the instance's role through IMDSv2, or a role it
+assumes, `[lambda] role_arn` with its `external_id`, renewed 5 minutes
+before it ends). Nothing reaches the host from outside, and the microVMs
+reach nothing of it: the host calls Lambda's API, and each microVM's
+endpoint, with SigV4. A host's owner chooses the driver
+(`fctl host install --driver lambda`; `auto` never does), and a session
+starts there only once its runner has settings and its image is ready.
+
+- **Settings, from the control plane.** A runner's microVMs differ from
+  workspace to workspace, and its managers choose them
+  (`fctl_proto::microvm::MicrovmSettings`): the image, a size from
+  `MICROVM_SIZES` (512 MiB to 8 GiB of baseline memory, half a vCPU for
+  each GiB, bursting to four times both), the architecture, an execution
+  role, egress connectors, a KMS key, a log group, when a session's
+  microVM suspends (`suspend_after_secs`, 60 to 3,600, 90 by default)
+  and goes (`terminate_after_minutes`, 5 to 420, 60 by default), how
+  many wait warm (`warm`, 0 to 20, 2 by default), how many it may have
+  at once (`max_microvms`, 20 by default) and whether sessions start
+  there first (`first`). `PUT /api/v1/runners/{id}/microvms` keeps them
+  in D1 (`runners.microvm_settings`, migration 0079) for the runner's
+  owner or its workspace's admins, as they confirm it's them
+  (`Sensitive::AddRunner`), after `fctl_domain::microvm::check` (ARNs of
+  the right service, kind and partition, all in one region, the limits);
+  the audit log says who changed them (`runner.microvms_updated`).
+  FleetDO hands them to the host with its welcome and again as they
+  change (`FleetToHost::Microvms`), and the host keeps them, with its
+  microVMs, in `lambda/microvms.json` in its data directory. A host that
+  restarts carries on with what it kept until the control plane answers.
+- **What the host says of them.** Its hello and heartbeats say
+  `FEATURE_MICROVMS` and a `MicrovmReport`: the region and account, the
+  image and how it is, how many microVMs run, are suspended with a
+  session, wait warm or change, each one with its session and when it
+  ends, and what stops it (`MicrovmProblem`: access, credentials, its
+  settings, quota, the image). The host looks for news every 2 seconds,
+  in memory, and sends a heartbeat when there is some. FleetDO keeps the
+  report (`runners.microvms`); `GET /api/v1/runners/{id}/microvms` shows
+  it with the sessions those who ask may see, and the settings to those
+  who manage the runner. The runner's capacity is `max_microvms`, and its
+  sandbox size the one its microVMs burst to.
+- **The image.** fctl builds one and keeps it current (`image.rs`), or
+  the workspace names one of its own (`MicrovmImage::Own`, an ARN and
+  optionally a version, from the template `fctl host microvm-image`
+  writes). For one fctl builds, the host puts an archive in a bucket of
+  the workspace's (`artifacts`): a Dockerfile `FROM` the host's sandbox
+  image that adds the Linux fctl-agent of the host's version and the
+  microVMs' architecture, and runs `fctl-agent microvm-serve` as root.
+  Lambda builds it with the build role, on its `al2023-1` base, at the
+  settings' memory and architecture, with Lambda's lifecycle hooks; the
+  version's description (`fctl 0.40.0, 2048 MiB, arm64`) says what it
+  was built for. The host builds a new version as fctl updates, or the
+  size or the architecture changes; sessions start from the version
+  before meanwhile, and a build that failed is tried again after 30
+  minutes, saying why on the Runners tab.
+- **A microVM.** `RunMicrovm` starts one from the image's active
+  version (or the one the settings pin), with HTTP ingress through
+  Lambda's connector, egress to the internet or through the settings'
+  connectors, the execution role (none by default: no AWS credentials in
+  the microVM) and an idle policy that never resumes by itself and lets
+  Lambda end one the host forgot 10 minutes after the host would have.
+  Its payload (`RunPayload`) names the runner and the sandbox and carries
+  a random key. In the microVM, `fctl-agent microvm-serve`
+  (`crates/fctl-agent/src/microvm`) answers Lambda's hooks on port 9000
+  (`ready`, `validate`, `run`, which takes the payload, `suspend`,
+  `resume`, `terminate`) and serves the host on port 8080: a WebSocket
+  at `/fctl/v1/vm` that carries `fctl_proto::vm`'s frames, as the
+  Firecracker guest's vsock does, only with the payload's key
+  (`x-fctl-microvm-key`, compared in constant time). The host reaches it
+  through the microVM's endpoint with a token of 60 minutes
+  (`CreateMicrovmAuthToken`, renewed after 55), `X-aws-proxy-auth` and
+  `X-aws-proxy-port`. It runs fctl-agent as in any sandbox, putting in
+  its own version first when the image's differs; Lambda ends a microVM
+  8 hours after it started.
+- **Suspended while the session waits.** fctl-agent tells the host when
+  the session waits with nothing running (`AgentToHost::State` with
+  `quiet`): its turn ended, and no background task or Claude Code runs.
+  Once that has lasted `suspend_after_secs`, with nothing on its way to
+  the agent, the host asks it for a checkpoint
+  (`HostToAgent::Checkpoint`, `FEATURE_CHECKPOINTS`): fctl-agent saves
+  the session's snapshot as a stopping session does
+  ([Session snapshots](#session-snapshots)), the host uploads it, and
+  then suspends the microVM (`SuspendMicrovm`). An agent at work again
+  meanwhile refuses, and the wait starts over. The session stays idle:
+  SessionDO hears that its sandbox is suspended (`AgentLink.suspended`,
+  `HostSessionReport.suspended_since`), viewers see it
+  (`sandbox_suspended`: the session page says so beside the status, in
+  its details and in its message box), and the transcript says how long
+  it waited. Lambda keeps a suspended microVM's memory and disk, and
+  charges its snapshot's storage only. Anything for the agent (a
+  message, a follow-up, an interrupt, a change of model) resumes it
+  (`ResumeMicrovm`): the host attaches again and delivers it, and the
+  transcript says how long the resume took, a second or two.
+- **Gone, and carried on.** After `terminate_after_minutes` suspended,
+  or within 10 minutes of the 8 hours Lambda gives one, the host lets
+  the microVM go (`TerminateMicrovm`) and the session stops, saying why
+  and what a message does (`fctl_domain::microvm::let_go_reason`). A
+  session whose checkpoint saved no snapshot, where it keeps them, is
+  resumed first and stops as an idle session does, which saves one. The
+  next message resumes the session in a new microVM, from its snapshot,
+  as on any other runner. A session at work as its microVM's 8 hours
+  near stops (`StopReason::Shutdown`), saving its snapshot, and a
+  message carries it on. Its agent's idle timeout is raised past the
+  let-go (`agent_idle_timeout_secs`), so that it never stops by itself
+  first. A microVM that won't resume goes too, and the session's next
+  run, which the waiting message starts, carries on in a new one. Review
+  agents' sessions, which save no snapshots and stop once their review
+  is posted, never suspend.
+- **Warm microVMs.** The host keeps `warm` microVMs of the current image
+  started and suspended as soon as they answer (`fctl_domain::microvm::plan`),
+  starting at most three at once, and replaces those older than 2 hours
+  or of an older image or settings (`fingerprint`). A session of any
+  kind (people's, a review agent's, a schedule's, an autopilot's) takes
+  one as it starts: the host renames it to the session's sandbox and
+  resumes it, and the session's agent starts in milliseconds rather than
+  the seconds a new microVM takes; one with no warm microVM to take runs
+  a new one. All of them, warm ones included, count against
+  `max_microvms`.
+- **Room.** A suspended session doesn't count against its runner's
+  capacity in FleetDO's scheduling. A session that starts on a runner
+  with as many microVMs as it may have takes the place of the one
+  suspended the longest, whose snapshot was saved: that session stops,
+  and a message carries it on. Sessions start on runners whose settings
+  say `first` before others that could run them
+  (`fctl_domain::schedule::Slot::first`), so that a workspace can make
+  its microVMs the way its sessions run while its other runners take
+  what doesn't fit.
+
+`cargo xtask dev --microvms` runs a stand-in for Lambda
+(`xtask/lambda`) and a runner of its microVMs, each one an `fctl-agent
+microvm-serve` process that the stand-in stops and continues to suspend
+and resume it ([Development](development.md#aws-lambda-microvms)).
 
 ### Package caches
 

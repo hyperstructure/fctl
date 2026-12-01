@@ -111,3 +111,4 @@ supersede an earlier one. Copy the newest record to start a new one.
 | [0103](0103-workspaces-require-their-members-to-sign-in-with-google.md) | Workspaces require their members to sign in with Google |
 | [0104](0104-workspaces-start-and-steer-agents-from-slack-through-fctls-app.md) | Workspaces start and steer agents from Slack through fctl's app |
 | [0105](0105-autopilots-manage-the-sessions-people-start-once-people-let-them.md) | Autopilots manage the sessions people start, once people let them (experimental) |
+| [0106](0106-runners-run-sessions-in-aws-lambda-microvms.md) | Runners run sessions in AWS Lambda microVMs |

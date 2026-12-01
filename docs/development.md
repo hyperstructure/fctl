@@ -419,6 +419,40 @@ The project's Autopilot tab (`/p/playground?tab=autopilot`) shows the
 same, live. The local D1 keeps its wakes: `UPDATE autopilots SET wake_at =
 0` in `crates/fctl-control` makes it due, as for schedules.
 
+### AWS Lambda microVMs
+
+```sh
+cargo xtask dev --microvms
+```
+
+This also starts a stand-in for AWS Lambda microVMs (`xtask/lambda`, at
+http://127.0.0.1:8792, account `123456789012` in `us-east-1`) and a second
+runner, `dev-microvms`, whose host has the lambda driver
+([AWS Lambda microVMs](architecture.md#aws-lambda-microvms)). The stand-in
+answers Lambda's API, with SigV4 checked for its form only, and each
+microVM's endpoint, with its tokens; a microVM is an `fctl-agent
+microvm-serve` process with a home of its own under the temporary
+directory, its session's fake-claude in it. Suspending one stops every
+process in it (`SIGSTOP`) and resuming continues them, so a session's
+processes are kept as Lambda keeps them, and a microVM ends after
+`--lifetime` (8 hours) as Lambda's do. `dev-microvms` goes first, so new
+sessions start there while it has room, with settings that make the
+whiles short: a microVM suspends after a minute with nothing running and
+goes after 5 minutes suspended, and one waits warm.
+
+```sh
+cargo run -p fctl -- run -p playground "write notes.md"   # takes the warm microVM; a new one warms
+cargo run -p fctl -- runners microvms show dev-microvms   # each microVM and its session
+cargo run -p fctl -- send <session> "watch 30"            # a minute after the turn: resumes it
+cargo run -p fctl -- runners microvms set dev-microvms --warm 3 --suspend-after 90s
+```
+
+The Runners tab's microVMs section shows the same, and a session's page
+says when its microVM is suspended. The stand-in logs what it does with
+`[lambda]` in the stack's output and in `.fctl-dev/lambda/standin.log`;
+`cd xtask/lambda && npm test` runs its tests. On macOS the stand-in can't
+run: it reads `/proc` to find a microVM's processes.
+
 ## The demo stack
 
 ```sh
@@ -517,7 +551,7 @@ cargo xtask dev --smoke    # and CI's other check: a session through the local s
 
 That is `cargo fmt --check`, a check that `web/src/gen` matches the Rust
 types, Biome and TypeScript for the web app, Biome for the standalone
-server and the Linear and Slack stand-ins, Clippy (native and wasm) with
+server and the Linear, Slack and Lambda stand-ins, Clippy (native and wasm) with
 warnings as errors, `cargo test`, the control plane's tests (in Node, as
 [Working on the control plane](#working-on-the-control-plane) says), the
 web app's Vitest suite, the standalone server's and the stand-ins' tests
@@ -664,6 +698,7 @@ the lockfile, so their directories open none.
 | `xtask` | `cargo xtask`: dev, check, gen, serve, deploy, secrets, dist, publish |
 | `xtask/linear` | The Linear stand-in: Linear's sign-in, GraphQL API (on Linear's schema) and webhook deliveries |
 | `xtask/slack` | The Slack stand-in: Slack's Web API, its install and Sign in with Slack, and the events, interactions and commands it signs |
+| `xtask/lambda` | The AWS Lambda microVMs stand-in: Lambda's microVM API and each microVM's endpoint, with `fctl-agent microvm-serve` as the microVM |
 | `web` | The web app (React, TanStack Router and Query, Tailwind, WebGL) |
 | `deploy/instances` | Instance descriptions for `cargo xtask deploy` |
 | `deploy/standalone` | The control plane without Cloudflare: its server, container image, Compose and Kubernetes examples |

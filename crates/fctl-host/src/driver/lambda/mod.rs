@@ -1760,7 +1760,7 @@ pub fn problem_words(e: &api::Error, doing: &str) -> String {
     };
     match e.kind() {
         "access" => format!(
-            "AWS refused {doing}: the host's role lacks a permission ({e}). The runner's page lists the policy it needs"
+            "AWS refused {doing}: the host's role lacks a permission ({e}). Open the runner on its workspace's Runners tab for the policy it needs"
         ),
         "credentials" => format!("The host has no AWS keys for {doing}: {}", e.message),
         "quota" => format!(

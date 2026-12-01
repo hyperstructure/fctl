@@ -25,10 +25,12 @@ pub enum MicrovmsCmd {
     #[command(after_help = "Examples:
   fctl runners microvms set microvms --artifacts s3://acme-fctl/microvms \\
     --build-role arn:aws:iam::123456789012:role/fctl-microvm-build
-  fctl runners microvms set microvms --image arn:aws:lambda:us-east-1:123456789012:microvm-image:agents
+  fctl runners microvms set microvms \\
+    --image arn:aws:lambda:us-east-1:123456789012:microvm-image:agents
   fctl runners microvms set microvms --memory 4g --warm 4 --max 50
   fctl runners microvms set microvms --suspend-after 2m --terminate-after 3h
-  fctl runners microvms set microvms --egress arn:aws:lambda:us-east-1:123456789012:network-connector:nc-0a1b2c
+  fctl runners microvms set microvms \\
+    --egress arn:aws:lambda:us-east-1:123456789012:network-connector:nc-0a1b2c
   fctl runners microvms set microvms --first")]
     Set {
         /// The runner's name or id.
