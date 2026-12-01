@@ -163,7 +163,7 @@ pub enum SlackCmd {
     },
     /// Change what people and agents may do there (admins).
     #[command(
-        after_help = "Examples:\n  fctl workspaces slack set --channels off\n  fctl workspaces slack set --agent-replies off --transcripts drop"
+        after_help = "Examples:\n  fctl workspaces slack set --channels off\n  fctl workspaces slack set --agent-replies off --transcripts drop\n  fctl workspaces slack set --instructions \"Answer in three lines at most.\"\n  fctl workspaces slack instructions > slack.md   # edit it, then:\n  fctl workspaces slack set --instructions-file slack.md\n  fctl workspaces slack set --instructions default   # fctl's guidance (\"\" for none)"
     )]
     Set {
         /// The Slack workspace (default: the only one).
@@ -194,6 +194,26 @@ pub enum SlackCmd {
         /// What sessions' transcripts keep of Slack once they end.
         #[arg(long, value_enum)]
         transcripts: Option<Keep>,
+        /// How agents write what they post in Slack (their turns' last
+        /// messages and their own replies): "default" for fctl's guidance,
+        /// which changes with fctl, or "" for none. Yours take the place of
+        /// fctl's, which `fctl workspaces slack instructions` prints for you
+        /// to start from.
+        #[arg(
+            long,
+            value_name = "TEXT|default",
+            conflicts_with = "instructions_file"
+        )]
+        instructions: Option<String>,
+        /// Read those instructions from a file (`-`: stdin).
+        #[arg(long, value_name = "FILE")]
+        instructions_file: Option<std::path::PathBuf>,
+    },
+    /// What agents are told about writing in Slack: the workspace's own
+    /// instructions, or fctl's guidance where it has none.
+    Instructions {
+        #[arg(long)]
+        team: Option<String>,
     },
     /// Public channels of the Slack workspace, to map or make readable
     /// (admins).
@@ -1824,6 +1844,33 @@ async fn slack_channel(
         })
 }
 
+/// `--instructions`: `None` for fctl's guidance (`default`); an empty text
+/// for none.
+fn own_instructions(arg: &str) -> Option<String> {
+    (!arg.trim().eq_ignore_ascii_case("default")).then(|| arg.trim().to_owned())
+}
+
+/// How agents write in Slack, in words: as fctl suggests, as the
+/// workspace's admins ask (their first line), or as nobody says.
+fn writing_words(instructions: &Option<String>, workspace: &str) -> String {
+    match instructions.as_deref().map(str::trim) {
+        None => "Agents write in Slack as fctl suggests: short replies that lead with the answer (`fctl workspaces slack instructions`)".into(),
+        Some("") => "Agents are told nothing about writing in Slack".into(),
+        Some(own) => {
+            let lines: Vec<&str> = own.lines().filter(|l| !l.trim().is_empty()).collect();
+            let more = match lines.len() {
+                0 | 1 => String::new(),
+                2 => " (and 1 more line)".into(),
+                n => format!(" (and {} more lines)", n - 1),
+            };
+            format!(
+                "Agents write in Slack as {workspace}'s admins ask: {}{more}",
+                lines.first().map_or("", |l| l.trim())
+            )
+        }
+    }
+}
+
 async fn slack(api: &Api, w: &Workspace, cmd: SlackCmd, json: bool) -> Result<()> {
     let on = |b: bool| {
         if b {
@@ -1884,6 +1931,10 @@ async fn slack(api: &Api, w: &Workspace, cmd: SlackCmd, json: bool) -> Result<()
                         fctl_proto::slack::SlackTranscripts::Drop =>
                             style::accent("drop when sessions end"),
                     }
+                );
+                println!(
+                    "  {}",
+                    style::terminal_safe(&writing_words(&st.instructions, &w.name))
                 );
                 for ch in &c.channels {
                     let mut what = Vec::new();
@@ -1968,7 +2019,13 @@ async fn slack(api: &Api, w: &Workspace, cmd: SlackCmd, json: bool) -> Result<()
             project_events,
             match_email,
             transcripts,
+            instructions,
+            instructions_file,
         } => {
+            let instructions = match &instructions_file {
+                Some(path) => Some(super::projects::read_text(path)?),
+                None => instructions,
+            };
             let l = api.workspace_slack(w.id.as_str()).await?;
             let c = pick_slack(&l.connections, team.as_deref(), &w.name)?;
             let req = fctl_proto::slack::UpdateSlackRequest {
@@ -1983,6 +2040,7 @@ async fn slack(api: &Api, w: &Workspace, cmd: SlackCmd, json: bool) -> Result<()
                     Keep::Keep => fctl_proto::slack::SlackTranscripts::Keep,
                     Keep::Drop => fctl_proto::slack::SlackTranscripts::Drop,
                 }),
+                instructions: instructions.as_deref().map(own_instructions),
             };
             let l = api.update_slack(w.id.as_str(), &c.team, &req).await?;
             if json {
@@ -1993,6 +2051,22 @@ async fn slack(api: &Api, w: &Workspace, cmd: SlackCmd, json: bool) -> Result<()
                 style::accent("✓"),
                 style::terminal_safe(&c.name)
             );
+        }
+        SlackCmd::Instructions { team } => {
+            let l = api.workspace_slack(w.id.as_str()).await?;
+            let c = pick_slack(&l.connections, team.as_deref(), &w.name)?;
+            let text = c.settings.writing();
+            if json {
+                // What agents are told (`null`: nothing), and whether it is
+                // fctl's guidance.
+                return style::print_json(&serde_json::json!({
+                    "text": text,
+                    "defaults": c.settings.instructions.is_none(),
+                }));
+            }
+            if let Some(text) = text {
+                println!("{}", style::terminal_safe(text));
+            }
         }
         SlackCmd::Channels { query, team } => {
             let l = api.workspace_slack(w.id.as_str()).await?;
@@ -2407,6 +2481,45 @@ mod tests {
             WorkspacesCmd::Set { color, .. } => color,
             _ => None,
         }
+    }
+
+    #[test]
+    fn slack_instructions_are_fctls_the_workspaces_own_or_none() {
+        assert_eq!(own_instructions("default"), None);
+        assert_eq!(own_instructions(" Default\n"), None);
+        assert_eq!(own_instructions(""), Some(String::new()));
+        assert_eq!(
+            own_instructions(" Answer in one line. "),
+            Some("Answer in one line.".into())
+        );
+        let set = |args: &[&str]| {
+            let mut all = vec!["fctl", "slack", "set"];
+            all.extend_from_slice(args);
+            Fctl::try_parse_from(all).map(|f| match f.workspaces {
+                WorkspacesCmd::Slack {
+                    cmd:
+                        Some(SlackCmd::Set {
+                            instructions,
+                            instructions_file,
+                            ..
+                        }),
+                    ..
+                } => (instructions, instructions_file),
+                _ => (None, None),
+            })
+        };
+        assert!(set(&["--instructions", "default"]).is_ok_and(|s| s.0.is_some()));
+        assert!(set(&["--instructions-file", "-"]).is_ok_and(|s| s.1.is_some()));
+        assert!(set(&["--instructions", "x", "--instructions-file", "-"]).is_err());
+        assert_eq!(
+            writing_words(&Some("Answer in one line.\n\n- No tables.\n".into()), "Acme"),
+            "Agents write in Slack as Acme's admins ask: Answer in one line. (and 1 more line)"
+        );
+        assert_eq!(
+            writing_words(&Some(String::new()), "Acme"),
+            "Agents are told nothing about writing in Slack"
+        );
+        assert!(writing_words(&None, "Acme").contains("as fctl suggests"));
     }
 
     #[test]

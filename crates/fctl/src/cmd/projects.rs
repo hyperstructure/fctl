@@ -919,7 +919,7 @@ fn or_claudes(arg: &str) -> Option<String> {
 }
 
 /// Text from a file, or from stdin for `-`.
-fn read_text(path: &Path) -> Result<String> {
+pub(crate) fn read_text(path: &Path) -> Result<String> {
     if path == Path::new("-") {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text)?;
