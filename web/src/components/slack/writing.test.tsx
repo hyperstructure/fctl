@@ -119,6 +119,16 @@ describe("how agents write in Slack", () => {
     expect(button(c, "Save")).toBeDefined();
   });
 
+  it("takes another admin's text where its own was typed back to what was stored", () => {
+    const { container: c, draw } = render(connection());
+    type(c, `${DEFAULT_SLACK_INSTRUCTIONS}x`);
+    type(c, DEFAULT_SLACK_INSTRUCTIONS);
+    expect(button(c, "Save")).toBeUndefined();
+    draw(connection({ instructions: "Answer in one line." }));
+    expect(field(c).value).toBe("Answer in one line.");
+    expect(button(c, "Save")).toBeUndefined();
+  });
+
   it("goes back to fctl's guidance as none, and saves an empty text as nothing", async () => {
     updateSlack.mockResolvedValue({ connections: [] });
     const { container: c, draw } = render(connection({ instructions: "Answer in one line." }));

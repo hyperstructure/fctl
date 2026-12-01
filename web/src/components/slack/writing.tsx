@@ -67,7 +67,8 @@ export function SlackWriting({
     if (dirty && left >= 0 && !save.isPending) save.mutate(writingUpdate(text));
   };
   const edit = (next: string) => {
-    setDraft(next);
+    // A draft that says what's stored is none, so that a text saved elsewhere replaces it (above).
+    setDraft(writingChanged(next, stored) ? next : null);
     if (save.isError) save.reset();
   };
   /** Adds a rule at the end, and puts the caret after it, to go on from there. */
