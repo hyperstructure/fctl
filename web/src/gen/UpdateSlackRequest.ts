@@ -5,4 +5,10 @@ import type { SlackTranscripts } from "./SlackTranscripts";
  * `PATCH /api/v1/workspaces/{id}/slack/{team}` (admins): what it names
  * changes, the rest stays.
  */
-export type UpdateSlackRequest = { channels?: boolean, direct_messages?: boolean, search?: boolean, agent_replies?: boolean, notifications?: boolean, project_events?: boolean, match_email?: boolean, transcripts?: SlackTranscripts, };
+export type UpdateSlackRequest = { channels?: boolean, direct_messages?: boolean, search?: boolean, agent_replies?: boolean, notifications?: boolean, project_events?: boolean, match_email?: boolean, transcripts?: SlackTranscripts, 
+/**
+ * How agents write in Slack: `null` for fctl's guidance, which
+ * changes with fctl, `""` for nothing, or the workspace's own. Left
+ * out, they stay.
+ */
+instructions?: string | null, };

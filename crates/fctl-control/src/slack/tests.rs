@@ -335,6 +335,77 @@ async fn a_session_answers_in_its_thread_while_its_workspace_works_there() -> Ap
     Ok(())
 }
 
+/// Sets what Acme lets people and agents do in T1.
+async fn set(db: &D1Database, st: SlackSettings) -> AppResult<()> {
+    q(
+        db,
+        "UPDATE workspace_slack SET settings = ? WHERE workspace_id = 'wsp_acme'",
+        &[s(&serde_json::to_string(&st)?)],
+    )?
+    .run()
+    .await?;
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+async fn agents_write_in_slack_as_their_workspace_asks() -> AppResult<()> {
+    let db = crate::testing::database();
+    world(&db).await?;
+    q(
+        &db,
+        "INSERT INTO slack_threads (id, team_id, channel_id, thread_ts, place, session_id, slack_user_id, state, updates, created_at, updated_at) \
+         VALUES ('T1:C1:1.1', 'T1', 'C1', '1.1', 'channel', 'ses_1', 'U_ADA', 'started', 1, 0, 0)",
+        &[],
+    )?
+    .run()
+    .await?;
+    let thread = fctl_proto::slack::SessionSlack {
+        team: "T1".into(),
+        team_name: Some("Acme".into()),
+        channel: "C1".into(),
+        channel_name: Some("web-team".into()),
+        place: SlackPlace::Channel,
+        thread_ts: "1.1".into(),
+        url: "u".into(),
+    };
+    let project = fctl_proto::session::ProjectSettings::default();
+    let spec = || super::calls::spec(&db, "ses_1", "wsp_acme", &project, Some(thread.clone()));
+    // fctl's guidance, until the workspace chooses its own.
+    let sp = spec().await?.ok_or_else(missing)?;
+    assert!(sp.instructions.contains("### Writing in Slack"));
+    assert!(sp.instructions.ends_with(&format!(
+        "{}\n",
+        fctl_proto::slack::DEFAULT_SLACK_INSTRUCTIONS
+    )));
+    set(
+        &db,
+        SlackSettings {
+            instructions: Some("Answer in one line.".into()),
+            ..SlackSettings::default()
+        },
+    )
+    .await?;
+    let sp = spec().await?.ok_or_else(missing)?;
+    assert!(sp.instructions.ends_with("\n\nAnswer in one line.\n"));
+    assert!(
+        sp.without_cli
+            .as_deref()
+            .is_some_and(|w| w.ends_with("Answer in one line.\n"))
+    );
+    // An empty text tells agents nothing about it.
+    set(
+        &db,
+        SlackSettings {
+            instructions: Some(String::new()),
+            ..SlackSettings::default()
+        },
+    )
+    .await?;
+    let sp = spec().await?.ok_or_else(missing)?;
+    assert!(!sp.instructions.contains("Writing in Slack"));
+    Ok(())
+}
+
 #[wasm_bindgen_test]
 async fn agents_read_the_readable_channels_where_their_project_reads_them() -> AppResult<()> {
     let db = crate::testing::database();

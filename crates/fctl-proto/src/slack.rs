@@ -403,7 +403,42 @@ pub struct SlackSettings {
     /// ([`crate::api::InstanceSettings::slack_match_email`]).
     pub match_email: bool,
     pub transcripts: SlackTranscripts,
+    /// How agents write what they post in Slack (the last message of each
+    /// of their turns, and `fctl slack reply`), as they are told it.
+    /// Absent: fctl's guidance ([`DEFAULT_SLACK_INSTRUCTIONS`]), which
+    /// changes with fctl; empty: nothing. At most
+    /// [`MAX_SLACK_INSTRUCTIONS`] characters.
+    pub instructions: Option<String>,
 }
+
+impl SlackSettings {
+    /// What agents are told about writing in Slack: the workspace's own
+    /// instructions, fctl's guidance where it has none, or nothing where
+    /// it chose an empty text.
+    pub fn writing(&self) -> Option<&str> {
+        match self.instructions.as_deref().map(str::trim) {
+            None => Some(DEFAULT_SLACK_INSTRUCTIONS),
+            Some("") => None,
+            Some(own) => Some(own),
+        }
+    }
+}
+
+/// How agents write in Slack where their workspace chooses nothing else
+/// ([`SlackSettings::instructions`]): short replies that lead with what
+/// people need, since a thread is read between other things, often on a
+/// phone. The web app shows them for a workspace to start from (`cargo
+/// xtask gen` writes them to `web/src/gen/defaults.ts`).
+pub const DEFAULT_SLACK_INSTRUCTIONS: &str = r#"People read your replies in a Slack thread, often on their phones: write a message, not a report.
+
+- Lead with the answer or the outcome, in a sentence or two.
+- Keep it to a few short lines, or a handful of bullets. No headings and no tables.
+- Link to the pull request, the issue or the page rather than retelling what it says.
+- Leave out the steps you took, the commands you ran and the files you changed, unless someone asks.
+- When you need someone, say what you need from them, last."#;
+
+/// The most a workspace's Slack instructions hold, in characters.
+pub const MAX_SLACK_INSTRUCTIONS: usize = 4_000;
 
 impl Default for SlackSettings {
     fn default() -> Self {
@@ -416,6 +451,7 @@ impl Default for SlackSettings {
             project_events: true,
             match_email: false,
             transcripts: SlackTranscripts::Keep,
+            instructions: None,
         }
     }
 }
@@ -434,6 +470,12 @@ pub struct UpdateSlackRequest {
     pub project_events: Option<bool>,
     pub match_email: Option<bool>,
     pub transcripts: Option<SlackTranscripts>,
+    /// How agents write in Slack: `null` for fctl's guidance, which
+    /// changes with fctl, `""` for nothing, or the workspace's own. Left
+    /// out, they stay.
+    #[serde(default, with = "::serde_with::rust::double_option")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
+    pub instructions: Option<Option<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -883,8 +925,46 @@ mod tests {
         assert!(s.direct_messages && s.agent_replies && s.search && s.notifications);
         assert!(!s.match_email);
         assert_eq!(s.transcripts, SlackTranscripts::Keep);
+        assert_eq!(s.writing(), Some(DEFAULT_SLACK_INSTRUCTIONS));
         let p: SlackProject = serde_json::from_str("{}").must();
         assert!(p.read_channels);
+    }
+
+    #[test]
+    fn slack_instructions_are_fctls_the_workspaces_own_or_none() {
+        let own = SlackSettings {
+            instructions: Some(" Answer in one line.\n".into()),
+            ..SlackSettings::default()
+        };
+        assert_eq!(own.writing(), Some("Answer in one line."));
+        let none = SlackSettings {
+            instructions: Some(" \n".into()),
+            ..SlackSettings::default()
+        };
+        assert_eq!(none.writing(), None);
+        assert!(DEFAULT_SLACK_INSTRUCTIONS.chars().count() < MAX_SLACK_INSTRUCTIONS);
+    }
+
+    #[test]
+    fn an_update_tells_fctls_guidance_from_none_and_from_leaving_it_out() {
+        let u: UpdateSlackRequest = serde_json::from_str("{}").must();
+        assert_eq!(u.instructions, None);
+        let u: UpdateSlackRequest = serde_json::from_str(r#"{"instructions":null}"#).must();
+        assert_eq!(u.instructions, Some(None));
+        let u: UpdateSlackRequest = serde_json::from_str(r#"{"instructions":""}"#).must();
+        assert_eq!(u.instructions, Some(Some(String::new())));
+        assert_eq!(
+            serde_json::to_string(&UpdateSlackRequest {
+                instructions: Some(None),
+                ..UpdateSlackRequest::default()
+            })
+            .must(),
+            r#"{"instructions":null}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateSlackRequest::default()).must(),
+            "{}"
+        );
     }
 
     #[test]

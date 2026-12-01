@@ -948,6 +948,19 @@ pub async fn update(ctx: &mut Ctx, req: &mut Request, id: &str, team: &str) -> A
     if let Some(v) = body.transcripts {
         st.transcripts = v;
     }
+    if let Some(v) = body.instructions {
+        st.instructions = match v {
+            None => None,
+            Some(text) => {
+                let text = fctl_domain::validate::text(
+                    "instructions",
+                    &text,
+                    fctl_proto::slack::MAX_SLACK_INSTRUCTIONS,
+                )?;
+                task::kept_instructions(&text)
+            }
+        };
+    }
     if let Some(v) = body.match_email {
         if v && !crate::instance::settings(&ctx.db).await?.slack_match_email {
             return Err(validation(

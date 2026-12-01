@@ -911,14 +911,18 @@ pub async fn spec(
     let thread = r.thread.as_ref().map(|(s, _)| s.clone());
     let search = r.settings.search && !r.readable.is_empty();
     let reply = r.settings.agent_replies && thread.is_some();
+    let writing = r.settings.writing();
     let instructions = fctl_domain::slack::task::instructions(&fctl_domain::slack::task::Reach {
         thread: thread.as_ref(),
         readable: &r.readable,
         search,
         reply,
+        writing,
     });
     Ok(Some(fctl_proto::slack::SlackSpec {
-        without_cli: thread.as_ref().map(fctl_domain::slack::task::without_cli),
+        without_cli: thread
+            .as_ref()
+            .map(|t| fctl_domain::slack::task::without_cli(t, writing)),
         thread,
         readable: r.readable,
         search,
