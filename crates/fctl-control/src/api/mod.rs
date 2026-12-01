@@ -16,6 +16,7 @@ pub mod hooks;
 pub mod kept_images;
 pub mod linear;
 pub mod memories;
+pub mod microvms;
 pub mod notifications;
 pub mod passkeys;
 pub mod projects;

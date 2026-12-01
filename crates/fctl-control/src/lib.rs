@@ -562,6 +562,10 @@ async fn dispatch_rest(
 ) -> AppResult<Response> {
     use Method::*;
     match (method, segs) {
+        // A runner's AWS Lambda microVMs, as one sub-router.
+        (method, segs) if api::microvms::routes(segs) => {
+            Box::pin(api::microvms::route(ctx, req, method, segs)).await
+        }
         // Autopilots (experimental)
         (Get, ["autopilots", "asks"]) => api::autopilots::open_asks(ctx).await,
         (Get, ["projects", id, "autopilot"]) => api::autopilots::get(ctx, id).await,

@@ -260,6 +260,7 @@ impl Pool {
             reviews: shape.reviews,
             unready: None,
             packed: self.info.placement == Placement::Packed,
+            first: false,
         };
         schedule::could_run(&slot, q.labels, q.want, q.image, q.review, false)
     }

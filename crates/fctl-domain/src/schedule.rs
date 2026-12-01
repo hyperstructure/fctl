@@ -41,6 +41,10 @@ pub struct Slot<'a> {
     /// the busiest with room, and only once no runner that spreads them
     /// can ([`pick`]).
     pub packed: bool,
+    /// It takes the sessions it could run before the other runners that
+    /// could: a runner of AWS Lambda microVMs whose settings say so
+    /// (`fctl_proto::microvm::MicrovmSettings::first`).
+    pub first: bool,
 }
 
 /// Why a runner's driver can't start sandboxes now.
@@ -353,13 +357,19 @@ pub fn pick<'a>(
 }
 
 /// Which of two runners that could both take a session takes it first: one
-/// that spreads sessions before one that packs them, so that a fixed fleet
+/// whose settings say it goes first ([`Slot::first`]), then one that
+/// spreads sessions before one that packs them, so that a fixed fleet
 /// runs what it can before a pool that grows adds machines; of two that
 /// spread, the less loaded; of two that pack, the busier, so that its
 /// other runners empty out and can go. Load is active sessions over
 /// capacity.
 pub fn placed_before(a: &Slot<'_>, b: &Slot<'_>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
+    match (a.first, b.first) {
+        (true, false) => return Ordering::Less,
+        (false, true) => return Ordering::Greater,
+        _ => {}
+    }
     match (a.packed, b.packed) {
         (false, true) => Ordering::Less,
         (true, false) => Ordering::Greater,
@@ -595,6 +605,7 @@ mod tests {
             reviews: false,
             unready: None,
             packed: false,
+            first: false,
         }
     }
 
@@ -748,6 +759,24 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[test]
+    fn runners_that_go_first_take_what_they_can_before_the_others() {
+        let none: [String; 0] = [];
+        let fleet = slot("fleet", 4, 0, &none);
+        let microvms = Slot {
+            first: true,
+            ..slot("microvms", 20, 12, &none)
+        };
+        assert_eq!(placed_before(&microvms, &fleet), std::cmp::Ordering::Less);
+        assert_eq!(placed_before(&fleet, &microvms), std::cmp::Ordering::Greater);
+        // Of two that go first, as any two.
+        let other = Slot {
+            first: true,
+            ..slot("other", 20, 2, &none)
+        };
+        assert_eq!(placed_before(&other, &microvms), std::cmp::Ordering::Less);
     }
 
     #[test]

@@ -14,3 +14,12 @@ export const DEFAULT_SLACK_INSTRUCTIONS = "People read your replies in a Slack t
 
 /** The most a workspace's Slack instructions hold, in characters. */
 export const MAX_SLACK_INSTRUCTIONS = 4000;
+
+/** The sizes AWS Lambda's microVMs come in, smallest first (`MICROVM_SIZES`). */
+export const MICROVM_SIZES = [{"memory_mb":512,"vcpu_milli":250,"disk_gb":10},{"memory_mb":1024,"vcpu_milli":500,"disk_gb":16},{"memory_mb":2048,"vcpu_milli":1000,"disk_gb":32},{"memory_mb":4096,"vcpu_milli":2000,"disk_gb":64},{"memory_mb":8192,"vcpu_milli":4000,"disk_gb":128}];
+
+/** What a runner's microVM settings start from (`fctl_proto::microvm`). */
+export const MICROVM_DEFAULTS = {"image_name":"fctl-sandbox","max_microvms":20,"memory_mb":2048,"suspend_after_secs":90,"terminate_after_minutes":60,"warm":2};
+
+/** The ranges a runner's microVM settings take, both ends included, and a microVM's lifetime. */
+export const MICROVM_LIMITS = {"lifetime_secs":28800,"max_microvms":[1,1000],"suspend_after_secs":[60,3600],"terminate_after_minutes":[5,420],"warm":[0,20]};

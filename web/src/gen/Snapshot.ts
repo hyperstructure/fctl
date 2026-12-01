@@ -3,6 +3,7 @@ import type { AgentUnreachable } from "./AgentUnreachable";
 import type { Presence } from "./Presence";
 import type { RunnerDisk } from "./RunnerDisk";
 import type { SandboxPaused } from "./SandboxPaused";
+import type { SandboxSuspended } from "./SandboxSuspended";
 import type { Session } from "./Session";
 import type { SessionEvent } from "./SessionEvent";
 import type { SessionRole } from "./SessionRole";
@@ -48,4 +49,9 @@ runner_disk?: RunnerDisk,
 /**
  * The connected runner paused the session's sandbox until it has room.
  */
-sandbox_paused?: SandboxPaused, };
+sandbox_paused?: SandboxPaused, 
+/**
+ * The connected runner suspended the session's sandbox, a microVM, as
+ * it waited with nothing running: a message resumes it as it was.
+ */
+sandbox_suspended?: SandboxSuspended, };

@@ -1222,6 +1222,9 @@ pub struct RunnerRow {
     pub pending_until: Option<i64>,
     #[serde(deserialize_with = "opt_int", default)]
     pub remove_offline_after_minutes: Option<i64>,
+    /// It has microVM settings (`runners.microvm_settings`).
+    #[serde(deserialize_with = "int_bool", default)]
+    pub microvms_configured: bool,
 }
 
 /// Who looks at runners: what of a runner they see.
@@ -1278,6 +1281,17 @@ impl RunnerRow {
             (Some(_), Some(_), Some(owner)) => view.user_id == Some(owner.as_str()),
             (Some(_), Some(w), None) => view.admin_of.is_some_and(|a| a.contains(w)),
             (Some(_), None, _) => false,
+        }
+    }
+
+    /// Whether `view` manages it as a machine: its owner, the admins of the
+    /// workspace it belongs to, instance admins.
+    fn manager_sees(&self, view: &RunnerView) -> bool {
+        match (view.workspaces, &self.workspace_id, &self.created_by) {
+            (None, _, _) => true,
+            (Some(_), _, Some(owner)) => view.user_id == Some(owner.as_str()),
+            (Some(_), Some(w), None) => view.admin_of.is_some_and(|a| a.contains(w)),
+            (Some(_), None, None) => false,
         }
     }
 
@@ -1442,6 +1456,12 @@ impl RunnerRow {
             remove_offline_after_minutes: self
                 .remove_offline_after_minutes
                 .and_then(|h| u32::try_from(h).ok()),
+            microvms: hello.as_ref().and_then(|h| h.microvms.as_ref()).map(|m| m.summary()),
+            // Whether it has settings is for those who set them.
+            microvms_configured: hello
+                .as_ref()
+                .filter(|h| h.driver == fctl_proto::microvm::DRIVER)
+                .and_then(|_| self.manager_sees(view).then_some(self.microvms_configured)),
         }
     }
 }
@@ -1480,7 +1500,8 @@ pub const RUNNER_SELECT: &str = concat!(
     r.workspace_id, ow.slug AS owner_slug, ow.name AS owner_name, ow.color AS owner_color, \
     ow.avatar_updated_at AS owner_avatar_at, r.enrollment_id, et.name AS enrollment_name, \
     et.labels AS enrollment_labels, \
-    r.enrolled_ip, r.enrolled_location, r.facts, r.pending_until, r.remove_offline_after_minutes \
+    r.enrolled_ip, r.enrolled_location, r.facts, r.pending_until, r.remove_offline_after_minutes, \
+    r.microvm_settings IS NOT NULL AS microvms_configured \
     FROM runners r LEFT JOIN users u ON u.id = r.created_by \
     LEFT JOIN workspaces ow ON ow.id = r.workspace_id \
     LEFT JOIN enrollment_tokens et ON et.id = r.enrollment_id"

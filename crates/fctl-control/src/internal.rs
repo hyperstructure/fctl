@@ -446,6 +446,32 @@ pub struct WorkspacesChanged {
     pub user_ids: Vec<String>,
 }
 
+/// The settings of a runner's microVMs changed (`/runner-microvms`): its
+/// host gets them at once, and FleetDO places sessions with them.
+#[derive(Serialize, Deserialize)]
+pub struct RunnerMicrovms {
+    pub runner_id: String,
+    #[serde(default)]
+    pub settings: Option<fctl_proto::microvm::MicrovmSettings>,
+}
+
+/// Asks FleetDO what a runner's host said last of its microVMs, with
+/// every one of them (`/microvms-report`).
+#[derive(Serialize, Deserialize)]
+pub struct MicrovmsReportOf {
+    pub runner_id: String,
+}
+
+/// What a runner's host said last of its microVMs, and whether it is
+/// connected now.
+#[derive(Serialize, Deserialize, Default)]
+pub struct MicrovmsReport {
+    #[serde(default)]
+    pub report: Option<fctl_proto::microvm::MicrovmReport>,
+    #[serde(default)]
+    pub connected: bool,
+}
+
 /// A runner's workspaces or owner changed: feeds hear about it, and queued
 /// sessions may start on it (`/runner-changed`).
 #[derive(Serialize, Deserialize)]
