@@ -86,8 +86,10 @@ export function MicrovmsSection({
             A runner can run each of {w.name}'s sessions in a microVM of its own, in your AWS account. A
             session's microVM suspends once it has waited {span(suspend)} with nothing running, and costs no
             compute while it waits for CI or for you: a message resumes it as it was, in a second or two.
-            After {span(terminate)} suspended it goes, and the next message carries the session on in a new
-            microVM, with its conversation and the work it hadn't pushed.
+            After {span(terminate)} suspended it goes, and the next message{" "}
+            {w.snapshots === false
+              ? `starts the session again in a new microVM, from its task and branch: ${w.name} keeps no snapshots.`
+              : "carries the session on in a new microVM, with its conversation and the work it hadn't pushed."}
           </p>
           {mine.length > 0 && (
             <ul className="mt-6 flex flex-col gap-3">
@@ -97,7 +99,7 @@ export function MicrovmsSection({
             </ul>
           )}
         </div>
-        <Lifecycle suspend={suspend} terminate={terminate} />
+        <Lifecycle suspend={suspend} terminate={terminate} snapshots={w.snapshots !== false} />
       </div>
       {mine.length === 0 && <MicrovmSetup w={w} admin={admin} />}
       {opened && <MicrovmsSheet w={w} runner={opened} onClose={() => setOpen(undefined)} />}
@@ -106,7 +108,16 @@ export function MicrovmsSection({
 }
 
 /** A drawing of a session's microVM over its life: at work, suspended, gone. `aria-hidden`. */
-export function Lifecycle({ suspend, terminate }: { suspend: number; terminate: number }) {
+export function Lifecycle({
+  suspend,
+  terminate,
+  snapshots,
+}: {
+  suspend: number;
+  terminate: number;
+  /** Whether the workspace keeps sessions' snapshots, which carry them on once it goes. */
+  snapshots: boolean;
+}) {
   return (
     <div
       aria-hidden
@@ -132,7 +143,11 @@ export function Lifecycle({ suspend, terminate }: { suspend: number; terminate: 
       <Stage
         icon={<CircleDashed className="size-3.5 text-ink-4" />}
         title="Gone"
-        facts="its snapshot kept: a message carries the session on in a new one"
+        facts={
+          snapshots
+            ? "its snapshot kept: a message carries the session on in a new one"
+            : "a message starts the session again in a new one"
+        }
         dashed
       />
     </div>

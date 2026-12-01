@@ -546,22 +546,54 @@ pub fn span(secs: u64) -> String {
     }
 }
 
+/// What a message to a session whose microVM went does: carries it on with
+/// its snapshot, `kept`, or starts it again from its task and branch where
+/// the session keeps none.
+fn carries_on(kept: bool) -> &'static str {
+    if kept {
+        "A message carries it on in a new one, with its conversation and the work it hadn't pushed"
+    } else {
+        "A message starts it again in a new one, from its task and branch"
+    }
+}
+
 /// Why a session on a runner of microVMs stopped once its host let its
-/// suspended microVM go.
-pub fn let_go_reason(s: &MicrovmSettings) -> String {
+/// suspended microVM go, `kept` whether its snapshot was.
+pub fn let_go_reason(s: &MicrovmSettings, kept: bool) -> String {
     format!(
-        "Stopped after its microVM was suspended for {}. A message carries it on in a new one, with its conversation and uncommitted work",
-        span(u64::from(s.terminate_after_minutes) * 60)
+        "Stopped after its microVM was suspended for {}. {}",
+        span(u64::from(s.terminate_after_minutes) * 60),
+        carries_on(kept)
     )
 }
 
 /// Why a session stopped as its microVM neared the end of its lifetime,
 /// which Lambda would have cut it off at.
-pub const ENDING_REASON: &str = "Stopped as its microVM neared the 8 hours Lambda gives one. A message carries it on in a new one, with its conversation and uncommitted work";
+pub fn ending_reason(kept: bool) -> String {
+    format!(
+        "Stopped as its microVM neared the 8 hours Lambda gives one. {}",
+        carries_on(kept)
+    )
+}
 
 /// Why a session stopped to make room for a new one, on a runner with as
-/// many microVMs as it may have.
-pub const EVICTED_REASON: &str = "Stopped to make room for a new session: its microVM had been suspended the longest. A message carries it on in a new one, with its conversation and uncommitted work";
+/// many microVMs as it may have: only one whose snapshot was kept does.
+pub fn evicted_reason() -> String {
+    format!(
+        "Stopped to make room for a new session: its microVM had been suspended the longest. {}",
+        carries_on(true)
+    )
+}
+
+/// Why a session stopped when its suspended microVM wouldn't resume.
+pub fn unresumed_reason(why: &str, kept: bool) -> String {
+    let next = if kept {
+        "the next run carries it on in a new one, with its conversation and the work it hadn't pushed"
+    } else {
+        "the next run starts it again in a new one, from its task and branch"
+    };
+    format!("Its microVM couldn't be resumed ({why}): {next}")
+}
 
 #[cfg(test)]
 mod tests {
@@ -797,8 +829,13 @@ mod tests {
         assert_eq!(span(7200), "2 hours");
         assert_eq!(span(5400), "1h 30m");
         assert_eq!(
-            let_go_reason(&defaults(managed())),
-            "Stopped after its microVM was suspended for 1 hour. A message carries it on in a new one, with its conversation and uncommitted work"
+            let_go_reason(&defaults(managed()), true),
+            "Stopped after its microVM was suspended for 1 hour. A message carries it on in a new one, with its conversation and the work it hadn't pushed"
+        );
+        // A workspace that keeps no snapshots: its sessions start again.
+        assert_eq!(
+            ending_reason(false),
+            "Stopped as its microVM neared the 8 hours Lambda gives one. A message starts it again in a new one, from its task and branch"
         );
     }
 }

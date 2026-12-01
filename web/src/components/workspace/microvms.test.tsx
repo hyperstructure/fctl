@@ -156,6 +156,14 @@ describe("the Runners tab's microVMs", () => {
     expect(text).toContain("1 hour suspended");
   });
 
+  it("say a session starts again from its task and branch where the workspace keeps no snapshots", () => {
+    const text = show(<MicrovmsSection w={{ ...acme, snapshots: false }} admin runners={[]} />).textContent;
+    expect(text).toContain(
+      "the next message starts the session again in a new microVM, from its task and branch: Acme keeps no snapshots.",
+    );
+    expect(text).toContain("a message starts the session again in a new one");
+  });
+
   it("show each runner of them, with what its microVMs do and the room left", () => {
     const view = show(<MicrovmsSection w={acme} admin runners={[runner()]} />);
     const card = view.querySelector("li")?.textContent ?? "";

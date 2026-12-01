@@ -2158,9 +2158,7 @@ async fn run(
                         let _ = d.remove(&sb).await;
                         break (
                             SessionStatus::Stopped,
-                            Some(format!(
-                                "Its microVM couldn't be resumed ({e:#}), so the session carries on in a new one, from its snapshot"
-                            )),
+                            Some(fctl_domain::microvm::unresumed_reason(&format!("{e:#}"), checkpointed)),
                         );
                     }
                 }
@@ -2174,7 +2172,7 @@ async fn run(
                     {
                         tracing::info!("letting {} go to make room", sb.name);
                         let _ = d.remove(&sb).await;
-                        break (SessionStatus::Stopped, Some(fctl_domain::microvm::EVICTED_REASON.to_owned()));
+                        break (SessionStatus::Stopped, Some(fctl_domain::microvm::evicted_reason()));
                     }
                 }
                 // Its microVM suspended with its snapshot saved: it goes, and
@@ -2292,9 +2290,11 @@ async fn run(
                     if let Some(sus) = &suspended {
                         let due = sus.until.is_some_and(|u| now >= u);
                         if changing.is_none() && (due || nears_end) {
+                            // Its snapshot: saved, or saved as its agent stops now.
+                            let kept = checkpointed || saves_by_spec(spec.as_deref());
                             let why = match (due, &settings) {
-                                (true, Some(st)) => fctl_domain::microvm::let_go_reason(st),
-                                _ => fctl_domain::microvm::ENDING_REASON.to_owned(),
+                                (true, Some(st)) => fctl_domain::microvm::let_go_reason(st, kept),
+                                _ => fctl_domain::microvm::ending_reason(kept),
                             };
                             if checkpointed || !saves_by_spec(spec.as_deref()) {
                                 tracing::info!("letting {} go: {why}", sb.name);
@@ -2385,7 +2385,7 @@ async fn run(
                     if stop.is_none() && exited.is_none() && changing.is_none() && nears_end {
                         stop = Some((true, Instant::now() + crate::snapshots::STOP_SAVING));
                         stop_since = Some(Instant::now());
-                        ending_reason = Some(fctl_domain::microvm::ENDING_REASON.to_owned());
+                        ending_reason = Some(fctl_domain::microvm::ending_reason(saves_by_spec(spec.as_deref())));
                         let frame = HostToAgent::Stop { reason: StopReason::Shutdown, grace_ms: 30_000 };
                         match &link {
                             Some(l) => l.send(frame),
