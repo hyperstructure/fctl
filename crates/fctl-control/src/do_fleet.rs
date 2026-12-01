@@ -1482,8 +1482,11 @@ impl FleetObject {
                     ]),
                 );
             }
-            let settings = self.microvm_settings(&rs.id).await;
-            self.microvms_changed(&rs.id, settings, Some(ws)).await;
+            // What D1 didn't say, the host goes on without: it keeps its own.
+            match self.microvm_settings(&rs.id).await {
+                Ok(settings) => self.microvms_changed(&rs.id, settings, Some(ws)).await,
+                Err(e) => worker::console_error!("{}'s microVM settings: {e}", rs.name),
+            }
         }
         self.reconcile(rs, &hello.sessions, now).await;
         self.stop_idle_if_draining(&rs.id, &hello.sessions).await;
@@ -1667,27 +1670,32 @@ impl FleetObject {
     }
 
     /// The settings of a runner's microVMs, from D1.
+    /// A runner's microVM settings in D1: `None` where it has none, an
+    /// error where D1 didn't say, which leaves its host with what it has.
     async fn microvm_settings(
         &self,
         runner_id: &str,
-    ) -> Option<fctl_proto::microvm::MicrovmSettings> {
+    ) -> std::result::Result<Option<fctl_proto::microvm::MicrovmSettings>, String> {
         #[derive(Deserialize)]
         struct Row {
             microvm_settings: Option<String>,
         }
-        let db = self.env.d1("DB").ok()?;
+        let db = self.env.d1("DB").map_err(|e| e.to_string())?;
         let row: Option<Row> = crate::db::q(
             &db,
             "SELECT microvm_settings FROM runners WHERE id = ?",
             &[crate::db::s(runner_id)],
         )
-        .ok()?
+        .map_err(|e| e.0.message)?
         .first()
         .await
-        .ok()
-        .flatten();
-        row.and_then(|r| r.microvm_settings)
-            .and_then(|t| serde_json::from_str(&t).ok())
+        .map_err(|e| e.0.message)?;
+        match row.and_then(|r| r.microvm_settings) {
+            None => Ok(None),
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| format!("its settings don't read: {e}")),
+        }
     }
 
     /// Sends a runner's host its microVM settings, and places sessions with
