@@ -71,6 +71,7 @@ import {
 import { WorkspaceColorField } from "@/components/workspace/color-field";
 import { Integrations } from "@/components/workspace/integrations";
 import { LinearTab } from "@/components/workspace/linear";
+import { MicrovmsSection } from "@/components/workspace/microvms";
 import { ReviewAppReturned, ReviewAppSection } from "@/components/workspace/review-app";
 import { RunnerRow } from "@/components/workspace/runner-row";
 import { EnrollmentTokens, WaitingRunners } from "@/components/workspace/runners";
@@ -87,6 +88,7 @@ import { approvedBy } from "@/lib/enrollment";
 import { ago, agoShort } from "@/lib/format";
 import { goTo } from "@/lib/history";
 import { BREW_INSTALL, installCommand } from "@/lib/install";
+import { isMicrovmRunner } from "@/lib/microvms";
 import {
   keys,
   queryClient,
@@ -1051,7 +1053,9 @@ function Runners({ w }: { w: G.Workspace }) {
     queryFn: () => workspaces.enrollmentTokens(w.id),
   });
   const pooled = new Set(tokens.data?.tokens.map((t) => t.id));
-  const unpooled = runners.filter((r) => !(r.enrollment?.token_id && pooled.has(r.enrollment.token_id)));
+  // Runners of microVMs show in their own section, further down, with their microVMs.
+  const machines = runners.filter((r) => !isMicrovmRunner(r));
+  const unpooled = machines.filter((r) => !(r.enrollment?.token_id && pooled.has(r.enrollment.token_id)));
   return (
     <div>
       <p className="max-w-2xl text-[14px] leading-relaxed text-ink-3">
@@ -1177,11 +1181,12 @@ function Runners({ w }: { w: G.Workspace }) {
         w={w}
         admin={admin}
         onRunners={onRunners}
-        runners={runners}
+        runners={machines}
         row={(r) => (
           <RunnerRow key={r.id} w={w} runner={r} admin={admin} live={live} onTakeOut={setTakingOut} inPool />
         )}
       />
+      <MicrovmsSection w={w} admin={admin} runners={runners} />
       <SnapshotsSection w={w} admin={admin} />
       <Dialog
         open={!!takingOut}

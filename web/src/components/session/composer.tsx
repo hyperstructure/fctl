@@ -35,6 +35,7 @@ export function Composer({
   onTakeOver,
   limitOf,
   movedOn,
+  suspended,
 }: {
   status?: G.SessionStatus;
   role?: G.SessionRole;
@@ -56,6 +57,8 @@ export function Composer({
   limitOf?: string;
   /** An earlier session of an autopilot's own: where it works now, which a message goes to instead. */
   movedOn?: MovedOn;
+  /** Its microVM is suspended: a message resumes it first. */
+  suspended?: boolean;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState<"here" | "there">();
@@ -221,7 +224,9 @@ export function Composer({
                 ? "Message the agent to resume the session…"
                 : running
                   ? "Message the agent (it reads it after this step)…"
-                  : "Message the agent…"
+                  : suspended
+                    ? "Message the agent (its microVM resumes for it)…"
+                    : "Message the agent…"
           }
           className="block px-4 pt-3.5 text-[14.5px] leading-[1.55] text-ink"
           aria-label="Message the agent"

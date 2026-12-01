@@ -19,6 +19,7 @@ import {
   GitBranch,
   Globe,
   MessagesSquare,
+  Moon,
   PanelRight,
   Play,
   Search,
@@ -127,7 +128,7 @@ import { claudeAppLink, remoteControlUrl, remoteControlUser } from "@/lib/remote
 import { parts } from "@/lib/runs";
 import { ariaShortcut, useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type DiskShort, diskOf, diskText, type Stall, stallText, useStall } from "@/lib/stall";
-import { besidePill, type StatusNote, statusNotes, waitsForYou } from "@/lib/status";
+import { besidePill, type StatusNote, statusNotes, suspendedTitle, waitsForYou } from "@/lib/status";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { takeOverOf } from "@/lib/subscription";
 import type { Item } from "@/lib/transcript";
@@ -395,7 +396,12 @@ export function SessionPage() {
   if (moving && !takeOver) setMoving(false);
   // Beside the pill, which says its first word already: "Stopped · after being idle".
   const notes = session
-    ? statusNotes(session, { reconnecting: s.connection === "reconnecting", stall, disk }).map((n) => ({
+    ? statusNotes(session, {
+        reconnecting: s.connection === "reconnecting",
+        stall,
+        disk,
+        suspended: s.sandboxSuspended,
+      }).map((n) => ({
         ...n,
         text: besidePill(n.text, reviewLabel(session) ?? statusLabel(session.status)),
       }))
@@ -506,7 +512,7 @@ export function SessionPage() {
                             <span aria-hidden="true" className="text-ink-4">
                               ·
                             </span>
-                            <span className={cn("truncate", noteTone(notes[0]))}>{notes[0].text}</span>
+                            <NoteText note={notes[0]} suspended={s.sandboxSuspended} />
                           </>
                         )}
                         <span aria-hidden="true" className="text-ink-4 max-md:hidden">
@@ -920,6 +926,7 @@ export function SessionPage() {
                   onTakeOver={takeOver?.waits ? () => setMoving(true) : undefined}
                   limitOf={takeOver?.whose}
                   movedOn={movedOn}
+                  suspended={!!s.sandboxSuspended}
                   choices={
                     isOwner && session ? (
                       <SessionChoices session={session} perTurnEffort={s.perTurnEffort} />
@@ -954,6 +961,7 @@ export function SessionPage() {
             viewers={s.viewers}
             model={s.model}
             runnerConnected={s.runnerConnected}
+            suspended={s.sandboxSuspended}
             stall={stall}
             disk={disk}
             plan={railPlan}
@@ -976,7 +984,7 @@ export function SessionPage() {
       )}
       {details && session && (
         <Sheet title={session.title} description={session.description} onClose={() => setDetails(false)}>
-          <Overview session={session} workspace={workspace} notes={notes} />
+          <Overview session={session} workspace={workspace} notes={notes} suspended={s.sandboxSuspended} />
           <Details
             session={session}
             snapshot={initial.data?.snapshot}
@@ -988,6 +996,7 @@ export function SessionPage() {
             viewers={s.viewers}
             model={s.model}
             runnerConnected={s.runnerConnected}
+            suspended={s.sandboxSuspended}
             stall={stall}
             disk={disk}
             plan={railPlan}
@@ -1318,6 +1327,20 @@ function runnerDot(connected: boolean, stall?: Stall, disk?: DiskShort): string 
 /** The color of a note beside the status pill. */
 const noteTone = (n: StatusNote) => (n.danger ? "text-danger" : n.warn ? "text-amber" : "text-ink-3");
 
+/** A note beside the status pill: a suspended microVM's with a moon, and what it means when hovered. */
+function NoteText({ note, suspended }: { note: StatusNote; suspended?: G.SandboxSuspended }) {
+  if (!note.suspended) return <span className={cn("truncate", noteTone(note))}>{note.text}</span>;
+  return (
+    <span
+      className="inline-flex min-w-0 items-center gap-1 text-ink-3"
+      title={suspended ? suspendedTitle(suspended) : undefined}
+    >
+      <Moon className="size-3 shrink-0 text-blue" aria-hidden="true" />
+      <span className="truncate">{note.text}</span>
+    </span>
+  );
+}
+
 /** A review agent's session waits for nobody: once its turn ends, it finishes and stops. */
 const reviewLabel = (session: G.Session) =>
   session.review && session.status === "idle" ? "Finishing" : undefined;
@@ -1505,19 +1528,20 @@ function Overview({
   session,
   workspace,
   notes,
+  suspended,
 }: {
   session: G.Session;
   workspace?: G.WorkspaceRef;
   notes: StatusNote[];
+  /** Its microVM's, while suspended. */
+  suspended?: G.SandboxSuspended;
 }) {
   return (
     <section className="flex flex-col gap-3 px-5 py-4 text-[12.5px]">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <StatusPill status={session.status} label={reviewLabel(session)} />
         {notes.map((n) => (
-          <span key={n.text} className={noteTone(n)}>
-            {n.text}
-          </span>
+          <NoteText key={n.text} note={n} suspended={suspended} />
         ))}
       </div>
       <div className="flex min-w-0 items-center gap-1.5">
@@ -1567,6 +1591,7 @@ function Details({
   viewers,
   model,
   runnerConnected,
+  suspended,
   stall,
   disk,
   pullsFirst,
@@ -1588,6 +1613,8 @@ function Details({
   viewers: G.Presence[];
   model?: string;
   runnerConnected: boolean;
+  /** Its microVM's, while suspended. */
+  suspended?: G.SandboxSuspended;
   stall?: Stall;
   /** How short of disk its runner is. */
   disk?: DiskShort;
@@ -1771,11 +1798,22 @@ function Details({
             k="Runner"
             v={
               <span
-                className="inline-flex items-center gap-1.5"
-                title={stall ? stallText(stall).title : disk && diskText(disk).title}
+                className="inline-flex min-w-0 items-center gap-1.5"
+                title={
+                  stall
+                    ? stallText(stall).title
+                    : disk
+                      ? diskText(disk).title
+                      : suspended && suspendedTitle(suspended)
+                }
               >
-                <span className={cn("size-1.5 rounded-full", runnerDot(runnerConnected, stall, disk))} />
-                {session.runner.name}
+                {suspended && !stall && !disk ? (
+                  <Moon className="size-3 shrink-0 text-blue" aria-hidden="true" />
+                ) : (
+                  <span className={cn("size-1.5 rounded-full", runnerDot(runnerConnected, stall, disk))} />
+                )}
+                <span className="truncate">{session.runner.name}</span>
+                {suspended && !stall && !disk && <span className="shrink-0 text-ink-4">· suspended</span>}
               </span>
             }
           />
