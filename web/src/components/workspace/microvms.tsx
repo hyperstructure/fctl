@@ -665,6 +665,11 @@ function HostPolicy({ m, refused }: { m: G.RunnerMicrovms; refused: boolean }) {
   );
 }
 
+/** The connectors' ARNs in what someone typed, a line or a space between them. */
+const connectors = (typed: string) => typed.split(/\s+/).filter(Boolean);
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /** Where a draft's problem goes, by its field: `image.arn` under the image's ARN. */
 function errorsOf(
   problem?: { field: string; message: string },
@@ -688,6 +693,8 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
     [m.settings],
   );
   const [draft, setDraft] = useState<G.MicrovmSettings>(saved);
+  // The connectors as typed, a line or a space between them: the draft has them parsed.
+  const [egress, setEgress] = useState(() => (saved.egress_connectors ?? []).join("\n"));
   const [shown, setShown] = useState(false);
   const [more, setMore] = useState(
     !!(saved.execution_role_arn || saved.egress_connectors?.length || saved.kms_key_arn || saved.log_group),
@@ -695,7 +702,11 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
   // What another person saved meanwhile shows, unless this one changed something.
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
   useEffect(() => {
-    if (!changed) setDraft(saved);
+    if (!changed) {
+      setDraft(saved);
+      const list = saved.egress_connectors ?? [];
+      setEgress((typed) => (sameList(connectors(typed), list) ? typed : list.join("\n")));
+    }
   }, [saved, changed]);
   const save = useMutation({
     mutationFn: (s: G.MicrovmSettings) => api.putRunnerMicrovms(runner.id, s),
@@ -974,15 +985,11 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
                 rows={2}
                 className="font-mono text-[12.5px]"
                 placeholder="arn:aws:lambda:us-east-1:123456789012:network-connector:nc-0a1b2c3d"
-                value={(draft.egress_connectors ?? []).join("\n")}
-                onChange={(e) =>
-                  set({
-                    egress_connectors: e.target.value
-                      .split(/\s+/)
-                      .map((c) => c.trim())
-                      .filter(Boolean),
-                  })
-                }
+                value={egress}
+                onChange={(e) => {
+                  setEgress(e.target.value);
+                  set({ egress_connectors: connectors(e.target.value) });
+                }}
               />
             )}
           </Field>
@@ -1036,7 +1043,15 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
       {server && !server.field && <Banner tone="error">{server.message}</Banner>}
       <div className="flex justify-end gap-2">
         {changed && (
-          <Button type="button" variant="ghost" onClick={() => setDraft(saved)} disabled={save.isPending}>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setDraft(saved);
+              setEgress((saved.egress_connectors ?? []).join("\n"));
+            }}
+            disabled={save.isPending}
+          >
             Cancel
           </Button>
         )}

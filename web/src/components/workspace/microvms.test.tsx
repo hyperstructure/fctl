@@ -360,6 +360,28 @@ describe("a runner's microVMs sheet", () => {
     expect(sheet?.querySelector(".text-amber")?.textContent).toContain("AWS refuses its host something");
   });
 
+  it("takes egress connectors a line each, as typed", async () => {
+    const sheet = open(microvms());
+    act(() => button("Network, role, encryption and logs").click());
+    const area = sheet?.querySelector("textarea");
+    if (!area) throw new Error("no textarea");
+    const typeArea = (value: string) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      act(() => {
+        set?.call(area, value);
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const first = "arn:aws:lambda:us-east-1:123456789012:network-connector:nc-1";
+    const second = "arn:aws:lambda:us-east-1:123456789012:network-connector:nc-2";
+    // The line break after the first stays, for the second to follow it.
+    typeArea(`${first}\n`);
+    expect(area.value).toBe(`${first}\n`);
+    typeArea(`${first}\n${second}`);
+    await act(async () => button("Save").click());
+    expect(saves.at(-1)?.settings.egress_connectors).toEqual([first, second]);
+  });
+
   it("shows members the settings in words, with no form", () => {
     const sheet = open(microvms({ manage: false }), false);
     expect(sheet?.querySelector("form")).toBeNull();
