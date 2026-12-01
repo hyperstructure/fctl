@@ -1357,8 +1357,11 @@ impl LambdaDriver {
                         });
                         id
                     }
-                    // Refused or throttled: it never ran.
-                    Err(e) if !e.may_have_happened() => {
+                    // A request Lambda would never carry out: the first try
+                    // ran nothing either. Anything else, a throttle or no
+                    // capacity among them, says nothing of the first try,
+                    // which may have run it: asked again later.
+                    Err(e) if e.invalid_request() => {
                         tracing::info!("{}: {e}", vm.name);
                         self.forget(&vm.name);
                         continue;
@@ -1960,7 +1963,10 @@ mod tests {
     /// error to its first `fail` requests, then as it should, and
     /// `RunMicrovm` runs `mvm-found`, as Lambda answers a request again
     /// with its client token. Its URL, and the requests it had.
-    async fn lambda(fail: usize) -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
+    async fn lambda(
+        fail: usize,
+        throttled: usize,
+    ) -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
         let had: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -2004,10 +2010,13 @@ mod tests {
                         parts.next().unwrap_or_default(),
                         parts.next().unwrap_or_default()
                     );
-                    let terminates = {
+                    let (terminates, runs) = {
                         let Ok(mut log) = log.lock() else { return };
                         log.push(request.clone());
-                        log.iter().filter(|r| r.starts_with("DELETE ")).count()
+                        (
+                            log.iter().filter(|r| r.starts_with("DELETE ")).count(),
+                            log.iter().filter(|r| r.starts_with("POST ")).count(),
+                        )
                     };
                     let (status, body) = if request.starts_with("DELETE ") {
                         if terminates <= fail {
@@ -2016,7 +2025,14 @@ mod tests {
                             ("200 OK", "{}")
                         }
                     } else if request == format!("POST /{}/microvms", api::VERSION) {
-                        ("200 OK", r#"{"microvmId":"mvm-found","state":"PENDING"}"#)
+                        if runs <= throttled {
+                            (
+                                "429 Too Many Requests",
+                                r#"{"__type":"ThrottlingException"}"#,
+                            )
+                        } else {
+                            ("200 OK", r#"{"microvmId":"mvm-found","state":"PENDING"}"#)
+                        }
                     } else {
                         ("404 Not Found", r#"{"message":"no such thing"}"#)
                     };
@@ -2095,7 +2111,7 @@ mod tests {
     async fn microvms_aws_hasnt_let_go_of_are_kept_and_terminated_again() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         // Each call tries four times: the first call fails throughout.
-        let (url, had) = lambda(api::TRIES as usize).await?;
+        let (url, had) = lambda(api::TRIES as usize, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut vm = d.new_vm("fctl-ses-a", "f");
         vm.id = Some("mvm-a1b2c3d4".into());
@@ -2132,7 +2148,7 @@ mod tests {
     async fn a_microvm_whose_run_went_unanswered_is_found_by_its_token_and_let_go()
     -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, had) = lambda(0).await?;
+        let (url, had) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut vm = d.new_vm("warm-1", "f");
         vm.run = Some(run_request(&vm.client_token));
@@ -2158,7 +2174,7 @@ mod tests {
     #[tokio::test]
     async fn the_upkeep_lets_go_only_of_microvms_whose_run_ended() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, had) = lambda(0).await?;
+        let (url, had) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let settings = rules::defaults(MicrovmImage::Own {
             arn: "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents".into(),
@@ -2191,7 +2207,7 @@ mod tests {
     #[tokio::test]
     async fn microvms_aws_may_still_run_count_against_the_most() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, _) = lambda(0).await?;
+        let (url, _) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut settings = rules::defaults(MicrovmImage::Own {
             arn: "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents".into(),
@@ -2213,7 +2229,7 @@ mod tests {
     #[tokio::test]
     async fn sessions_make_room_only_where_they_hold_it() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, _) = lambda(0).await?;
+        let (url, _) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut settings = rules::defaults(MicrovmImage::Own {
             arn: "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents".into(),
@@ -2242,7 +2258,7 @@ mod tests {
     #[tokio::test]
     async fn a_warm_run_a_restart_cut_short_is_let_go_of() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, had) = lambda(0).await?;
+        let (url, had) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut vm = d.new_vm("warm-1", "f");
         vm.run = Some(run_request(&vm.client_token));
@@ -2274,9 +2290,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_throttled_replay_asks_again_rather_than_forget() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        // A whole call's tries throttled, then answered.
+        let (url, had) = lambda(0, api::TRIES as usize).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut vm = d.new_vm("going-run", "f");
+        vm.run = Some(run_request(&vm.client_token));
+        vm.state = MicrovmState::Terminating;
+        vm.ended = true;
+        d.put(vm);
+        age(&d);
+        d.retry_going().await;
+        // The first try may have run it: kept, for the next.
+        assert_eq!(names(&d), ["going-run"]);
+        age(&d);
+        d.retry_going().await;
+        assert!(names(&d).is_empty());
+        let asked = lock(&had).clone();
+        assert_eq!(
+            asked.last(),
+            Some(&format!("DELETE /{}/microvms/mvm-found", api::VERSION))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn one_past_lambdas_end_for_it_is_forgotten_without_asking() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (url, had) = lambda(0).await?;
+        let (url, had) = lambda(0, 0).await?;
         let d = driver(dir.path(), &url)?;
         let mut vm = d.new_vm("going-old", "f");
         vm.id = Some("mvm-old".into());
