@@ -69,8 +69,11 @@ pub struct Daemon {
     /// or for a chore on its sandbox.
     pending_starts: HashMap<SessionId, Box<SessionSpec>>,
     /// Sessions asked to let their suspended microVM go, to make room for
-    /// another: each is asked once, and the next start picks another.
-    letting_go: std::collections::HashSet<SessionId>,
+    /// another, with when the suspension they were asked in began: each is
+    /// asked once a suspension, and the next start picks another. An ask
+    /// ends with the session's run, or as it resumes (one that resumes as
+    /// it is asked declines).
+    letting_go: HashMap<SessionId, i64>,
     next_request: u64,
     /// When to remove expired stopped sandboxes (see `expiry`).
     sweep: tokio::time::Interval,
@@ -387,7 +390,7 @@ impl Daemon {
             chores_rx,
             outbox: VecDeque::new(),
             pending_starts: HashMap::new(),
-            letting_go: std::collections::HashSet::new(),
+            letting_go: HashMap::new(),
             next_request: 0,
             sweep: tokio::time::interval_at(tokio::time::Instant::now() + SWEEP_EVERY, SWEEP_EVERY),
             sweeping: false,
@@ -2089,27 +2092,20 @@ impl Daemon {
             return Err("the host is at capacity".into());
         }
         // Only one whose snapshot was saved lets its microVM go (losing
-        // nothing), and only once: one already asked holds no room for this.
-        if let Some(d) = self.ctx.driver.lambda()
-            && d.full()
-        {
-            let sessions = &self.sessions;
-            self.letting_go.retain(|s| sessions.contains_key(s));
-            let weighed: Vec<fctl_domain::microvm::Suspended> = suspended
-                .iter()
-                .map(|(s, since)| fctl_domain::microvm::Suspended {
-                    session: s.clone(),
-                    since: *since,
-                    checkpointed: d.checkpointed(&sandbox_name(s)),
-                    asked: self.letting_go.contains(&SessionId(s.clone())),
-                })
-                .collect();
-            if let Some(longest) = fctl_domain::microvm::make_room(&weighed)
+        // nothing), and only once a suspension: one already asked holds no
+        // room for this.
+        if let Some(d) = self.ctx.driver.lambda() {
+            let weighed = weigh_suspended(&suspended, &mut self.letting_go, |s| {
+                d.checkpointed(&sandbox_name(s))
+            });
+            if d.full()
+                && let Some(longest) = fctl_domain::microvm::make_room(&weighed)
                 && let Some(h) = self.sessions.get(&SessionId(longest.clone()))
+                && let Some((_, since)) = suspended.iter().find(|(s, _)| *s == longest)
             {
                 tracing::info!("{longest}'s microVM goes to make room for {id}'s");
                 let _ = h.tx.send(SessionCmd::LetGo);
-                self.letting_go.insert(SessionId(longest));
+                self.letting_go.insert(SessionId(longest), *since);
             }
         }
         if self.busy.contains_key(&sandbox_name(id.as_str())) {
@@ -2364,6 +2360,31 @@ fn updates_itself(cfg: &HostConfig) -> Result<update::Install, String> {
     }
 }
 
+/// The sessions whose microVMs are suspended, as the host weighs letting
+/// one go to make room for a new session. Drops the asks that no longer
+/// hold first: those whose session's run ended, or that resumed since they
+/// were asked (a session that resumes as it is asked declines).
+fn weigh_suspended(
+    suspended: &[(String, i64)],
+    asked: &mut HashMap<SessionId, i64>,
+    checkpointed: impl Fn(&str) -> bool,
+) -> Vec<fctl_domain::microvm::Suspended> {
+    asked.retain(|s, asked_in| {
+        suspended
+            .iter()
+            .any(|(id, since)| id == s.as_str() && since == asked_in)
+    });
+    suspended
+        .iter()
+        .map(|(s, since)| fctl_domain::microvm::Suspended {
+            session: s.clone(),
+            since: *since,
+            checkpointed: checkpointed(s),
+            asked: asked.get(&SessionId(s.clone())) == Some(since),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2371,6 +2392,25 @@ mod tests {
 
     const GIB: u64 = 1024;
     const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn an_ask_to_make_room_holds_for_one_suspension_of_a_running_session() {
+        let mut asked: HashMap<SessionId, i64> = HashMap::new();
+        asked.insert(SessionId("ses_a".into()), 100);
+        asked.insert(SessionId("ses_b".into()), 100);
+        asked.insert(SessionId("ses_gone".into()), 100);
+        // ses_a still suspended since it was asked; ses_b resumed and
+        // suspended again; ses_gone's run ended.
+        let suspended = [("ses_a".to_owned(), 100), ("ses_b".to_owned(), 300)];
+        let weighed = weigh_suspended(&suspended, &mut asked, |_| true);
+        let asked_now: Vec<(&str, bool)> = weighed
+            .iter()
+            .map(|w| (w.session.as_str(), w.asked))
+            .collect();
+        assert_eq!(asked_now, [("ses_a", true), ("ses_b", false)]);
+        assert_eq!(asked.len(), 1);
+        assert!(asked.contains_key(&SessionId("ses_a".into())));
+    }
 
     /// A process-driver daemon whose data directory has stopped session
     /// sandboxes, each stopped `minutes` ago.
