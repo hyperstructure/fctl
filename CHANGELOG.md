@@ -2,6 +2,12 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.0 (2026-12-01)
+
+### Features
+
+- Run sessions in AWS Lambda microVMs ([#665](https://github.com/hyperstructure/fctl/pull/665))
+
 ## 0.39.1 (2026-12-01)
 
 ### Features
