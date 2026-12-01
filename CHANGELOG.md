@@ -2,6 +2,16 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.39.1 (2026-12-01)
+
+### Features
+
+- Tell agents how to write in Slack, short by default ([#663](https://github.com/hyperstructure/fctl/pull/663))
+
+### Fixes
+
+- **web:** Let Slack workspace icons load ([#662](https://github.com/hyperstructure/fctl/pull/662))
+
 ## 0.39.0 (2026-12-01)
 
 ### Features
