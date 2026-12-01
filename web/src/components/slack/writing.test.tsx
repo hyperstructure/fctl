@@ -129,6 +129,18 @@ describe("how agents write in Slack", () => {
     expect(button(c, "Save")).toBeUndefined();
   });
 
+  it("types a space or a new line at the end", () => {
+    const { container: c, draw } = render(connection({ instructions: "Answer in one line." }));
+    type(c, "Answer in one line. ");
+    expect(field(c).value).toBe("Answer in one line. ");
+    type(c, "Answer in one line.\n");
+    expect(field(c).value).toBe("Answer in one line.\n");
+    // That changes nothing to save, and another admin's text replaces it.
+    expect(button(c, "Save")).toBeUndefined();
+    draw(connection({ instructions: "Use no emoji." }));
+    expect(field(c).value).toBe("Use no emoji.");
+  });
+
   it("goes back to fctl's guidance as none, and saves an empty text as nothing", async () => {
     updateSlack.mockResolvedValue({ connections: [] });
     const { container: c, draw } = render(connection({ instructions: "Answer in one line." }));

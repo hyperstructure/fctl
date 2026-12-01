@@ -48,9 +48,15 @@ export function SlackWriting({
   // What an admin typed, until it's saved or dropped: the stored text shows otherwise.
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? shownWriting(stored);
-  // Once the stored text is what the draft says (saved here, or by another admin), the draft goes.
-  // A draft that says more, typed while it saved, stays, and stays unsaved.
-  useEffect(() => setDraft((d) => (d !== null && writingChanged(d, stored) ? d : null)), [stored]);
+  // As the stored text changes (saved here, or by another admin), the draft goes where it says what
+  // the new text says, or changed nothing of the old one (a space at the end); one that says more,
+  // typed while it saved, stays, and stays unsaved.
+  const before = useRef(stored);
+  useEffect(() => {
+    const old = before.current;
+    before.current = stored;
+    setDraft((d) => (d !== null && writingChanged(d, stored) && writingChanged(d, old) ? d : null));
+  }, [stored]);
   const kind = writingKind(text);
   const dirty = draft !== null && writingChanged(draft, stored);
   const left = charactersLeft(text);
@@ -67,8 +73,9 @@ export function SlackWriting({
     if (dirty && left >= 0 && !save.isPending) save.mutate(writingUpdate(text));
   };
   const edit = (next: string) => {
-    // A draft that says what's stored is none, so that a text saved elsewhere replaces it (above).
-    setDraft(writingChanged(next, stored) ? next : null);
+    // A draft typed back to what's stored is none. Only exactly: trimmed, a space or a new line at
+    // the end would snap back as it's typed.
+    setDraft(next === shownWriting(stored) ? null : next);
     if (save.isError) save.reset();
   };
   /** Adds a rule at the end, and puts the caret after it, to go on from there. */
