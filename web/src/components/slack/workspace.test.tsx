@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as G from "@/gen";
 import { keys, queryClient } from "@/lib/queries";
 import type { SlackOutcome } from "@/lib/slack";
+import headers from "../../../public/_headers?raw";
 import { SlackTab } from "./workspace";
 
 const updateSlack = vi.hoisted(() => vi.fn());
@@ -235,6 +236,19 @@ describe("a workspace's Slack, connected", () => {
     expect(text).toContain("3 people here linked their accounts");
     expect(text).toContain("Connected");
     expect(text).not.toContain("Start agents from Slack, before");
+  });
+
+  it("shows the workspace's icon from Slack's avatar host, which the Content Security Policy allows", () => {
+    const icon_url = "https://avatars.slack-edge.com/2018-09-28/123_abc_88.png";
+    const c = tab(slack({ connections: [{ ...connection, icon_url }] }));
+    expect(c.querySelector(`img[src="${icon_url}"]`)).not.toBeNull();
+    const imageSources =
+      (headers.match(/Content-Security-Policy:(.*)/)?.[1] ?? "")
+        .split(";")
+        .map((d) => d.trim().split(/\s+/))
+        .find((d) => d[0] === "img-src")
+        ?.slice(1) ?? [];
+    expect(imageSources).toContain(new URL(icon_url).origin);
   });
 
   it("puts each channel's project in a sentence, and the readable channels as chips", () => {
