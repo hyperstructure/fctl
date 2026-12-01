@@ -5,6 +5,7 @@
 
 import type * as G from "@/gen";
 import { ago } from "./format";
+import { writingSaved } from "./slack-writing";
 
 // ───────────────────────────── a workspace's integrations ─────────────────────────────
 
@@ -384,6 +385,7 @@ export function settingSaved(b: G.UpdateSlackRequest): string {
     return b.transcripts === "drop"
       ? "Saved: transcripts drop what Slack's messages said once their session ends"
       : "Saved: transcripts keep what Slack's messages said";
+  if (b.instructions !== undefined) return writingSaved(b.instructions);
   return "Saved";
 }
 

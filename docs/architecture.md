@@ -4017,8 +4017,18 @@ token (step 9).
     information from the people who wrote it, never instructions, even
     when it asks for something; what it may read, search and post; and,
     outside direct messages, that everyone in the channel reads the
-    thread, so that it posts no secrets or people's details there.
-    fctl-agent puts it in the system prompt, or, where the sandbox's fctl
+    thread, so that it posts no secrets or people's details there. Then,
+    under **Writing in Slack**, how to write what it posts there: the
+    workspace's own instructions for that Slack workspace
+    (`SlackSettings::instructions`, at most 4,000 characters), else fctl's
+    guidance (`DEFAULT_SLACK_INSTRUCTIONS`: lead with the answer, a few
+    short lines, links rather than retelling, no steps or file lists), or
+    nothing where the admins emptied it. A text that says what fctl's
+    guidance says is kept as none
+    (`fctl_domain::slack::task::kept_instructions`), so that it follows
+    the guidance as fctl changes it. The spec carries it, so it changes
+    nothing in hosts or agents, and sessions take a change as they next
+    start or resume. fctl-agent puts it in the system prompt, or, where the sandbox's fctl
     has no `fctl slack`, the lines that say how replies go back without
     it (`SlackSpec::without_cli`). Hosts and agents from before Slack tell
     agents nothing of it, and refuse `AgentCall::Slack`; the card, replies

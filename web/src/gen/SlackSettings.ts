@@ -41,4 +41,12 @@ project_events: boolean,
  * the workspace's members: only where the instance's admins allow it
  * ([`crate::api::InstanceSettings::slack_match_email`]).
  */
-match_email: boolean, transcripts: SlackTranscripts, };
+match_email: boolean, transcripts: SlackTranscripts, 
+/**
+ * How agents write what they post in Slack (the last message of each
+ * of their turns, and `fctl slack reply`), as they are told it.
+ * Absent: fctl's guidance ([`DEFAULT_SLACK_INSTRUCTIONS`]), which
+ * changes with fctl; empty: nothing. At most
+ * [`MAX_SLACK_INSTRUCTIONS`] characters.
+ */
+instructions?: string | null, };
