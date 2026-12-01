@@ -8,6 +8,7 @@ import {
   imageWords,
   lifeUsed,
   peakWords,
+  settingsKey,
   settingsProblem,
   settingsWords,
   sizeOf,
@@ -52,6 +53,15 @@ describe("settings", () => {
     expect(settingsWords(s)).toBe(
       "Each session runs in a microVM of 2 GiB, 1 vCPU, which bursts to 8 GiB, 4 vCPUs as it needs. It suspends once the session has waited 90 seconds with nothing running, and goes 1 hour later: a message before then resumes it as it was, one after carries the session on in a new one. 2 microVMs wait warm for new sessions, of 20 at most.",
     );
+  });
+
+  it("compare by what they say, whatever their keys' order or what is left unset", () => {
+    const saved = { ...own(), execution_role_arn: "arn:aws:iam::123456789012:role/fctl-microvm-agent" };
+    // As a form builds it: the role last, connectors emptied, first turned off.
+    const { execution_role_arn, ...rest } = saved;
+    const draft = { ...rest, egress_connectors: [], first: false, execution_role_arn };
+    expect(settingsKey(draft)).toBe(settingsKey(saved));
+    expect(settingsKey({ ...saved, warm: 3 })).not.toBe(settingsKey(saved));
   });
 
   it("say what's wrong, the field first", () => {

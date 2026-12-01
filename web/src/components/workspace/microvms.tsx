@@ -40,6 +40,7 @@ import {
   lifeUsed,
   peakWords,
   SUSPEND_PRESETS,
+  settingsKey,
   settingsProblem,
   settingsWords,
   sizeOf,
@@ -700,7 +701,7 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
     !!(saved.execution_role_arn || saved.egress_connectors?.length || saved.kms_key_arn || saved.log_group),
   );
   // What another person saved meanwhile shows, unless this one changed something.
-  const changed = JSON.stringify(draft) !== JSON.stringify(saved);
+  const changed = settingsKey(draft) !== settingsKey(saved);
   useEffect(() => {
     if (!changed) {
       setDraft(saved);
@@ -988,7 +989,9 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
                 value={egress}
                 onChange={(e) => {
                   setEgress(e.target.value);
-                  set({ egress_connectors: connectors(e.target.value) });
+                  const list = connectors(e.target.value);
+                  // None: unset, as the server keeps it.
+                  set({ egress_connectors: list.length ? list : undefined });
                 }}
               />
             )}

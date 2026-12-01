@@ -19,7 +19,13 @@ vi.mock("@/lib/api", () => {
           k === "putRunnerMicrovms"
             ? (id: string, settings: G.MicrovmSettings) => {
                 saves.push({ id, settings });
-                return Promise.resolve({ runner: id, settings, manage: true, sessions: [] });
+                // As the server answers: empty lists and what is off left out.
+                const kept = JSON.parse(
+                  JSON.stringify(settings, (_, v) =>
+                    (Array.isArray(v) && !v.length) || v === false ? undefined : v,
+                  ),
+                );
+                return Promise.resolve({ runner: id, settings: kept, manage: true, sessions: [] });
               }
             : pending,
       },
@@ -380,6 +386,23 @@ describe("a runner's microVMs sheet", () => {
     typeArea(`${first}\n${second}`);
     await act(async () => button("Save").click());
     expect(saves.at(-1)?.settings.egress_connectors).toEqual([first, second]);
+  });
+
+  it("has nothing left to save once saved, its connectors cleared", async () => {
+    const first = "arn:aws:lambda:us-east-1:123456789012:network-connector:nc-1";
+    const sheet = open(microvms({ settings: settings({ egress_connectors: [first] }) }));
+    const area = sheet?.querySelector("textarea");
+    if (!area) throw new Error("no textarea");
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      set?.call(area, "");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(button("Save").disabled).toBe(false);
+    await act(async () => button("Save").click());
+    expect(saves.at(-1)?.settings.egress_connectors).toBeUndefined();
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(button("Save").disabled).toBe(true);
   });
 
   it("shows members the settings in words, with no form", () => {

@@ -67,6 +67,25 @@ export function defaultSettings(image: G.MicrovmImage): G.MicrovmSettings {
   };
 }
 
+/**
+ * Settings as JSON that says what they say: keys sorted, and what is unset (absent, empty, off)
+ * left out, as the server leaves it out. Two that say the same compare equal.
+ */
+export function settingsKey(s: G.MicrovmSettings): string {
+  const canon = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(canon);
+    if (v && typeof v === "object")
+      return Object.fromEntries(
+        Object.entries(v)
+          .filter(([, x]) => x !== undefined && x !== null && x !== false && !(Array.isArray(x) && !x.length))
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([k, x]) => [k, canon(x)]),
+      );
+    return v;
+  };
+  return JSON.stringify(canon(s));
+}
+
 const ARN = {
   image: /^arn:aws[a-z-]*:lambda:[a-z0-9-]+:\d{12}:microvm-image:[A-Za-z0-9_-]{1,64}$/,
   role: /^arn:aws[a-z-]*:iam::\d{12}:role\/[A-Za-z0-9+=,.@_/-]+$/,
