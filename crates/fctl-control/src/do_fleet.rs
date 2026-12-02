@@ -62,6 +62,10 @@ const RUNNER_GRACE_MS: i64 = 10 * 60 * 1000;
 /// while that runner is busy, before it starts on another one in a new
 /// sandbox (without its conversation).
 const HOME_WAIT_MS: i64 = 10 * 60 * 1000;
+/// How long a session that a runner couldn't start stays out of dispatch
+/// while FleetDO looks for another runner that could run it: should the
+/// look never end (the object restarted), dispatch takes it then.
+const LOOKING_MS: i64 = 60_000;
 /// Which runner has a session's sandbox is forgotten after this long without
 /// a run: hosts remove stopped sandboxes long before (`keep_stopped_hours`).
 const HOME_KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -2255,10 +2259,8 @@ impl FleetObject {
         if !unready {
             tried = fctl_domain::schedule::tried_on(tried, this.clone());
         }
-        // No other runner could run it now, busy or not: it fails rather
-        // than wait, saying why each runner couldn't start it.
-        let out_of_attempts = attempts + 1 >= MAX_ATTEMPTS;
-        if out_of_attempts || (!unready && self.none_left(session_id.as_str(), &tried, now).await) {
+        // Out of attempts, it fails, saying why each runner couldn't start it.
+        if attempts + 1 >= MAX_ATTEMPTS {
             let why = match (tried.is_empty(), unready) {
                 (true, _) => reason,
                 (false, false) => fctl_domain::schedule::couldnt_start(&tried),
@@ -2282,6 +2284,14 @@ impl FleetObject {
         } else {
             (now, fctl_domain::schedule::tries_another(&this))
         };
+        // Back in the queue before anything is awaited, so that a stop
+        // meanwhile finds it there and takes it out; held back from dispatch
+        // while FleetDO looks for another runner that could run it.
+        let held = if unready {
+            not_before
+        } else {
+            now + LOOKING_MS
+        };
         let _ = self.sql.exec(
             "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, tried) VALUES (?, ?, ?, ?, ?, ?) \
              ON CONFLICT (session_id) DO UPDATE SET attempts = excluded.attempts, not_before = excluded.not_before, driver_declined = excluded.driver_declined, tried = excluded.tried",
@@ -2289,11 +2299,28 @@ impl FleetObject {
                 sv(session_id.as_str()),
                 iv(now),
                 iv(attempts + 1),
-                iv(not_before),
+                iv(held),
                 iv(i64::from(unready)),
                 tried_value(&tried),
             ]),
         );
+        if !unready {
+            let none_left = self.none_left(session_id.as_str(), &tried, now).await;
+            // Stopped meanwhile: it stays stopped.
+            if !self.queued(session_id.as_str()) {
+                return;
+            }
+            // No other runner could run it now, busy or not: it fails
+            // rather than wait, saying why each runner couldn't start it.
+            if none_left {
+                self.fail_tried(session_id.as_str(), &tried).await;
+                return;
+            }
+            let _ = self.sql.exec(
+                "UPDATE queue SET not_before = ? WHERE session_id = ?",
+                Some(vec![iv(not_before), sv(session_id.as_str())]),
+            );
+        }
         self.session_control(session_id, Some(SessionStatus::Queued), Some(said), true)
             .await;
         if !unready {
@@ -2329,12 +2356,20 @@ impl FleetObject {
     }
 
     /// Fails a queued session that couldn't start on the runners it
-    /// `tried`, and that no other runner could run now.
+    /// `tried`, and that no other runner could run now: not one that left
+    /// the queue meanwhile, which someone stopped.
     async fn fail_tried(&self, session_id: &str, tried: &[Tried]) {
-        let _ = self.sql.exec(
-            "DELETE FROM queue WHERE session_id = ?",
-            Some(vec![sv(session_id)]),
-        );
+        let was_queued = self
+            .sql
+            .exec(
+                "DELETE FROM queue WHERE session_id = ? RETURNING session_id",
+                Some(vec![sv(session_id)]),
+            )
+            .and_then(|c| c.to_array::<serde_json::Value>())
+            .is_ok_and(|r| !r.is_empty());
+        if !was_queued {
+            return;
+        }
         self.session_control(
             &SessionId(session_id.to_owned()),
             Some(SessionStatus::Failed),
