@@ -808,7 +808,8 @@
 /* When each line of the new session page's transcript came (components/session/times.tsx). A
    time sits at the middle of its line's first line (--time-y, which times.tsx measures), as wide
    as the widest time on the clock times show on (--time-w) and right-aligned, so that minutes line
-   up. On a computer it hangs in the margin left of the rail, and shows where its minute differs
+   up; one wider than that grows to the left, away from the line. On a computer it hangs in the
+   margin left of the rail, and shows where its minute differs
    from the line's before it (`lead`), the others where the pointer rests on their line. On a phone
    it waits past the right edge, and a finger that swipes the transcript left (--reveal, from 0 to
    1) draws in every time, the repeated ones fainter; letting go slides them away. */
@@ -826,7 +827,8 @@
 .row-time {
   position: absolute;
   top: var(--time-y, 1rem);
-  width: var(--time-w);
+  width: max-content;
+  min-width: var(--time-w);
   translate: 0 -50%;
   font-size: 11px;
   line-height: 16px;
@@ -898,7 +900,7 @@
     touch-action: pan-y pinch-zoom;
   }
   .row-time {
-    left: calc(100% + 0.75rem);
+    right: calc(-0.75rem - var(--time-w));
     opacity: calc(var(--reveal) * 0.6);
   }
   .row-time.lead {

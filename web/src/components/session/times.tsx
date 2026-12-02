@@ -162,8 +162,6 @@ const SLOP = 10;
 const HOLD = 350;
 /** Past where every time shows, the transcript follows the finger this much of the way. */
 const STRETCH = 0.25;
-/** Between the lines' right edge and the times (px): app.css's `.row-time` `left`. */
-const GAP = 12;
 
 /**
  * Lets a finger on a phone swipe the transcript left to see when each line came: it follows the
@@ -224,13 +222,14 @@ export function useTimeSwipe(list: RefObject<HTMLElement | null>) {
             touch = undefined;
             return;
           }
+          // As far as the times end past the lines: then they end where the lines did.
           const time = el.querySelector<HTMLElement>(".row-time");
-          if (!time) {
+          const line = time?.parentElement?.getBoundingClientRect().right;
+          reach = time && line !== undefined ? time.getBoundingClientRect().right - line : 0;
+          if (reach <= 0) {
             touch = undefined;
             return;
           }
-          // As far as a time and the gap before it: then its right edge is where the lines' was.
-          reach = time.offsetWidth + GAP;
           pulling = true;
           touch.x = e.clientX;
           el.dataset.swipe = "held";
