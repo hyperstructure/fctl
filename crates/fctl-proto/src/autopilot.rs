@@ -465,6 +465,12 @@ pub struct AutopilotAsk {
     /// ask, and files they attach to their answer go to it. Control planes
     /// before it leave it out. Without it, files go to `session`.
     pub about: Option<AskedSession>,
+    /// It asked about a session that is gone since: files have nowhere to
+    /// go, so the answer takes words alone. Control planes before it leave
+    /// it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub about_gone: bool,
     pub status: AutopilotAskStatus,
     /// The answer, for a question someone answered, or why someone
     /// declined. Never a secret's value. Absent for an answer of files

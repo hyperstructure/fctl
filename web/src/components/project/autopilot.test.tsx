@@ -405,7 +405,13 @@ describe("a project's Autopilot tab", () => {
     expect(toast).toHaveBeenCalledWith("Answered, with the file: it hears now");
   });
 
-  it("offers no files for an ask whose session is gone", async () => {
+  it.each([
+    ["its session that asked", {}],
+    [
+      "the session it asks about",
+      { about_gone: true, session: { id: "ses_40", number: 40, title: "Shop autopilot" } },
+    ],
+  ])("offers no files for an ask once %s is gone", async (_, more) => {
     const asked = on({
       asks: [
         {
@@ -414,6 +420,7 @@ describe("a project's Autopilot tab", () => {
           text: "Which payment provider?",
           status: "open",
           created_at: Date.now(),
+          ...more,
         },
       ],
     });

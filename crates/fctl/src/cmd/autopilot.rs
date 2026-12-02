@@ -587,6 +587,9 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                             &about.id,
                             Some(format!("{}#{}", about.project_slug, about.number)),
                         ),
+                        (None, _) if asked.about_gone => bail!(
+                            "The session it asks about is gone, so the files have nowhere to go: answer in words"
+                        ),
                         (None, Some(own)) => (&own.id, None),
                         (None, None) => bail!(
                             "The session that asked is gone, so the files have nowhere to go: answer in words, or send them to a session with fctl send --attach"

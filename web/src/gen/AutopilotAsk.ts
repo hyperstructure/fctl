@@ -35,7 +35,13 @@ secret?: AskedSecret,
  * ask, and files they attach to their answer go to it. Control planes
  * before it leave it out. Without it, files go to `session`.
  */
-about?: AskedSession, status: AutopilotAskStatus, 
+about?: AskedSession, 
+/**
+ * It asked about a session that is gone since: files have nowhere to
+ * go, so the answer takes words alone. Control planes before it leave
+ * it out.
+ */
+about_gone?: boolean, status: AutopilotAskStatus, 
 /**
  * The answer, for a question someone answered, or why someone
  * declined. Never a secret's value. Absent for an answer of files

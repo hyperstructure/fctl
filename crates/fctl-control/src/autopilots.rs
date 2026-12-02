@@ -1708,13 +1708,20 @@ impl AskRow {
         }
     }
 
+    /// Whether the files of its answer stay in the autopilot's own session
+    /// that asked, as for a question about no session, rather than go to
+    /// the one it asks about in a message.
+    pub fn kept(&self) -> bool {
+        self.asked_about.is_none()
+    }
+
     /// Where the files of an answer to a question about no session go:
     /// the autopilot's own session that asked, while it is there, which
     /// keeps them for it to download (`fctl files get`), as
     /// `project#number`. `None` for a question about a session, whose
     /// files go to that one in a message.
     pub fn kept_in(&self) -> Option<String> {
-        if self.asked_about.is_some() {
+        if !self.kept() {
             return None;
         }
         match (
@@ -2344,6 +2351,7 @@ pub fn ask_view<'a>(a: &'a AskRow, options: &'a [String]) -> ap::AskView<'a> {
             .about()
             .map(|x| format!("{}#{}", x.project_slug, x.number)),
         files: a.files().into_iter().map(|f| f.name).collect(),
+        kept: a.kept(),
         kept_in: a.kept_in(),
     }
 }
@@ -4449,13 +4457,17 @@ mod tests {
         let own = crew(&db, 40, "idle", NOW).await?;
         let files =
             r#"[{"id":"att_1","name":"receipt-logo.svg","media_type":"image/svg+xml","size":5}]"#;
-        for (id, about) in [("apa_1", None), ("apa_2", Some("ses_gone"))] {
+        for (id, asked_in, about) in [
+            ("apa_1", own.as_str(), None),
+            ("apa_2", own.as_str(), Some("ses_gone")),
+            ("apa_3", "ses_deleted", None),
+        ] {
             q(
                 &db,
                 "INSERT INTO autopilot_asks (id, project_id, kind, text, status, answered_by, answered_at, session_id, \
                  about_id, files, created_at) VALUES (?1, 'prj_web', 'question', 'Which logo goes on the receipts?', \
                  'answered', 'usr_ada', ?2, ?3, ?4, ?5, ?2)",
-                &[s(id), n(NOW), s(&own), os(about), s(files)],
+                &[s(id), n(NOW), s(asked_in), os(about), s(files)],
             )?
             .run()
             .await?;
@@ -4468,6 +4480,7 @@ mod tests {
         }
         let ask = read(&db, "apa_1").await?;
         assert_eq!(ask.about().map(|a| a.number), None);
+        assert!(ask.kept());
         assert_eq!(ask.kept_in().as_deref(), Some("web#40"));
         let options = ask.options();
         let view = ask_view(&ask, &options);
@@ -4476,7 +4489,16 @@ mod tests {
         // About a session that is gone: its files went there, not here.
         let gone = read(&db, "apa_2").await?;
         assert_eq!(gone.about().map(|a| a.number), None);
+        assert!(!gone.kept());
         assert_eq!(gone.kept_in(), None);
+        // Kept in a session that asked and is gone since: kept, nowhere now.
+        let deleted = read(&db, "apa_3").await?;
+        assert!(deleted.kept());
+        assert_eq!(deleted.kept_in(), None);
+        let options = deleted.options();
+        let view = ask_view(&deleted, &options);
+        assert!(view.kept);
+        assert_eq!(view.kept_in, None);
         Ok(())
     }
 

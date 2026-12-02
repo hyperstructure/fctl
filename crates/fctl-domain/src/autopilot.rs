@@ -1833,9 +1833,11 @@ pub struct AskView<'a> {
     /// The names of the files the answer sent to that session, or, for a
     /// question about none, kept for it in `kept_in`.
     pub files: Vec<String>,
-    /// Where the files of an answer to a question about no session are:
-    /// its own session that asked, as `project#number`, where `fctl files
-    /// get` downloads them.
+    /// The files of the answer stay in its own session that asked, as for
+    /// a question about no session, rather than go to `about` in a message.
+    pub kept: bool,
+    /// Where those are: its own session that asked, while it is there, as
+    /// `project#number`, where `fctl files get` downloads them.
     pub kept_in: Option<String>,
 }
 
@@ -2717,7 +2719,8 @@ fn ask_line(a: &AskView<'_>) -> String {
 /// The files an answer sent: to the session the ask is about, "sent
 /// shop#41 2 files in a message: a.3mf, b.3mf"; to it, for an ask about
 /// none, "sent you a file, kept in shop#12: logo.svg (`fctl files get
-/// shop#12 <name>` downloads one)"; nothing when it sent none.
+/// shop#12 <name>` downloads one)", or, once that session is gone, that
+/// they were kept there; nothing when it sent none.
 fn sent_line(a: &AskView<'_>) -> Option<String> {
     let what = match a.files.len() {
         0 => return None,
@@ -2725,13 +2728,16 @@ fn sent_line(a: &AskView<'_>) -> Option<String> {
         n => format!("{n} files"),
     };
     let names = a.files.join(", ");
-    Some(match (&a.about, &a.kept_in) {
-        (None, Some(kept)) => format!(
+    Some(match (a.kept, &a.kept_in) {
+        (true, Some(kept)) => format!(
             "sent you {what}, kept in {kept}: {names} (`fctl files get {kept} <name>` downloads one)"
         ),
-        (about, _) => format!(
+        (true, None) => {
+            format!("sent you {what}, kept in your session that asked, which is gone: {names}")
+        }
+        (false, _) => format!(
             "sent {} {what} in a message: {names}",
-            about.as_deref().unwrap_or("the session")
+            a.about.as_deref().unwrap_or("the session")
         ),
     })
 }
@@ -4630,6 +4636,40 @@ mod tests {
     }
 
     #[test]
+    fn files_kept_in_a_session_that_is_gone_say_so() {
+        let view = AskView {
+            id: "apa_8",
+            kind: AutopilotAskKind::Question,
+            text: "Which logo goes on the receipts?",
+            options: &[],
+            secret: None,
+            status: AutopilotAskStatus::Answered,
+            answer: None,
+            by: Some("Ada"),
+            at: 0,
+            new: true,
+            heard: false,
+            about: None,
+            files: vec!["receipt-logo.svg".into()],
+            kept: true,
+            kept_in: None,
+        };
+        assert_eq!(
+            answered_line(&view),
+            "You asked “Which logo goes on the receipts?”; Ada sent you a file, kept in your session that asked, which is gone: receipt-logo.svg"
+        );
+        // Sent to a session it asked about, which is gone since: in a message.
+        let messaged = AskView {
+            kept: false,
+            ..view
+        };
+        assert_eq!(
+            answered_line(&messaged),
+            "You asked “Which logo goes on the receipts?”; Ada sent the session a file in a message: receipt-logo.svg"
+        );
+    }
+
+    #[test]
     fn the_brief_says_where_things_stand() {
         let now = 50 * HOUR_MS;
         let notes = [NoteView {
@@ -4655,6 +4695,7 @@ mod tests {
                 heard: false,
                 about: None,
                 files: vec![],
+                kept: false,
                 kept_in: None,
             },
             AskView {
@@ -4671,6 +4712,7 @@ mod tests {
                 heard: false,
                 about: None,
                 files: vec![],
+                kept: false,
                 kept_in: None,
             },
             AskView {
@@ -4687,6 +4729,7 @@ mod tests {
                 heard: false,
                 about: Some("shop#41".into()),
                 files: vec![],
+                kept: false,
                 kept_in: None,
             },
             AskView {
@@ -4703,6 +4746,7 @@ mod tests {
                 heard: false,
                 about: Some("shop#41".into()),
                 files: vec!["logo.svg".into(), "logo-dark.svg".into()],
+                kept: false,
                 kept_in: None,
             },
             AskView {
@@ -4719,6 +4763,7 @@ mod tests {
                 heard: false,
                 about: Some("shop#43".into()),
                 files: vec!["terms.pdf".into()],
+                kept: false,
                 kept_in: None,
             },
             // Heard in this session: counted, not shown.
@@ -4736,6 +4781,7 @@ mod tests {
                 heard: true,
                 about: None,
                 files: vec![],
+                kept: false,
                 kept_in: None,
             },
             // About no session: the files are kept in its own session
@@ -4754,6 +4800,7 @@ mod tests {
                 heard: false,
                 about: None,
                 files: vec!["receipt-logo.svg".into()],
+                kept: true,
                 kept_in: Some("shop#40".into()),
             },
         ];

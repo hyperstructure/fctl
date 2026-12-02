@@ -1659,9 +1659,10 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const [sending, setSending] = useState<{ value: string }>();
   const [declining, setDeclining] = useState(false);
   // Files go with the answer: to the session it asks about, in a message from you, or else to its
-  // own session that asked, which keeps them for it.
+  // own session that asked, which keeps them for it. Asked about a session that is gone since,
+  // the answer takes words alone.
   const about = ask.about;
-  const to = about ?? ask.session;
+  const to = about ?? (ask.about_gone ? undefined : ask.session);
   const files = useAttachments(to ? { session: to.id } : undefined);
   const drop = useCardDrop(files.add, !!to);
   const send = async (value: string) => {

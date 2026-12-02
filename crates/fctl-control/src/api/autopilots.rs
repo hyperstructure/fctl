@@ -348,6 +348,7 @@ async fn ask_of(ctx: &Ctx, r: &engine::AskRow) -> AppResult<AutopilotAsk> {
         options: r.options(),
         secret,
         about: r.about(),
+        about_gone: r.asked_about.is_some() && r.about().is_none(),
         status: r.status(),
         answer: r.answer.clone(),
         files: r.files(),
@@ -2041,9 +2042,10 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
         }
         (None, text, sending) => {
             if claim.run().await? == 0 {
-                // Files it would have kept go back to being unsent uploads.
+                // Files it would have kept go back to being unsent uploads,
+                // unless the answer that won keeps them.
                 if let Some(f) = sending.as_ref().filter(|f| !f.message) {
-                    f.give_back(ctx).await;
+                    f.give_back(ctx, ask).await;
                 }
                 return Err(taken());
             }
@@ -2142,11 +2144,42 @@ impl Sending {
     }
 
     /// Hands files its own session kept back as unsent uploads, as the
-    /// answer they came with didn't count: best effort, as they go a day
-    /// later all the same.
-    async fn give_back(&self, ctx: &Ctx) {
-        let ids: Vec<fctl_proto::AttachmentId> =
-            self.attachments.iter().map(|a| a.id.clone()).collect();
+    /// answer to `ask` they came with didn't count, but for those the
+    /// answer that did keeps: the same answer sent twice at once (a retry,
+    /// two clients) claims the same files for the same session, and the
+    /// one that lost mustn't take them from the other. Best effort, as
+    /// they go a day later all the same; should the ask not read, none go
+    /// back.
+    async fn give_back(&self, ctx: &Ctx, ask: &str) {
+        #[derive(Deserialize)]
+        struct Kept {
+            files: Option<String>,
+        }
+        let kept: Option<Kept> = match q(
+            &ctx.db,
+            "SELECT files FROM autopilot_asks WHERE id = ?",
+            &[s(ask)],
+        ) {
+            Ok(query) => query.first().await.unwrap_or(None),
+            Err(_) => None,
+        };
+        let Some(kept) = kept else {
+            return;
+        };
+        let theirs: Vec<fctl_proto::event::Attachment> = kept
+            .files
+            .as_deref()
+            .and_then(|f| serde_json::from_str(f).ok())
+            .unwrap_or_default();
+        let ids: Vec<fctl_proto::AttachmentId> = self
+            .attachments
+            .iter()
+            .filter(|a| !theirs.iter().any(|t| t.id == a.id))
+            .map(|a| a.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
         if let Err(e) = crate::internal::unclaim_files(
             &ctx.env,
             &self.project_id,
