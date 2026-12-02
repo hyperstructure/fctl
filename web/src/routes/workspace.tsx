@@ -1186,7 +1186,7 @@ function Runners({ w }: { w: G.Workspace }) {
           <RunnerRow key={r.id} w={w} runner={r} admin={admin} live={live} onTakeOut={setTakingOut} inPool />
         )}
       />
-      <MicrovmsSection w={w} admin={admin} runners={runners} />
+      <MicrovmsSection w={w} admin={admin} runners={runners} onTakeOut={setTakingOut} />
       <SnapshotsSection w={w} admin={admin} />
       <Dialog
         open={!!takingOut}

@@ -66,6 +66,11 @@ describe("settings", () => {
 
   it("say what's wrong, the field first", () => {
     expect(settingsProblem({ ...own(), image: { kind: "own", arn: "nope" } })?.field).toBe("image.arn");
+    expect(settingsProblem({ ...own(), image: { kind: "own", arn: OWN, version: "1.0" } })).toBeUndefined();
+    for (const version of ["1 0", "1".repeat(65)])
+      expect(settingsProblem({ ...own(), image: { kind: "own", arn: OWN, version } })?.field).toBe(
+        "image.version",
+      );
     expect(
       settingsProblem({
         ...own(),

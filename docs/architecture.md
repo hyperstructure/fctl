@@ -6174,8 +6174,11 @@ starts there only once its runner has settings and its image is ready.
   version's description (`fctl 0.40.0, 2048 MiB, arm64`) says what it
   was built for. The host builds a new version as fctl updates, or the
   size or the architecture changes; sessions start from the version
-  before meanwhile, and a build that failed is tried again after 30
-  minutes, saying why on the Runners tab.
+  before meanwhile, and a build that failed, or whose archive the host
+  couldn't put in the bucket, is tried again after 30 minutes, saying
+  why on the Runners tab. MicroVMs of an image the settings no longer
+  name stay until their sessions let them go: the host forgets one that
+  a list of the current image lacks only once Lambda says it is gone.
 - **A microVM.** `RunMicrovm` starts one from the image's active
   version (or the one the settings pin), with HTTP ingress through
   Lambda's connector, egress to the internet or through the settings'
@@ -6228,11 +6231,14 @@ starts there only once its runner has settings and its image is ready.
   first. A microVM that won't resume goes too, and the session's next
   run, which the waiting message starts, carries on in a new one. Review
   agents' sessions, which save no snapshots and stop once their review
-  is posted, never suspend.
+  is posted, never suspend. A microVM whose session's run ended while it
+  wasn't suspended (it was starting or resuming, or its suspend failed)
+  suspends a minute later, or goes at once if it can't.
 - **Warm microVMs.** The host keeps `warm` microVMs of the current image
   started and suspended as soon as they answer (`fctl_domain::microvm::plan`),
-  starting at most three at once, and replaces those older than 2 hours
-  or of an older image or settings (`fingerprint`). A session of any
+  starting at most three at once, and none for a minute after one failed
+  to start, and replaces those older than 2 hours or of an older image
+  or settings (`fingerprint`). A session of any
   kind (people's, a review agent's, a schedule's, an autopilot's) takes
   one as it starts: the host renames it to the session's sandbox and
   resumes it, and the session's agent starts in milliseconds rather than

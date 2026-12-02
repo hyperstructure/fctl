@@ -62,10 +62,13 @@ export function MicrovmsSection({
   w,
   admin,
   runners,
+  onTakeOut,
 }: {
   w: G.Workspace;
   admin: boolean;
   runners: G.Runner[];
+  /** Asks before taking a runner out of the workspace, or removing one that enrolled here. */
+  onTakeOut: (r: G.Runner) => void;
 }) {
   const mine = runners.filter(isMicrovmRunner);
   const [open, setOpen] = useState<string>();
@@ -96,7 +99,14 @@ export function MicrovmsSection({
           {mine.length > 0 && (
             <ul className="mt-6 flex flex-col gap-3">
               {mine.map((r) => (
-                <MicrovmCard key={r.id} w={w} runner={r} admin={admin} onOpen={() => setOpen(r.id)} />
+                <MicrovmCard
+                  key={r.id}
+                  w={w}
+                  runner={r}
+                  admin={admin}
+                  onOpen={() => setOpen(r.id)}
+                  onTakeOut={onTakeOut}
+                />
               ))}
             </ul>
           )}
@@ -281,14 +291,21 @@ function MicrovmCard({
   runner: r,
   admin,
   onOpen,
+  onTakeOut,
 }: {
   w: G.Workspace;
   runner: G.Runner;
   admin: boolean;
   onOpen: () => void;
+  onTakeOut: (r: G.Runner) => void;
 }) {
   const report = r.microvms;
-  const own = r.workspace?.id === w.id && !r.created_by;
+  // As a runner's row: one that enrolled here (the workspace's own, or a member's for their own
+  // sessions) is managed whole; one added from elsewhere is taken out, and a member's that
+  // enrolled here for someone else's sessions is removed.
+  const enrolled = r.workspace?.id === w.id;
+  const own = enrolled && !r.created_by;
+  const managedWhole = own || (enrolled && r.yours);
   const manage = (own && admin) || r.yours;
   const unset = r.microvms_configured === false;
   const image = report?.image && imageWords(report.image);
@@ -376,7 +393,13 @@ function MicrovmCard({
           <Button size="sm" variant={unset && manage ? "primary" : "secondary"} onClick={onOpen}>
             {unset && manage ? "Set up" : "Open"}
           </Button>
-          {manage && <ManageRunner w={w} runner={r} />}
+          {managedWhole
+            ? manage && <ManageRunner w={w} runner={r} />
+            : (admin || r.yours) && (
+                <Button size="sm" variant="ghost" onClick={() => onTakeOut(r)}>
+                  {enrolled ? "Remove" : "Take out"}
+                </Button>
+              )}
         </div>
       </div>
     </li>
@@ -825,7 +848,7 @@ function SettingsForm({ w, runner, m }: { w: G.Workspace; runner: G.Runner; m: G
                 />
               )}
             </Field>
-            <Field label="Version" hint="Its latest active one, unless set.">
+            <Field label="Version" hint="Its latest active one, unless set." error={error("image.version")}>
               {(id) => (
                 <Input
                   id={id}

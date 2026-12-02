@@ -125,6 +125,8 @@ function show(node: ReactNode, microvms?: G.RunnerMicrovms) {
   return container;
 }
 
+const noop = () => {};
+
 const button = (label: string) => {
   const b = [...document.querySelectorAll("button")].find((x) => x.textContent?.trim() === label);
   if (!b) throw new Error(`no button ${label}`);
@@ -149,7 +151,7 @@ const input = (label: string) => {
 
 describe("the Runners tab's microVMs", () => {
   it("say what they do for sessions, and how to set up a runner of them while there is none", () => {
-    const text = show(<MicrovmsSection w={acme} admin runners={[]} />).textContent ?? "";
+    const text = show(<MicrovmsSection w={acme} admin runners={[]} onTakeOut={noop} />).textContent ?? "";
     expect(text).toContain("Sessions in AWS Lambda microVMs");
     expect(text).toContain(
       "A session's microVM suspends once it has waited 90 seconds with nothing running, and costs no compute while it waits for CI or for you",
@@ -163,7 +165,9 @@ describe("the Runners tab's microVMs", () => {
   });
 
   it("say a session starts again from its task and branch where the workspace keeps no snapshots", () => {
-    const text = show(<MicrovmsSection w={{ ...acme, snapshots: false }} admin runners={[]} />).textContent;
+    const text = show(
+      <MicrovmsSection w={{ ...acme, snapshots: false }} admin runners={[]} onTakeOut={noop} />,
+    ).textContent;
     expect(text).toContain(
       "the next message starts the session again in a new microVM, from its task and branch: Acme keeps no snapshots.",
     );
@@ -171,7 +175,7 @@ describe("the Runners tab's microVMs", () => {
   });
 
   it("show each runner of them, with what its microVMs do and the room left", () => {
-    const view = show(<MicrovmsSection w={acme} admin runners={[runner()]} />);
+    const view = show(<MicrovmsSection w={acme} admin runners={[runner()]} onTakeOut={noop} />);
     const card = view.querySelector("li");
     expect(card?.textContent).toContain("microvmsonline");
     // Each fact whole, a dot between each, which wrap between them on a phone.
@@ -189,7 +193,7 @@ describe("the Runners tab's microVMs", () => {
 
   it("say, in the section, when its sessions' microVMs suspend and go", () => {
     const r = runner();
-    const text = show(<MicrovmsSection w={acme} admin runners={[r]} />, {
+    const text = show(<MicrovmsSection w={acme} admin runners={[r]} onTakeOut={noop} />, {
       runner: r.id,
       settings: settings({ suspend_after_secs: 120, terminate_after_minutes: 30 }),
       manage: true,
@@ -205,6 +209,7 @@ describe("the Runners tab's microVMs", () => {
         w={acme}
         admin
         runners={[runner({ microvms_configured: false, microvms: report({ configured: false }) })]}
+        onTakeOut={noop}
       />,
     );
     expect(view.querySelector(".text-amber")?.textContent).toBe(
@@ -217,6 +222,7 @@ describe("the Runners tab's microVMs", () => {
         w={{ ...acme, role: "member" }}
         admin={false}
         runners={[runner({ id: "run_other", microvms_configured: false })]}
+        onTakeOut={noop}
       />,
     );
     expect([...member.querySelectorAll("button")].map((b) => b.textContent)).toContain("Open");
@@ -238,9 +244,28 @@ describe("the Runners tab's microVMs", () => {
             }),
           }),
         ]}
+        onTakeOut={noop}
       />,
     ).textContent;
     expect(text).toContain("Its host may not run microVMs: lambda:RunMicrovm is denied.");
+  });
+
+  it("let admins take out one added from elsewhere, and remove a member's that enrolled here", () => {
+    const asked: string[] = [];
+    const onTakeOut = (r: G.Runner) => asked.push(r.id);
+    const added = runner({ id: "run_added", workspace: undefined, yours: false });
+    show(<MicrovmsSection w={acme} admin runners={[added]} onTakeOut={onTakeOut} />);
+    act(() => button("Take out").click());
+    const grace = { id: "usr_grace", name: "Grace" } as G.UserRef;
+    const graces = runner({ id: "run_grace", created_by: grace, yours: false });
+    show(<MicrovmsSection w={acme} admin runners={[graces]} onTakeOut={onTakeOut} />);
+    act(() => button("Remove").click());
+    expect(asked).toEqual(["run_added", "run_grace"]);
+    // Members do neither with others' runners.
+    const member = { ...acme, role: "member" } as G.Workspace;
+    const view = show(<MicrovmsSection w={member} admin={false} runners={[added]} onTakeOut={onTakeOut} />);
+    const labels = [...view.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(labels).not.toContain("Take out");
   });
 });
 
@@ -281,7 +306,7 @@ describe("a runner's microVMs sheet", () => {
   });
 
   const open = (m: G.RunnerMicrovms, admin = true) => {
-    show(<MicrovmsSection w={acme} admin={admin} runners={[runner()]} />, m);
+    show(<MicrovmsSection w={acme} admin={admin} runners={[runner()]} onTakeOut={noop} />, m);
     act(() => button("Open").click());
     // The sheet, not the runner's menu's dialogs.
     return [...document.querySelectorAll("dialog")].find((d) => d.textContent?.includes("'s microVMs"));
@@ -316,6 +341,14 @@ describe("a runner's microVMs sheet", () => {
     expect(sheet?.textContent).toContain("4 microVMs wait warm for new sessions, of 20 at most.");
     await act(async () => button("Save").click());
     expect(saves).toEqual([{ id: "run_lambda", settings: settings({ warm: 4 }) }]);
+  });
+
+  it("says under its version what's wrong with one Lambda wouldn't take", async () => {
+    const sheet = open(microvms());
+    type(input("Version"), "1 0");
+    await act(async () => button("Save").click());
+    expect(saves).toEqual([]);
+    expect(sheet?.textContent).toContain("No spaces, and 64 characters at most");
   });
 
   it("asks for a bucket and a build role for an image fctl builds", async () => {

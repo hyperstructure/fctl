@@ -2380,9 +2380,19 @@ async fn run(
                                 && queued.is_empty()
                                 && in_flight == 0
                                 && spool.is_none()
-                                && upload.is_none()
+                                && upload.as_ref().is_none_or(|u| u.is_finished())
                                 && acked >= reported_seq() =>
                             {
+                                // The upload of a checkpoint that ran out of
+                                // time (or whose answer never came), done
+                                // since: it holds off no more.
+                                if let Some(up) = upload.take() {
+                                    match up.await {
+                                        Ok(Ok(())) => {}
+                                        Ok(Err(e)) => tracing::warn!("{session_id}: its snapshot's upload: {}", e.why),
+                                        Err(e) => tracing::warn!("{session_id}: its snapshot's upload: {e}"),
+                                    }
+                                }
                                 let id = fctl_domain::ids::new_id("ckp", now);
                                 if let Some(l) = &link {
                                     l.send(HostToAgent::Checkpoint { id: id.clone() });
