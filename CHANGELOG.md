@@ -2,6 +2,26 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.1 (2026-12-02)
+
+### Features
+
+- Start sessions a runner can't start on another runner ([#669](https://github.com/hyperstructure/fctl/pull/669))
+- Take files in answers to every question an autopilot asks ([#671](https://github.com/hyperstructure/fctl/pull/671))
+- **web:** Show when each line of a session's transcript came ([#672](https://github.com/hyperstructure/fctl/pull/672))
+- **web:** 140 more project icons, solid drawn from outline and duotone ([#673](https://github.com/hyperstructure/fctl/pull/673))
+
+### Fixes
+
+- **cli:** Stop fctl host doctor looking hung while a sandbox boots ([#667](https://github.com/hyperstructure/fctl/pull/667))
+- **agent:** Stop Docker's metadata guard hanging as a VM init ([#668](https://github.com/hyperstructure/fctl/pull/668))
+- Mend nine bugs in sessions on AWS Lambda microVMs ([#670](https://github.com/hyperstructure/fctl/pull/670))
+
+### Other changes
+
+- **deps:** Bump cookie from 0.18.2 to 0.18.3 ([#666](https://github.com/hyperstructure/fctl/pull/666))
+- **deps:** Bump wrangler to 4.170.0 and ws to 8.23.1 ([#674](https://github.com/hyperstructure/fctl/pull/674))
+
 ## 0.40.0 (2026-12-01)
 
 ### Features
