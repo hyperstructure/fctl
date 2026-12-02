@@ -538,8 +538,10 @@ describe("when each line came", () => {
     };
     const c = transcript([told, said("Fixing.", today + 20_000), said("Done.", today + 120_000)], "idle");
     expect(times(c)).toEqual(["09:00", "09:00 (under the pointer)", "09:02"]);
-    const row = c.querySelector("[data-part] > time.row-time")?.closest("[data-part]");
-    expect(row?.textContent).toContain("found 1 issue");
+    // Beside the card alone, which keeps its place there as what is above it comes and goes.
+    const time = c.querySelector("time.row-time");
+    expect(time?.parentElement?.hasAttribute("data-part")).toBe(false);
+    expect(time?.closest("[data-part]")?.textContent).toContain("found 1 issue");
   });
 });
 

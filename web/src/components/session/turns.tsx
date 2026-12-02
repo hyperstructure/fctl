@@ -304,23 +304,31 @@ export const TurnTranscript = memo(function TurnTranscript({
       const isNew = lineDue;
       lineDue = false;
       if (isNew) lined = true;
+      const card = (
+        <Unreadable>
+          <AskCard item={turn.ask} sessionId={sessionId} />
+        </Unreadable>
+      );
       rows.push(
         <div
           key={turn.askPart.key}
           data-item
           data-part={turn.askPart.key}
           data-turn={turn.key}
-          className={cn(
-            first ? (cover ? "pt-2" : "pt-1") : gap || isNew ? "pt-10" : "pt-12",
-            time && "time-scope relative",
-          )}
+          className={cn(first ? (cover ? "pt-2" : "pt-1") : gap || isNew ? "pt-10" : "pt-12")}
         >
-          {time}
           {gap}
           {isNew && <NewLine thread={false} className="-mt-2 mb-3" />}
-          <Unreadable>
-            <AskCard item={turn.ask} sessionId={sessionId} />
-          </Unreadable>
+          {/* The time is placed once, so it goes beside the card alone: what is above the card
+              comes and goes as earlier turns load and the reader reads. */}
+          {time ? (
+            <div className="time-scope relative">
+              {time}
+              {card}
+            </div>
+          ) : (
+            card
+          )}
         </div>,
       );
     } else if (first && hasMoreBefore) {

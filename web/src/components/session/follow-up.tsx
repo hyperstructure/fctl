@@ -26,6 +26,7 @@ import { githubLink } from "@/lib/pulls";
 import { shortSha } from "@/lib/reviews";
 import { useRevealed } from "./find";
 import { MilestoneButton, RailIcon, Thread } from "./lines";
+import { newMinute } from "./times";
 
 export const FollowUpMessage = memo(function FollowUpMessage({
   followUp,
@@ -76,14 +77,18 @@ export function PullLink({ f, href }: { f: Pick<G.FollowUp, "repo" | "number" | 
 
 /**
  * When it happened, which shows as the pointer rests on the message: not on phones, where nothing
- * rests on it, and where it would take a line of its own, nor on a computer, where the margin says
- * it (times.tsx).
+ * rests on it, and where it would take a line of its own, nor on a computer where the margin says
+ * it already (times.tsx). The margin has the message's time (`of`): what happened in another
+ * minute, as a comment fctl passed on later can have, still says its own.
  */
-export function When({ at }: { at: number }) {
+export function When({ at, of = at }: { at: number; of?: number }) {
   return (
     <time
       dateTime={new Date(at).toISOString()}
-      className="text-ink-4 opacity-0 transition-opacity group-hover/msg:opacity-100 max-sm:hidden md:hidden"
+      className={cn(
+        "text-ink-4 opacity-0 transition-opacity group-hover/msg:opacity-100 max-sm:hidden",
+        !newMinute(at, of) && "md:hidden",
+      )}
     >
       {clock(at)}
     </time>
@@ -154,7 +159,7 @@ function Comment({ f, w, ts }: { f: G.FollowUp; w: Wrote; ts: number }) {
               {said}
             </span>
           )}
-          <When at={c.at ?? ts} />
+          <When at={c.at ?? ts} of={ts} />
         </div>
       </div>
       <div className="ml-[34px] overflow-hidden rounded-xl rounded-tl-sm border border-line bg-raised/50 wrap-anywhere">
