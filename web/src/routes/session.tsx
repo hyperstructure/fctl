@@ -442,6 +442,7 @@ export function SessionPage() {
     connect: () => setConnecting(true),
     carryOn: () => fix.carryOn && carryOn.mutate(fix.carryOn),
     carrying: carryOn.isPending,
+    refused: !!refusal,
   };
   // Beside the pill, which says its first word already: "Stopped · after being idle".
   const notes = session

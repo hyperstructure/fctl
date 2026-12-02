@@ -11,6 +11,7 @@ import { createContext, type ReactNode, useContext, useId, useState } from "reac
 import { ConnectClaude, type Way } from "@/components/claude/connect";
 import { Button, Dialog } from "@/components/ui";
 import type * as G from "@/gen";
+import { runsOutWords } from "@/lib/claude-oversight";
 import type { Fix, Refusal, RefusedKind } from "@/lib/claude-refused";
 import { cn } from "@/lib/cn";
 import type { Item } from "@/lib/transcript";
@@ -29,6 +30,11 @@ export interface RefusalActions {
   carryOn: () => void;
   /** Going on is under way. */
   carrying: boolean;
+  /**
+   * Claude's refusal stands: nothing settled the newest one yet. Without one, connecting Claude
+   * from a /login is changing the connection the session runs on, not mending it.
+   */
+  refused: boolean;
 }
 
 /** The session page's, for its transcript: without it, a refusal says what happened and nothing more. */
@@ -87,19 +93,28 @@ export function refusedText(fix: Fix, why: Refusal): string {
   return `${lead}${because} Messages to the agent fail the same way until the session moves to a connection that works.`;
 }
 
+/** What kind of connection it is, as Settings → Claude names one without a name of its own. */
+const kindName = (c: G.ClaudeCredentialInfo) =>
+  c.on_runners ? "Token on your runners" : c.kind === "oauth" ? "Claude login" : "Long-lived token";
+
 /** A connection by what people know it as: its account, its label, else its kind. */
 function connectionName(c: G.ClaudeCredentialInfo): string {
-  return (
-    c.account_email ??
-    c.label ??
-    (c.on_runners ? "Token on your runners" : c.kind === "oauth" ? "Claude login" : "Long-lived token")
-  );
+  return c.account_email ?? c.label ?? kindName(c);
 }
 
-/** What a connection is, beside its name. */
-function connectionKind(c: G.ClaudeCredentialInfo): string {
-  const kind = c.on_runners ? "Kept on your runners" : c.kind === "oauth" ? "Full login" : "Long-lived token";
-  return c.is_default ? `${kind} · used for new sessions` : kind;
+/**
+ * What else there is to know of a connection, beside its name: its kind when the name isn't it,
+ * whether new sessions run on it, and when a token runs out.
+ */
+function connectionDetails(c: G.ClaudeCredentialInfo): string {
+  const named = !!(c.account_email ?? c.label);
+  const facts = [
+    named && kindName(c),
+    c.is_default && "used for new sessions",
+    c.kind !== "oauth" && c.expires_at && runsOutWords(c.expires_at, c.expiry_estimated),
+  ].filter((f): f is string => !!f);
+  const line = facts.join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 /**
@@ -310,6 +325,7 @@ function FixStep({
 
 /** A connection of yours: its icon, its name, and what it is. */
 function ConnectionLine({ connection: c }: { connection: G.ClaudeCredentialInfo }) {
+  const details = connectionDetails(c);
   return (
     <span className="flex min-w-0 max-w-full items-center gap-2.5">
       <span
@@ -320,7 +336,7 @@ function ConnectionLine({ connection: c }: { connection: G.ClaudeCredentialInfo 
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[13px] text-ink">{connectionName(c)}</span>
-        <span className="block truncate text-[12px] text-ink-4">{connectionKind(c)}</span>
+        {details && <span className="block truncate text-[12px] text-ink-4">{details}</span>}
       </span>
     </span>
   );
@@ -439,11 +455,17 @@ export function ConnectClaudeDialog({
   const { fix } = actions;
   const theirs = !!fix.whose;
   const next = fix.next;
-  if (next || fix.chosenRefused) {
+  const connected = !!(next || fix.chosenRefused);
+  // Opened to connect, it keeps its width as Claude connects, rather than snapping narrower.
+  const [cameToConnect, setCameToConnect] = useState(false);
+  if (open && !connected && !cameToConnect) setCameToConnect(true);
+  if (!open && cameToConnect) setCameToConnect(false);
+  if (connected) {
     return (
       <Dialog
         open={open}
         onClose={onClose}
+        wide={cameToConnect}
         title={theirs ? "Your Claude is connected" : "Claude is connected"}
         description={
           fix.chosenRefused
@@ -454,7 +476,7 @@ export function ConnectClaudeDialog({
         }
       >
         {next && (
-          <div className="rounded-lg border border-line bg-sunken/40 px-3 py-2.5">
+          <div className="animate-fade rounded-lg border border-line bg-sunken/40 px-3 py-2.5">
             <ConnectionLine connection={next} />
           </div>
         )}
@@ -500,11 +522,13 @@ export function ConnectClaudeDialog({
       onClose={onClose}
       wide
       fit
-      title={theirs ? "Connect your Claude" : "Connect Claude again"}
+      title={theirs ? "Connect your Claude" : actions.refused ? "Connect Claude again" : "Connect Claude"}
       description={
         theirs
           ? "Sessions you continue run on your own Claude subscription. Connect it, then continue the session on it."
-          : "Claude refused the connection this session runs on. Connect Claude again, then continue the session on the new connection."
+          : actions.refused
+            ? "Claude refused the connection this session runs on. Connect Claude again, then continue the session on the new connection."
+            : "Claude Code signs in with the Claude connection fctl gives the session. Connect Claude, then continue the session on the new connection."
       }
     >
       {/* The ways scroll under the title, on a short screen too. */}

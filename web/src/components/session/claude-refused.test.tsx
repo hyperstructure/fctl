@@ -82,6 +82,7 @@ function actions(fix: Partial<Fix> = {}): RefusalActions {
     connect: vi.fn(),
     carryOn: vi.fn(),
     carrying: false,
+    refused: true,
   };
 }
 
@@ -238,8 +239,7 @@ describe("the line over the message box", () => {
       root.render(
         <QueryClientProvider client={queryClient}>
           <Composer
-            status="idle"
-            role="owner"
+            {...{ status: "idle", role: "owner" }}
             viewers={[]}
             sessionId="ses_7"
             onSend={async () => {}}
@@ -306,5 +306,30 @@ describe("connecting Claude from the session", () => {
     expect(last?.textContent).toContain("Laptop token");
     await act(async () => d.button("Continue the session")?.click());
     expect(a.carryOn).toHaveBeenCalled();
+  });
+
+  it("names a connection without a label by its kind, once", () => {
+    const unnamed = { ...fresh, label: undefined, expires_at: Date.now() + 300 * 86_400_000 };
+    mount(
+      <ConnectClaudeDialog
+        open
+        onClose={() => {}}
+        me={{ claude: [unnamed] }}
+        actions={actions({ next: unnamed, carryOn: "continue" })}
+      />,
+    );
+    const text = [...document.querySelectorAll("dialog")].at(-1)?.textContent ?? "";
+    expect(text).toContain("Long-lived tokenUsed for new sessions · runs out on");
+    expect(text).not.toContain("Long-lived tokenLong-lived token");
+  });
+
+  it("connects Claude without saying Claude refused it, when nothing stands", () => {
+    mount(<ConnectClaudeDialog open onClose={() => {}} me={me} actions={{ ...actions(), refused: false }} />);
+    const last = [...document.querySelectorAll("dialog")].at(-1);
+    expect(last?.querySelector("h2")?.textContent).toBe("Connect Claude");
+    expect(last?.textContent).toContain(
+      "Claude Code signs in with the Claude connection fctl gives the session.",
+    );
+    expect(last?.textContent).not.toContain("refused");
   });
 });
