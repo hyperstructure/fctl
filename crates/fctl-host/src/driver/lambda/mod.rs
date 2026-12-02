@@ -1895,7 +1895,7 @@ impl LambdaDriver {
     async fn let_go_of_stale(&self, settings: &MicrovmSettings) {
         let now = now_ms();
         let busy: Vec<String> = lock(&self.inner.busy).keys().cloned().collect();
-        let stale: Vec<String> = lock(&self.inner.saved)
+        let stale: Vec<(String, Option<String>)> = lock(&self.inner.saved)
             .vms
             .iter()
             .filter(|v| v.ended && !v.warm() && !v.going() && !busy.contains(&v.name))
@@ -1904,32 +1904,33 @@ impl LambdaDriver {
                     && rules::terminate_at(v.suspended_at.unwrap_or(v.since), settings) <= now;
                 suspended || rules::ending(v.started_at, now)
             })
-            .map(|v| v.name.clone())
+            .map(|v| (v.name.clone(), v.id.clone()))
             .collect();
-        for name in &stale {
+        for (name, id) in &stale {
+            // Another's terminate took a while: a session's next run may
+            // have taken it, or run a new one, meanwhile.
+            if !self.still_ended(name, id.as_deref()) {
+                continue;
+            }
             tracing::info!("letting {name}'s microVM go");
             self.terminate_vm(name).await;
         }
         let now = now_ms();
         let busy: Vec<String> = lock(&self.inner.busy).keys().cloned().collect();
-        let loose: Vec<String> = lock(&self.inner.saved)
+        let loose: Vec<(String, Option<String>)> = lock(&self.inner.saved)
             .vms
             .iter()
             .filter(|v| v.ended && !v.warm() && !v.going() && !busy.contains(&v.name))
-            .filter(|v| !stale.contains(&v.name))
+            .filter(|v| !stale.iter().any(|(n, _)| *n == v.name))
             .filter(|v| !matches!(v.state, MicrovmState::Suspended | MicrovmState::Terminating))
             .filter(|v| now - v.since > LOOSE_AFTER.as_millis() as i64)
-            .map(|v| v.name.clone())
+            .map(|v| (v.name.clone(), v.id.clone()))
             .collect();
-        for name in loose {
-            // A session's next run may have taken it meanwhile.
-            let Some(vm) = self.vm(&name).filter(|v| v.ended) else {
-                continue;
-            };
-            if lock(&self.inner.busy).contains_key(&name) {
+        for (name, id) in loose {
+            if !self.still_ended(&name, id.as_deref()) {
                 continue;
             }
-            let suspended = match vm.id {
+            let suspended = match &id {
                 Some(_) => {
                     tracing::info!("{name}'s run ended, but its microVM runs: suspending it");
                     let sb = Sandbox {
@@ -1946,11 +1947,24 @@ impl LambdaDriver {
                 }
                 None => false,
             };
-            if !suspended {
+            // As it tried to suspend, for up to a minute, a session's next
+            // run may have taken it back, or run a new one by its name.
+            if !suspended && self.still_ended(&name, id.as_deref()) {
                 tracing::info!("letting {name}'s microVM go");
                 self.terminate_vm(&name).await;
             }
         }
+    }
+
+    /// Whether `name`'s microVM is still the one `id` names (or one still
+    /// with none), its session's run ended, and no session's host works on
+    /// it: what the upkeep checks again after an await, before it lets one
+    /// go by its name.
+    fn still_ended(&self, name: &str, id: Option<&str>) -> bool {
+        !lock(&self.inner.busy).contains_key(name)
+            && self
+                .vm(name)
+                .is_some_and(|v| v.ended && v.id.as_deref() == id)
     }
 
     /// Keeps the settings' `warm` microVMs started and suspended.
@@ -2118,9 +2132,9 @@ mod tests {
     /// A stand-in for Lambda's API: `TerminateMicrovm` answers a server
     /// error to its first `fail` requests, then as it should, and
     /// `RunMicrovm` runs `mvm-found`, as Lambda answers a request again
-    /// with its client token. `mvm-alive` suspends, and is suspended; no
-    /// other microVM is found, and a list has none. Its URL, and the
-    /// requests it had.
+    /// with its client token. `mvm-alive` suspends, and is suspended;
+    /// `mvm-taken` refuses to suspend, after 300 ms; no other microVM is
+    /// found, and a list has none. Its URL, and the requests it had.
     async fn lambda(
         fail: usize,
         throttled: usize,
@@ -2178,6 +2192,10 @@ mod tests {
                             log.iter().filter(|r| **r == run).count(),
                         )
                     };
+                    let taken = format!("POST /{}/microvms/mvm-taken/suspend", api::VERSION);
+                    if request == taken {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
                     let (status, body) = if request.starts_with("DELETE ") {
                         if terminates <= fail {
                             ("500 Internal Server Error", r#"{"message":"try again"}"#)
@@ -2193,6 +2211,11 @@ mod tests {
                         } else {
                             ("200 OK", r#"{"microvmId":"mvm-found","state":"PENDING"}"#)
                         }
+                    } else if request == taken {
+                        (
+                            "400 Bad Request",
+                            r#"{"__type":"ValidationException","message":"no"}"#,
+                        )
                     } else if request == format!("POST {alive}/suspend") {
                         ("200 OK", "{}")
                     } else if request == format!("GET {alive}") {
@@ -2554,6 +2577,36 @@ mod tests {
             ))
         );
         assert!(asked.iter().all(|r| r.contains("mvm-alive")), "{asked:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_a_session_took_back_as_it_failed_to_suspend_stays() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (url, had) = lambda(0, 0).await?;
+        let d = driver(dir.path(), &url)?;
+        let mut vm = d.new_vm("fctl-ses-taken", "f");
+        vm.id = Some("mvm-taken".into());
+        vm.state = MicrovmState::Running;
+        vm.ended = true;
+        vm.since -= LOOSE_AFTER.as_millis() as i64 + 1_000;
+        d.put(vm);
+        let sweep = {
+            let d = d.clone();
+            tokio::spawn(async move { d.let_go_of_stale(&own_image()).await })
+        };
+        // The session's next run takes it as it suspends.
+        let suspend = format!("POST /{}/microvms/mvm-taken/suspend", api::VERSION);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !lock(&had).contains(&suspend) {
+            anyhow::ensure!(Instant::now() < until, "it never suspended");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _busy = d.busy("fctl-ses-taken");
+        d.update("fctl-ses-taken", |v| v.ended = false);
+        sweep.await?;
+        assert_eq!(names(&d), ["fctl-ses-taken"]);
+        assert_eq!(lock(&had).clone(), [suspend]);
         Ok(())
     }
 
