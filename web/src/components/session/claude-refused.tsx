@@ -216,9 +216,11 @@ function FixSteps({ actions }: { actions: RefusalActions }) {
         done={!!next}
         title={
           next
-            ? theirs
-              ? "Your Claude is connected"
-              : "Claude is connected again"
+            ? fix.chosenRefused
+              ? "Another of your connections works"
+              : theirs
+                ? "Your Claude is connected"
+                : "Claude is connected again"
             : theirs
               ? "Connect your Claude"
               : "Connect Claude again"
@@ -250,7 +252,7 @@ function FixSteps({ actions }: { actions: RefusalActions }) {
         {fix.chosenRefused ? (
           <p>
             Your sessions in this workspace run on the connection Claude refused, which you chose for it.
-            Choose the new one for it in{" "}
+            Choose the one that works for it in{" "}
             <Link
               to="/settings"
               search={{ tab: "workspaces" }}
@@ -387,9 +389,11 @@ export function RefusedLine({ actions }: { actions: RefusalActions }) {
             fix.carryOn === "resume" ? "Resume on it" : fix.whose ? "Continue on mine" : "Continue on it",
           onClick: actions.carryOn,
         }
-      : fix.canAct && !fix.next && !fix.chosenRefused
-        ? { label: "Connect Claude", onClick: actions.connect }
-        : undefined;
+      : fix.canAct && fix.chosenRefused
+        ? { label: "Choose another", onClick: actions.connect }
+        : fix.canAct && !fix.next
+          ? { label: "Connect Claude", onClick: actions.connect }
+          : undefined;
   return (
     <span className="animate-fade flex min-w-0 items-center gap-1.5">
       <KeyRound aria-hidden="true" className="size-3 shrink-0 text-danger" />
@@ -454,8 +458,14 @@ export function ConnectClaudeDialog({
   const [way, setWay] = useState<Way | null>(null);
   const { fix } = actions;
   const theirs = !!fix.whose;
-  const next = fix.next;
-  const connected = !!(next || fix.chosenRefused);
+  // The connections there were as it opened: one connected since is the new one, where the session
+  // wouldn't go on on it (its workspace keeps it on the one it runs on).
+  const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
+  if (open && !known) setKnown(new Set(me.claude.map((c) => c.id)));
+  if (!open && known) setKnown(null);
+  const added = known ? me.claude.find((c) => c.status === "active" && !known.has(c.id)) : undefined;
+  const shown = fix.next ?? added;
+  const connected = !!(shown || fix.chosenRefused);
   // Opened to connect, it keeps its width as Claude connects, rather than snapping narrower.
   const [cameToConnect, setCameToConnect] = useState(false);
   if (open && !connected && !cameToConnect) setCameToConnect(true);
@@ -466,23 +476,29 @@ export function ConnectClaudeDialog({
         open={open}
         onClose={onClose}
         wide={cameToConnect}
-        title={theirs ? "Your Claude is connected" : "Claude is connected"}
+        title={
+          fix.chosenRefused && !added
+            ? "Another of your connections works"
+            : theirs
+              ? "Your Claude is connected"
+              : "Claude is connected"
+        }
         description={
           fix.chosenRefused
             ? "Your sessions in this workspace still run on the connection Claude refused, which you chose for it."
-            : fix.carryOn
+            : fix.next && fix.carryOn
               ? `${fix.carryOn === "resume" ? "Resume" : "Continue"} the session on it now: Claude picks up the same conversation, and messages from then on run on it too.`
               : "New sessions run on it."
         }
       >
-        {next && (
+        {shown && (
           <div className="animate-fade rounded-lg border border-line bg-sunken/40 px-3 py-2.5">
-            <ConnectionLine connection={next} />
+            <ConnectionLine connection={shown} />
           </div>
         )}
         {fix.chosenRefused && (
-          <p className="text-[13px] leading-relaxed text-ink-3">
-            Choose the new one for it in{" "}
+          <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
+            Choose it for the workspace in{" "}
             <Link
               to="/settings"
               search={{ tab: "workspaces" }}
@@ -496,9 +512,9 @@ export function ConnectClaudeDialog({
         )}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
-            {fix.carryOn ? "Not now" : "Done"}
+            {fix.next && fix.carryOn ? "Not now" : "Done"}
           </Button>
-          {next && fix.carryOn && (
+          {fix.next && fix.carryOn && (
             <Button
               variant="primary"
               loading={actions.carrying}

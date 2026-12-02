@@ -21,14 +21,15 @@ export interface TakeOver {
  * those itself once taken over); it waits or rests; and it runs on someone else's subscription,
  * or on another of your connections than the one you chose for its workspace, which taking it
  * over moves it to. `mine`: the connection it runs on when it's yours (`Session.claude_connection`,
- * which only the session's own request has); `chosen`: the one you chose for its workspace
+ * which only the session's own request has), `null` once that request names none of yours (the
+ * one it ran on was removed), unknown without it; `chosen`: the one you chose for its workspace
  * (`Workspace.claude`).
  */
 export function takeOverOf(
   session: G.Session | undefined,
   role: G.SessionRole | undefined,
   me: Pick<G.Me, "user" | "claude"> | null | undefined,
-  connections: { mine?: string; chosen?: string } = {},
+  connections: { mine?: string | null; chosen?: string } = {},
 ): TakeOver | undefined {
   if (!session || !me || (role !== "editor" && role !== "owner")) return undefined;
   if (session.review || session.autopilot?.role === "pilot" || !MOVES.has(session.status)) return undefined;
@@ -40,7 +41,7 @@ export function takeOverOf(
   // picks it, when that's another one: one of two that work, or one that works where the session's
   // stopped working (Claude refused it, or it was removed).
   const now = workspaceConnection(active, connections.chosen);
-  if (!now || !connections.mine || connections.mine === now) return undefined;
+  if (!now || connections.mine === undefined || connections.mine === now) return undefined;
   return { waits: session.status === "paused" };
 }
 

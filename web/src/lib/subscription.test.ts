@@ -37,6 +37,8 @@ describe("takeOverOf", () => {
     ).toBeUndefined();
     // Which one it runs on is unknown: nothing to offer.
     expect(takeOverOf(session(), "owner", me(ada, two), { chosen: "cred_2" })).toBeUndefined();
+    // Its own request names none of yours: the one it ran on was removed, and it moves.
+    expect(takeOverOf(session(), "owner", me(ada), { mine: null })).toEqual({ waits: true });
     // Another that no longer works, where its own stopped working: it moves to the one that works.
     expect(takeOverOf(session(), "owner", me(ada), { mine: "cred_0", chosen: "cred_1" })).toEqual({
       waits: true,

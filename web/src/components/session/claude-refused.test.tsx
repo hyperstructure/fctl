@@ -152,9 +152,13 @@ describe("a connection Claude refused, in the transcript", () => {
   });
 
   it("sends someone whose workspace keeps the refused connection to choose another there", () => {
-    const c = card(refused(), actions({ kind: "token", chosenRefused: true }));
+    const c = card(refused(), actions({ kind: "token", chosenRefused: true, next: fresh }));
     expect(c.text()).toContain("which you chose for it");
     expect(c.container.querySelector('a[href="/settings?tab=workspaces"]')).not.toBeNull();
+    // The connection that works is there already: nothing to connect, nothing that moves it here.
+    expect(c.text()).toContain("Another of your connections works");
+    expect(c.text()).toContain("Laptop token");
+    expect(c.container.querySelectorAll("button")).toHaveLength(0);
   });
 
   it("says /login is no way out where Claude Code asks for it", () => {
@@ -229,6 +233,11 @@ describe("the line over the message box", () => {
         "Continue on mine",
       ),
     ).toBeDefined();
+    // The workspace keeps it on the refused one: the dialog says where to choose another.
+    const chosen = actions({ chosenRefused: true, next: fresh });
+    const line = mount(<RefusedLine actions={chosen} />);
+    await act(async () => line.button("Choose another")?.click());
+    expect(chosen.connect).toHaveBeenCalled();
   });
 
   function composer(more: Partial<Parameters<typeof Composer>[0]> = {}) {
@@ -306,6 +315,47 @@ describe("connecting Claude from the session", () => {
     expect(last?.textContent).toContain("Laptop token");
     await act(async () => d.button("Continue the session")?.click());
     expect(a.carryOn).toHaveBeenCalled();
+  });
+
+  it("shows the connection that works where the workspace keeps the refused one", () => {
+    mount(
+      <ConnectClaudeDialog
+        open
+        onClose={() => {}}
+        me={{ claude: [fresh] }}
+        actions={actions({ chosenRefused: true, next: fresh })}
+      />,
+    );
+    const last = [...document.querySelectorAll("dialog")].at(-1);
+    expect(last?.querySelector("h2")?.textContent).toBe("Another of your connections works");
+    expect(last?.textContent).toContain("Laptop token");
+    expect(last?.querySelector('a[href="/settings?tab=workspaces"]')).not.toBeNull();
+    expect(last?.textContent).not.toContain("Continue the session");
+  });
+
+  it("says Claude is connected once a connection comes, where the session stays on its own", async () => {
+    const at = () => [...document.querySelectorAll("dialog")].at(-1);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const render = (claude: G.ClaudeCredentialInfo[]) =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <ConnectClaudeDialog open onClose={() => {}} me={{ claude }} actions={actions()} />
+          </QueryClientProvider>,
+        ),
+      );
+    roots.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+    render([]);
+    expect(at()?.querySelector("h2")?.textContent).toBe("Connect Claude again");
+    render([fresh]);
+    expect(at()?.querySelector("h2")?.textContent).toBe("Claude is connected");
+    expect(at()?.textContent).toContain("New sessions run on it.");
+    expect(at()?.textContent).toContain("Laptop token");
   });
 
   it("names a connection without a label by its kind, once", () => {

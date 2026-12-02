@@ -91,7 +91,8 @@ export interface Fix {
   canAct: boolean;
   /**
    * The reader's working connection the session would go on on (the one they chose for its
-   * workspace, else their default, else their newest), once it isn't the one Claude refused.
+   * workspace, else their default, else their newest), once it isn't the one Claude refused. With
+   * `chosenRefused`, the one they'd choose for the workspace instead.
    */
   next?: G.ClaudeCredentialInfo;
   /**
@@ -101,23 +102,25 @@ export interface Fix {
   carryOn?: "continue" | "resume";
   /**
    * The reader's sessions in its workspace still run on the connection Claude refused, which they
-   * chose for the workspace, though another of theirs works: they choose that one there first.
+   * chose for the workspace, though another of theirs works (`next`): they choose that one there
+   * first, and nothing here moves the session meanwhile. Only while the refusal stands.
    */
   chosenRefused?: boolean;
 }
 
 /**
  * What the page offers about a connection Claude refused at `at` in `session`, for a reader in
- * `role`. `mine` is the connection the session runs on when it's the reader's
- * (`Session.claude_connection`, which only the session's own request has); `chosen` the one they
- * chose for its workspace (`Workspace.claude`).
+ * `role`; `at` is unknown while no refusal stands, when someone connects Claude from a /login.
+ * `mine` is the connection the session runs on when it's the reader's (`Session.claude_connection`,
+ * which only the session's own request has), `null` once that request names none of theirs (the
+ * one it ran on was removed); `chosen` the one they chose for its workspace (`Workspace.claude`).
  */
 export function fixOf(
   session: G.Session,
   role: G.SessionRole | undefined,
   me: Pick<G.Me, "user" | "claude"> | null | undefined,
-  connections: { mine?: string; chosen?: string },
-  at: number,
+  connections: { mine?: string | null; chosen?: string },
+  at: number | undefined,
 ): Fix {
   const runsOn = session.claude ?? session.created_by;
   const yours = !!me && runsOn.id === me.user.id;
@@ -135,27 +138,32 @@ export function fixOf(
   const active = me?.claude.filter((c) => c.status === "active") ?? [];
   const nowId = workspaceConnection(active, chosen);
   const now = active.find((c) => c.id === nowId);
+  // The workspace keeps your sessions on the connection Claude refused, which you chose for it,
+  // while another of yours works: that one, once chosen there.
+  const others = active.filter((c) => c.id !== mine);
+  const instead = others.find((c) => c.id === workspaceConnection(others, undefined));
+  const chosenRefused = at !== undefined && yours && !!mine && chosen === mine && nowId === mine && !!instead;
   // On your own session it helps only when it isn't the one Claude refused: one connected since,
   // when the page doesn't know which one that was.
-  const next = !now
-    ? undefined
-    : !yours
-      ? now
-      : mine
-        ? now.id !== mine
-          ? now
-          : undefined
-        : now.created_at > at
-          ? now
-          : undefined;
-  const takeOver = canAct && next ? takeOverOf(session, role, me, connections) : undefined;
+  const next = chosenRefused
+    ? instead
+    : !now
+      ? undefined
+      : !yours
+        ? now
+        : mine !== undefined
+          ? now.id !== mine
+            ? now
+            : undefined
+          : now.created_at > (at ?? 0)
+            ? now
+            : undefined;
+  const takeOver = canAct && next && !chosenRefused ? takeOverOf(session, role, me, connections) : undefined;
   const carryOn = takeOver
     ? "continue"
-    : canAct && next && session.status === "failed" && role === "owner"
+    : canAct && next && !chosenRefused && session.status === "failed" && role === "owner"
       ? "resume"
       : undefined;
-  const chosenRefused =
-    yours && !!mine && chosen === mine && nowId === mine && active.some((c) => c.id !== mine);
   return {
     ...(yours ? {} : { whose: runsOn.name }),
     kind,

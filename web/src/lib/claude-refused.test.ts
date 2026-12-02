@@ -165,6 +165,17 @@ describe("fixOf", () => {
     ).toBeUndefined();
   });
 
+  it("goes on from a connection that was removed", () => {
+    // The session's own request names none of yours: the one it ran on is gone.
+    const fresh = cred({ id: "crd_new", is_default: true, created_at: AT + 5 });
+    expect(fixOf(session(), "owner", me(ada, [fresh]), { mine: null }, AT)).toEqual({
+      kind: "connection",
+      canAct: true,
+      next: fresh,
+      carryOn: "continue",
+    });
+  });
+
   it("resumes a failed session, for its owner", () => {
     const fresh = cred({ id: "crd_new", created_at: AT + 5 });
     const failed = session({ status: "failed" });
@@ -213,7 +224,23 @@ describe("fixOf", () => {
     const fresh = cred({ id: "crd_new", is_default: true, created_at: AT + 5 });
     const fix = fixOf(session(), "owner", me(ada, [old, fresh]), { mine: "crd_old", chosen: "crd_old" }, AT);
     expect(fix.chosenRefused).toBe(true);
-    expect(fix.next).toBeUndefined();
+    // The one that works is the way on, once chosen there: nothing here moves the session yet.
+    expect(fix.next).toBe(fresh);
+    expect(fix.carryOn).toBeUndefined();
+    expect(
+      fixOf(
+        session({ status: "failed" }),
+        "owner",
+        me(ada, [old, fresh]),
+        { mine: "crd_old", chosen: "crd_old" },
+        AT,
+      ).carryOn,
+    ).toBeUndefined();
+    // Without a refusal that stands, choosing a connection for a workspace is no problem.
+    expect(
+      fixOf(session(), "owner", me(ada, [old, fresh]), { mine: "crd_old", chosen: "crd_old" }, undefined)
+        .chosenRefused,
+    ).toBeUndefined();
     // Once Claude's refusals ended it, the workspace's sessions run on the default.
     expect(
       fixOf(

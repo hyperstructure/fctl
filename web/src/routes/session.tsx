@@ -414,29 +414,20 @@ export function SessionPage() {
   const claudeUrl = session && remoteControlUrl(session.remote_control, session.created_by, me?.user.id);
   const role = s.role ?? session?.role;
   const isOwner = role === "owner";
-  // Whether you may move it to your Claude subscription now.
-  const takeOver = takeOverOf(session, role, me, {
-    // Only the session's own request says which of your connections it runs on.
-    mine: initial.data?.claude_connection,
+  // Which of your connections it runs on: only the session's own request says, and without one
+  // there it runs on none that's still yours (the one it ran on was removed).
+  const connections = {
+    mine: initial.data ? (initial.data.claude_connection ?? null) : undefined,
     chosen: workspace?.id ? workspaceIndex.get(workspace.id)?.claude : undefined,
-  });
+  };
+  // Whether you may move it to your Claude subscription now.
+  const takeOver = takeOverOf(session, role, me, connections);
   // Once it can no longer be taken over (it runs again), an open dialog goes for good, rather
   // than open by itself the next time it pauses.
   if (moving && !takeOver) setMoving(false);
   // What the reader can do about a connection Claude refused: connect Claude, then go on with the
   // session on it (components/session/claude-refused.tsx).
-  const fix = session
-    ? fixOf(
-        session,
-        role,
-        me,
-        {
-          mine: initial.data?.claude_connection,
-          chosen: workspace?.id ? workspaceIndex.get(workspace.id)?.claude : undefined,
-        },
-        refusal?.ts ?? 0,
-      )
-    : undefined;
+  const fix = session ? fixOf(session, role, me, connections, refusal?.ts) : undefined;
   const refusalActions: RefusalActions | undefined = fix && {
     fix,
     connect: () => setConnecting(true),
