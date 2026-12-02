@@ -2047,6 +2047,34 @@ fn sandboxes_reach(found: &Reach, here: Result<(), String>) -> (bool, String, St
     }
 }
 
+/// What `fctl host doctor` says when a fresh sandbox can't tell whether
+/// sandboxes reach [`TARGET`], and why (`why`).
+fn cant_tell_reach(why: &str) -> String {
+    format!(
+        "sandboxes' network: a fresh sandbox couldn't tell whether they reach {}: {why}",
+        fctl_domain::reach::host_of(TARGET)
+    )
+}
+
+/// How long a step of `fctl host doctor` may take before it says what it
+/// waits on.
+const SAY_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// `work`, saying `what` `fctl host doctor` waits on once it takes longer
+/// than [`SAY_AFTER`]: some steps boot a VM, or wait on a runtime that
+/// doesn't answer until a time limit, and it shouldn't look stuck
+/// meanwhile.
+async fn slowly<T>(what: &str, work: impl std::future::Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    match tokio::time::timeout(SAY_AFTER, work.as_mut()).await {
+        Ok(done) => done,
+        Err(_) => {
+            println!("{} {}", style::dim("·"), style::dim(&format!("{what}…")));
+            work.await
+        }
+    }
+}
+
 async fn doctor() -> Result<()> {
     let mut problems = 0;
     let mut check = |ok: bool, what: &str, fix: &str| {
@@ -2147,7 +2175,12 @@ async fn doctor() -> Result<()> {
         }
     }
     let docker = uses_docker(&cfg.driver);
-    for d in Driver::probe_all(&cfg).await {
+    let drivers = slowly(
+        "asking each driver whether it is ready",
+        Driver::probe_all(&cfg),
+    )
+    .await;
+    for d in drivers {
         let line = format!(
             "driver {}: {}",
             d.name,
@@ -2159,10 +2192,19 @@ async fn doctor() -> Result<()> {
             println!("{} {}", style::dim("·"), style::dim(&line));
         }
     }
+    let driver = Driver::select(&cfg.driver, &cfg).await;
+    let driver = driver.as_ref().ok();
     // With Apple's `container`, one VM that doesn't answer holds up every
     // sandbox: the host service stops fctl's once a command waits on one.
-    if let Ok(d) = Driver::select(&cfg.driver, &cfg).await
-        && let Some(Ok(stuck)) = d.not_answering(ANSWER_WITHIN).await
+    if let Some(d) = driver
+        && let Some(Ok(stuck)) = slowly(
+            &format!(
+                "asking each running sandbox's VM to answer, within {} seconds",
+                ANSWER_WITHIN.as_secs()
+            ),
+            d.not_answering(ANSWER_WITHIN),
+        )
+        .await
     {
         if stuck.is_empty() {
             check(true, "sandboxes answer", "");
@@ -2173,22 +2215,38 @@ async fn doctor() -> Result<()> {
         }
     }
     // With Apple's `container`, sandboxes can lose the network while the
-    // Mac has it: the host service restarts Apple's `container` then.
-    if let Ok(d) = Driver::select(&cfg.driver, &cfg).await
-        && d.probe().await.available
-        && let Some(found) = d
-            .fresh_reaches(
+    // Mac has it: the host service restarts Apple's `container` then. A
+    // fresh sandbox says, which boots a VM.
+    let host = fctl_domain::reach::host_of(TARGET);
+    if let Some(d) = driver
+        && slowly("asking the driver whether it is still ready", d.probe())
+            .await
+            .available
+        && let Some(found) = slowly(
+            &format!(
+                "starting a fresh sandbox to see whether sandboxes reach {host}: it has {} seconds",
+                (fctl_host::driver::COMMAND_TIMEOUT + network::REACH_WITHIN).as_secs()
+            ),
+            d.fresh_reaches(
                 fctl_host::agentbin::linux_agent_here(&cfg).as_deref(),
                 &cfg.own_images(),
-            )
-            .await
+            ),
+        )
+        .await
     {
-        let here = match found {
-            Reach::Reached => Ok(()),
-            Reach::Unreachable(_) => network::reach_from_here(TARGET, network::REACH_WITHIN).await,
-        };
-        let (ok, what, fix) = sandboxes_reach(&found, here);
-        check(ok, &what, &fix);
+        match found {
+            Ok(found) => {
+                let here = match found {
+                    Reach::Reached => Ok(()),
+                    Reach::Unreachable(_) => {
+                        network::reach_from_here(TARGET, network::REACH_WITHIN).await
+                    }
+                };
+                let (ok, what, fix) = sandboxes_reach(&found, here);
+                check(ok, &what, &fix);
+            }
+            Err(why) => println!("{} {}", style::dim("·"), style::dim(&cant_tell_reach(&why))),
+        }
     }
     if docker
         && let Some(pid) = service::main_pid()
@@ -2203,12 +2261,15 @@ async fn doctor() -> Result<()> {
             ),
         );
     }
-    if let Ok(d) = Driver::select(&cfg.driver, &cfg).await
+    if let Some(d) = driver
         && d.uses_images()
-        && d.probe().await.available
+        && slowly("asking the driver whether it is still ready", d.probe())
+            .await
+            .available
     {
         let image = cfg.image();
-        if let Ok(Some(here)) = d.image(&image).await {
+        let found = slowly(&format!("looking for {image}"), d.image(&image)).await;
+        if let Ok(Some(here)) = found {
             let detail = if refresh::published(&here) {
                 refresh::claude_code(&here)
             } else if cfg.image.is_none() {
@@ -2244,7 +2305,7 @@ async fn doctor() -> Result<()> {
         &problems_with_images.join("; "),
     );
     if cfg.allowed_builds.is_some()
-        && let Ok(d) = Driver::select(&cfg.driver, &cfg).await
+        && let Some(d) = driver
         && !d.builds_images()
     {
         println!(
@@ -2256,8 +2317,8 @@ async fn doctor() -> Result<()> {
             ))
         );
     }
-    if let Ok(d) = Driver::select(&cfg.driver, &cfg).await
-        && let (Some(spot), free) = disk_here(&cfg, &d).await
+    if let Some(d) = driver
+        && let (Some(spot), free) = slowly("measuring the free disk", disk_here(&cfg, d)).await
     {
         match (free, cfg.min_free_disk_mb()) {
             (Some(free), Some(min)) => {

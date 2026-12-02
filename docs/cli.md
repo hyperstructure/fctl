@@ -1423,7 +1423,9 @@ minutes: while sandboxes still don't reach the network, the apple driver
 isn't ready, saying why, and sessions wait rather than fail. A VPN, or a
 program that holds port 53 (`sudo lsof -i :53` names it), can keep them
 so; restarting the Mac brings them back. `fctl host doctor` starts a
-fresh sandbox to say whether sandboxes reach github.com.
+fresh sandbox to say whether sandboxes reach github.com, which has 70
+seconds to answer: the doctor says what it waits on after 2 seconds, and
+why the sandbox couldn't tell when it didn't answer.
 
 If `container` commands still wait, restart Apple's `container`. This
 stops every sandbox; their sessions fail, and resuming each starts its

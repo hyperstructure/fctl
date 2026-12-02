@@ -969,13 +969,13 @@ impl Driver {
     }
 
     /// Whether a fresh sandbox reaches the network, with Apple's
-    /// `container` ([`network`]), for `fctl host doctor`: `None` when it
-    /// can't tell, and with the other drivers. It boots a VM.
+    /// `container` ([`network`]), for `fctl host doctor`, or why it can't
+    /// tell; `None` with the other drivers. It boots a VM.
     pub async fn fresh_reaches(
         &self,
         agent: Option<&Path>,
         images: &[String],
-    ) -> Option<fctl_domain::reach::Reach> {
+    ) -> Option<Result<fctl_domain::reach::Reach, String>> {
         match self {
             Self::Container(d) => d.fresh_reaches(agent, images).await,
             _ => None,
