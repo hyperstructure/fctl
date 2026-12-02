@@ -104,6 +104,16 @@ export function settingsProblem(s: G.MicrovmSettings): { field: string; message:
       field: "image.arn",
       message: "Enter a microVM image's ARN: arn:aws:lambda:<region>:<account>:microvm-image:<name>",
     };
+  // As the server takes it: up to 64 bytes, with no spaces.
+  const version = s.image.kind === "own" ? s.image.version : undefined;
+  if (
+    version !== undefined &&
+    (!version || new TextEncoder().encode(version).length > 64 || /\s/.test(version))
+  )
+    return {
+      field: "image.version",
+      message: "No spaces, and 64 characters at most",
+    };
   if (s.image.kind === "managed") {
     if (!/^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\/.*)?$/.test(s.image.artifacts.trim()))
       return { field: "image.artifacts", message: "Enter an S3 location: s3://bucket/prefix" };

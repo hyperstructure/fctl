@@ -114,13 +114,27 @@ async fn download(cfg: &HostConfig, arch: &str, cached: &std::path::Path) -> Res
     if expected != actual {
         bail!("checksum mismatch for {url}: expected {expected}, got {actual}");
     }
-    let tmp = cached.with_extension("tmp");
-    std::fs::write(&tmp, &bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
-    std::fs::rename(&tmp, cached)?;
+    // Beside it, its whole name kept (with_extension would cut it at the
+    // version's last dot, the same for every architecture), and its own to
+    // this download: two at once write a file each.
+    let mut tmp = cached.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}.tmp",
+        hex::encode(fctl_domain::random_bytes::<4>())
+    ));
+    let tmp = PathBuf::from(tmp);
+    let put = || -> std::io::Result<()> {
+        std::fs::write(&tmp, &bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::rename(&tmp, cached)
+    };
+    // Named for this download alone, nothing else would remove it.
+    put().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     Ok(())
 }

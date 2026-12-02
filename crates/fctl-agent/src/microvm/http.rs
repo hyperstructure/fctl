@@ -115,7 +115,8 @@ async fn read_chunked(r: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
             while !read_line(r).await?.is_empty() {}
             return Ok(body);
         }
-        if body.len() + size > MAX_BODY {
+        // Not body.len() + size, which a size near usize::MAX overflows.
+        if size > MAX_BODY - body.len() {
             bail!("the request's body is too long");
         }
         let start = body.len();
@@ -366,6 +367,9 @@ mod tests {
         let chunked = b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n";
         assert_eq!(read_request(&mut &chunked[..]).await?.body, b"hello");
         assert!(read_request(&mut &b"GET /"[..]).await.is_err());
+        // A chunk too long to add to the body's length is refused.
+        let huge = b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\nffffffffffffffff\r\n";
+        assert!(read_request(&mut &huge[..]).await.is_err());
         Ok(())
     }
 
