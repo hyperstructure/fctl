@@ -545,6 +545,7 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
                 docker_access::regroup();
             }
             let (installed, running) = service::status();
+            let outside = if running { None } else { service::outside() };
             let driver = Driver::select(&cfg.driver, &cfg).await.ok();
             let (sandbox, (spot, free)) = match &driver {
                 Some(d) => (
@@ -595,7 +596,7 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
                 });
                 let updates = Updates::of(&cfg).json();
                 return style::print_json(
-                    &serde_json::json!({ "config": cfg, "image": cfg.image(), "sandbox": sandbox, "disk": disk, "caches": caches, "updates": updates, "claude_token": claude, "driver": driver_info, "service_installed": installed, "service_running": running, "runner": runner.as_ref().ok() }),
+                    &serde_json::json!({ "config": cfg, "image": cfg.image(), "sandbox": sandbox, "disk": disk, "caches": caches, "updates": updates, "claude_token": claude, "driver": driver_info, "service_installed": installed, "service_running": running, "outside_service": outside, "runner": runner.as_ref().ok() }),
                 );
             }
             println!("{} {}", style::bold(&cfg.name), style::dim(&cfg.server));
@@ -638,14 +639,15 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
                     image::describe_builds(images.builds.as_deref())
                 );
             }
-            println!(
-                "service:  {}",
-                match (installed, running) {
-                    (true, true) => style::accent("running"),
-                    (true, false) => style::amber("installed, not running"),
-                    _ => style::dim("not installed"),
-                }
-            );
+            let service = match (installed, running) {
+                (true, true) => style::accent("running"),
+                (true, false) => style::amber("installed, not running"),
+                _ => style::dim("not installed"),
+            };
+            match &outside {
+                Some(o) => println!("service:  {service}; the host runs {}", o.how()),
+                None => println!("service:  {service}"),
+            }
             match runner {
                 Ok(d) => {
                     let state = match d.runner.status {
@@ -822,6 +824,20 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
         HostCmd::Restart => {
             if !HostConfig::path().exists() {
                 bail!(NOT_A_RUNNER);
+            }
+            if !service::status().0
+                && let Some(o) = service::outside()
+            {
+                match o.restart() {
+                    Some(how) => bail!(
+                        "The host runs {}, not as the host service: `{how}` restarts it",
+                        o.how()
+                    ),
+                    None => bail!(
+                        "The host runs {}: stop it, and run `fctl host run` again",
+                        o.how()
+                    ),
+                }
             }
             service::restart()?;
             println!("Restarted. Sessions keep running in their sandboxes.");
@@ -2248,17 +2264,34 @@ async fn doctor() -> Result<()> {
             Err(why) => println!("{} {}", style::dim("·"), style::dim(&cant_tell_reach(&why))),
         }
     }
+    let (installed, running) = service::status();
+    // A host that a unit of your own runs, or a terminal, rather than the
+    // host service.
+    let outside = if running { None } else { service::outside() };
     if docker
-        && let Some(pid) = service::main_pid()
+        && let Some(pid) = service::main_pid().or(outside.as_ref().map(|o| o.pid))
         && let Some(has) = docker_access::process_has_group(pid)
     {
-        check(
-            has,
-            "the host service has the group that lets it use Docker",
-            &format!(
-                "it started without it and couldn't take it: `{}` (or restarting the machine) gives it",
+        let what = match outside {
+            Some(_) => "the host",
+            None => "the host service",
+        };
+        let fix = match outside.as_ref().map(|o| &o.unit) {
+            Some(Some(service::Unit { name, system: true })) => {
+                format!("`sudo systemctl restart {name}`")
+            }
+            Some(None) => "starting it again from a new login".into(),
+            // The host service, or a user unit: their user's manager has
+            // the groups it started with.
+            _ => format!(
+                "`{}` (or restarting the machine)",
                 docker_access::restart_manager()
             ),
+        };
+        check(
+            has,
+            &format!("{what} has the group that lets it use Docker"),
+            &format!("it started without it and couldn't take it: {fix} gives it"),
         );
     }
     if let Some(d) = driver
@@ -2349,12 +2382,26 @@ async fn doctor() -> Result<()> {
             ),
         }
     }
-    let (installed, running) = service::status();
-    check(
-        installed && running,
-        "service running",
-        "run `fctl host install` (or `fctl host restart`)",
-    );
+    match &outside {
+        Some(o) if o.unit.is_some() => check(true, &format!("host running {}", o.how()), ""),
+        Some(o) => check(
+            true,
+            &format!(
+                "host running {}: nothing starts it again once it stops",
+                o.how()
+            ),
+            "",
+        ),
+        None => check(
+            installed && running,
+            "service running",
+            if installed {
+                "`fctl host restart` starts it"
+            } else {
+                "run `fctl host install`, or start the unit of your own that runs `fctl host run`"
+            },
+        ),
+    }
     if cfg!(target_os = "macos") {
         let pm = std::process::Command::new("pmset")
             .arg("-g")

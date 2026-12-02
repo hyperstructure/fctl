@@ -1292,6 +1292,11 @@ first that your user's systemd manager answers, before it registers
 anything. Where nobody logs in, as in a boot script, run `loginctl
 enable-linger $USER` first (as root): fctl then finds the manager by itself.
 Or pass `--no-service` and run `fctl host run` from a unit of your own.
+On Linux, `fctl host doctor` and `fctl host status` find a host that
+runs with their configuration outside the host service, and say which
+systemd unit runs it (a system unit under a user of its own, say), or
+that none does, as when it runs in a terminal; `fctl host logs` reads
+that unit's log, and `fctl host restart` says how to restart it.
 
 The host service is a launchd agent on macOS and a systemd user unit on
 Linux. On macOS, launchd writes its log to `~/Library/Logs/fctl/host.log`;
