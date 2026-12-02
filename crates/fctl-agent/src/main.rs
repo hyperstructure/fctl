@@ -3,8 +3,8 @@
 //! - `fctl-agent serve` runs the supervisor (started detached by the host),
 //!   as root with `--user` in container and VM sandboxes (src/user).
 //! - `fctl-agent attach` connects stdin/stdout to it (the host's channel).
-//! - As PID 1 it is a Firecracker microVM's init, and `vm-serve` runs what
-//!   the host asks there (src/vm).
+//! - As PID 1 without a command it is a Firecracker microVM's init, and
+//!   `vm-serve` runs what the host asks there (src/vm).
 //! - `fctl-agent microvm-serve` is an AWS Lambda microVM's program, from its
 //!   image: it answers Lambda's lifecycle hooks and runs what the host asks
 //!   over WebSockets through the microVM's endpoint (src/microvm).
@@ -190,9 +190,8 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
-    // As a microVM's PID 1, fctl-agent is its init.
     #[cfg(target_os = "linux")]
-    if std::process::id() == 1 {
+    if vm_init() {
         vm::init();
     }
     let cli = Cli::parse();
@@ -287,6 +286,26 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Whether fctl-agent is a Firecracker microVM's init: PID 1, started by
+/// the kernel (as `/init`, with what it passes on of its command line) or
+/// by itself in the new root (`vm-init`). PID 1 of a container that runs
+/// one of its commands, as the Docker driver's helper runs
+/// `keep-off-metadata` without `--init`, runs that command: as an init it
+/// found no `fctl.mode` on the kernel's command line, couldn't reset the
+/// machine, and waited for ever.
+#[cfg(target_os = "linux")]
+fn vm_init() -> bool {
+    std::process::id() == 1 && !names_a_command(std::env::args_os().nth(1))
+}
+
+/// Whether `arg`, the first argument, is one of fctl-agent's commands.
+#[cfg(target_os = "linux")]
+fn names_a_command(arg: Option<std::ffi::OsString>) -> bool {
+    use clap::CommandFactory;
+    arg.and_then(|arg| arg.into_string().ok())
+        .is_some_and(|arg| Cli::command().find_subcommand(&arg).is_some())
+}
+
 /// `serve --user`: readies what only root may do, takes the user's identity
 /// ([`user::protect`]), then serves.
 #[cfg(target_os = "linux")]
@@ -340,4 +359,21 @@ fn init_logging(path: Option<&std::path::Path>) -> anyhow::Result<()> {
             .init(),
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::names_a_command;
+
+    #[test]
+    fn only_pid_1_without_a_command_is_a_vms_init() {
+        // A container's PID 1 that runs a command.
+        assert!(names_a_command(Some("keep-off-metadata".into())));
+        assert!(names_a_command(Some("serve".into())));
+        // The kernel's /init, and the init again in the new root.
+        assert!(!names_a_command(None));
+        assert!(!names_a_command(Some("vm-init".into())));
+        // What the kernel passes on of its command line.
+        assert!(!names_a_command(Some("nomodule".into())));
+    }
 }
