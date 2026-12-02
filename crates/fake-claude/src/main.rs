@@ -44,7 +44,9 @@
 //! | `background <seconds>` | starts a shell command in the background that ends after that many seconds (`system/task_started`), and ends its turn; when the command ends (`system/task_notification`), takes its result in a turn of its own, as Claude Code does |
 //! | `delegate` | delegates a look around the working directory to a subagent with the `Agent` tool, as Claude Code does: the subagent's messages name the call (`parent_tool_use_id`), it runs two commands about a second each, and the call returns its report |
 //! | `delegate … in the background` | the same subagent in the background (`run_in_background`): its call returns at once and the turn ends; it takes a step every two seconds, and when it ends, a turn of its own takes its report, which starts without a `running` of its own, as Claude Code's does |
-//! | `refused` | answers as Claude Code does when Claude refuses its credential, as it refuses a revoked or expired token: an assistant message whose `error` is `authentication_failed`, and a failed turn, without plan usage |
+//! | `refused` | answers as Claude Code 2.1.334 does when Claude refuses its credential, as it refuses a revoked or expired token: its own message, "Failed to authenticate. API Error: 401 OAuth access token is invalid.", whose `error` is `authentication_failed`, and a failed turn, without plan usage; every turn after is refused the same way until it starts again (a take-over, a resume), as Claude Code's are with the token it started with |
+//! | `not logged in` | the same, as Claude Code says it without a credential it can use: "Not logged in · Please run /login" (`api_error` `no_credential`) |
+//! | `/login`, `/logout` | answers as Claude Code does in a session, which has no terminal to sign in from: "/login isn't available in this environment." (`local_command_outcome` `unavailable_headless`), and a turn that went well |
 //! | `limit` | reports a five-hour usage limit that resets in 20 seconds, unless the turn also says `reset`, as fctl-agent's message that continues the session does |
 //! | `overage` | reports paid extra usage starting |
 //! | `warning` | reports plan usage with Claude Code's warning that the weekly limit goes faster than the week passes (`allowed_warning`), as Claude Code sends with a quarter of the week used in its first day |
@@ -211,6 +213,19 @@ struct Session {
     summarizes: bool,
     /// The file it writes its conversation down in, as Claude Code does.
     conversation: Option<std::path::PathBuf>,
+    /// Claude refused its credential, or it had none (`refused`, `not
+    /// logged in`): every turn after is refused the same way until it
+    /// starts again, as Claude Code's are with the token it started with.
+    refused: Option<Refusal>,
+}
+
+/// How Claude Code says it can't reach Claude with its credential.
+#[derive(Clone, Copy)]
+enum Refusal {
+    /// Claude refused the token: revoked, or expired.
+    Refused,
+    /// Claude Code had no credential it could use.
+    SignedOut,
 }
 
 /// Where Claude Code keeps conversation `id` of the working directory:
@@ -1295,6 +1310,28 @@ impl Session {
         );
     }
 
+    /// Answers as Claude Code 2.1.334 does when Claude refuses its
+    /// credential, or it has none: a message of its own, with the error,
+    /// and a failed turn, without plan usage.
+    fn refuse(&mut self, started: Instant, refusal: Refusal) {
+        let (text, more) = match refusal {
+            Refusal::Refused => (
+                "Failed to authenticate. API Error: 401 OAuth access token is invalid.",
+                json!({"api_error_status": 401, "api_error_type": "authentication_error"}),
+            ),
+            Refusal::SignedOut => (
+                "Not logged in · Please run /login",
+                json!({"api_error": "no_credential"}),
+            ),
+        };
+        let mut message = json!({"type": "assistant", "message": {"id": format!("msg_{}", uuid()), "type": "message", "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 0, "output_tokens": 0}}, "error": "authentication_failed", "is_api_error_message": true, "parent_tool_use_id": null, "session_id": self.id, "uuid": uuid()});
+        if let (Some(m), Some(more)) = (message.as_object_mut(), more.as_object()) {
+            m.extend(more.clone());
+        }
+        out(&message);
+        self.result(started, text, "error_during_execution");
+    }
+
     fn turn(&mut self, text: &str, images: usize, input: &mpsc::Receiver<Value>) {
         INTERRUPTED.store(false, Ordering::SeqCst);
         let started = Instant::now();
@@ -1302,13 +1339,32 @@ impl Session {
         // its lines read as if they were written here.
         let unquoted = unquote(text);
         let text = unquoted.as_str();
+        let lower = text.to_lowercase();
+        // A sign-in command, which Claude Code can't run without a terminal.
+        let command = text.trim();
+        if command == "/login" || command == "/logout" {
+            let said = format!("{command} isn't available in this environment.");
+            out(
+                &json!({"type": "assistant", "message": {"id": format!("msg_{}", uuid()), "type": "message", "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": said}], "usage": {"input_tokens": 0, "output_tokens": 0}}, "parent_tool_use_id": null, "local_command_source": format!("<local-command-stdout>{said}</local-command-stdout>"), "local_command_outcome": {"kind": "unavailable_headless"}, "session_id": self.id, "uuid": uuid()}),
+            );
+            self.result(started, &said, "success");
+            return;
+        }
+        if says(&lower, "refused") {
+            self.refused = Some(Refusal::Refused);
+        } else if lower.contains("not logged in") {
+            self.refused = Some(Refusal::SignedOut);
+        }
+        if let Some(refusal) = self.refused {
+            self.refuse(started, refusal);
+            return;
+        }
         if let Some(turn) = self.replay_turn(text) {
             // The message is what its first call reads anew.
             self.unread += text.len() as u64 / 4;
             self.play(turn, started);
             return;
         }
-        let lower = text.to_lowercase();
         // What a review found, which nobody asks of fake-claude word by word.
         if is_findings(&lower) {
             self.usage(false);
@@ -1344,17 +1400,7 @@ impl Session {
         if says(&lower, "compact") {
             self.compact("manual");
         }
-        if says(&lower, "refused") {
-            out(
-                &json!({"type": "assistant", "message": {"id": "msg_refused", "type": "message", "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "Invalid API key · Please run /login"}], "usage": {"input_tokens": 0, "output_tokens": 0}}, "error": "authentication_failed", "parent_tool_use_id": null, "session_id": self.id, "uuid": uuid()}),
-            );
-            self.result(
-                started,
-                "Invalid API key · Please run /login",
-                "error_during_execution",
-            );
-            return;
-        }
+
         if asks_for_limit(text) {
             let resets = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2322,6 +2368,7 @@ fn main() {
         summarizes: arg("--append-system-prompt")
             .is_some_and(|p| p.contains("fctl review summarize")),
         conversation: None,
+        refused: None,
     };
     session.conversation = conversation_file(&session.id);
     // stdin is read on its own thread so interrupts arrive during a turn.

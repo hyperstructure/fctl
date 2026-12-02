@@ -51,19 +51,24 @@ export function ConnectClaude({
   me,
   way,
   onWay,
+  heading = true,
 }: {
   me: Pick<G.Me, "claude">;
   way: Way | null;
   onWay: (way: Way | null) => void;
+  /** Its heading: not where a dialog's title says what it is (a session's, components/session/claude-refused.tsx). */
+  heading?: boolean;
 }) {
   const name = useId();
   const first = me.claude.length === 0;
   return (
-    <div id={CONNECT_ID} className="scroll-mt-6">
-      <h3 className="text-[13.5px] font-medium text-ink">
-        {first ? "Connect your subscription" : "Add a connection"}
-      </h3>
-      <fieldset className="mt-3 flex flex-col gap-3">
+    <div id={heading ? CONNECT_ID : undefined} className="scroll-mt-6">
+      {heading && (
+        <h3 className="text-[13.5px] font-medium text-ink">
+          {first ? "Connect your subscription" : "Add a connection"}
+        </h3>
+      )}
+      <fieldset className={cn("flex flex-col gap-3", heading && "mt-3")}>
         <legend className="sr-only">How to connect Claude</legend>
         <WayCard
           name={name}

@@ -53,8 +53,16 @@ const STOPS = new Set(["stopped", "failed"]);
 /** Notices that say the turn the agent worked on is over: Claude Code restarted, or fctl cut it off. */
 const CUTS = new Set(["claude_restarted", "turn_cut_off"]);
 
-/** Whether an item is the agent at work or speaking, which starts a turn of its own after one ended. */
-const agentWork = (it: Item) => it.kind === "prose" || it.kind === "tool" || it.kind === "thinking";
+/**
+ * Whether an item is the agent at work or speaking, which starts a turn of its own after one ended:
+ * its Claude Code saying Claude refused its connection, or that it can't sign in, too.
+ */
+const agentWork = (it: Item) =>
+  it.kind === "prose" ||
+  it.kind === "tool" ||
+  it.kind === "thinking" ||
+  it.kind === "refused" ||
+  it.kind === "sign_in";
 
 /** How an item ends the turn it is in, if it does. */
 function endOf(it: Item): TurnEnd | undefined {
@@ -320,7 +328,20 @@ export function turnMarkdown(
           .join("\n"),
       );
   }
-  for (const p of turn.body) if (p.kind === "item" && p.item.kind === "prose") out.push(p.item.text.trim());
+  for (const p of turn.body) {
+    if (p.kind !== "item") continue;
+    const it = p.item;
+    if (it.kind === "prose") out.push(it.text.trim());
+    // What Claude Code said of a connection Claude refused, or a sign-in it can't run.
+    else if (it.kind === "refused" || it.kind === "sign_in")
+      out.push(
+        it.text
+          .trim()
+          .split("\n")
+          .map((l) => `> ${l}`.trimEnd())
+          .join("\n"),
+      );
+  }
   const end = turn.end;
   const how =
     end?.kind === "result"

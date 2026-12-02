@@ -543,6 +543,112 @@ describe("TranscriptBuilder", () => {
     expect(b.add([e])).toHaveLength(1);
   });
 
+  describe("a Claude connection Claude refused", () => {
+    /** Claude Code's message of a refused credential, as 2.1.334 sends it. */
+    const refused = (text = "Failed to authenticate. API Error: 401 OAuth access token is invalid.") =>
+      claude({
+        type: "assistant",
+        message: {
+          id: `r${seq}`,
+          model: "<synthetic>",
+          role: "assistant",
+          content: [{ type: "text", text }],
+        },
+        parent_tool_use_id: null,
+        error: "authentication_failed",
+        is_api_error_message: true,
+        ...(text.startsWith("Not logged in") ? { api_error: "no_credential" } : {}),
+      });
+    const result = (text: string) =>
+      claude({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        duration_ms: 2000,
+        num_turns: 1,
+        result: text,
+      });
+    const kinds = (items: Item[]) => items.map((it) => it.kind);
+
+    it("says what Claude Code said as a refusal, not as the agent's words", () => {
+      const b = new TranscriptBuilder();
+      const items = b.add([refused(), result("Failed to authenticate.")]);
+      expect(kinds(items)).toEqual(["refused", "turn"]);
+      expect(items[0]).toMatchObject({
+        kind: "refused",
+        why: "refused",
+        text: "Failed to authenticate. API Error: 401 OAuth access token is invalid.",
+      });
+      expect(items[0]).not.toHaveProperty("settled");
+      const signedOut = new TranscriptBuilder().add([refused("Not logged in · Please run /login")]);
+      expect(signedOut[0]).toMatchObject({ kind: "refused", why: "signed_out" });
+    });
+
+    it("settles the last refusal once Claude refuses again, answers, or the session starts again", () => {
+      const b = new TranscriptBuilder();
+      b.add([refused(), result("Failed")]);
+      let items = b.add([ev("user_message", { text: "try to resume", source: "web" }), refused()]);
+      expect(items[0]).toMatchObject({ kind: "refused", settled: "again" });
+      expect(items[3]).toMatchObject({ kind: "refused" });
+      expect(items[3]).not.toHaveProperty("settled");
+      // Moved to another connection: it starts again, and what Claude says then is new.
+      items = b.add([ev("status", { status: "queued", reason: "Continuing on Ada's Claude subscription" })]);
+      expect(items[3]).toMatchObject({ settled: "restarted" });
+
+      const c = new TranscriptBuilder();
+      c.add([refused()]);
+      items = c.add([assistant("m-ok", [{ type: "text", text: "Here's the fix." }])]);
+      expect(items[0]).toMatchObject({ settled: "answered" });
+      expect(kinds(items)).toEqual(["refused", "prose"]);
+    });
+
+    it("leaves a refusal standing when only a subagent answers", () => {
+      const b = new TranscriptBuilder();
+      b.add([...delegate("t-sub")]);
+      const items = b.add([
+        refused(),
+        assistant("m-sub", [{ type: "text", text: "Counted 12 lines." }], "t-sub"),
+      ]);
+      const refusal = items.find((it) => it.kind === "refused");
+      expect(refusal).toBeDefined();
+      expect(refusal).not.toHaveProperty("settled");
+    });
+
+    it("leaves a settled refusal as it was", () => {
+      const b = new TranscriptBuilder();
+      const first = b.add([refused(), assistant("m-ok", [{ type: "text", text: "Done." }])])[0];
+      const later = b.add([ev("status", { status: "queued" }), refused()]);
+      expect(later[0]).toBe(first);
+      expect(first).toMatchObject({ settled: "answered" });
+    });
+
+    it("says when Claude Code can't run a sign-in command typed into the session", () => {
+      const b = new TranscriptBuilder();
+      const items = b.add([
+        refused("Not logged in · Please run /login"),
+        ev("user_message", { text: "/login", source: "web" }),
+        claude({
+          type: "assistant",
+          message: {
+            id: "m-login",
+            model: "<synthetic>",
+            role: "assistant",
+            content: [{ type: "text", text: "/login isn't available in this environment." }],
+          },
+          parent_tool_use_id: null,
+          local_command_outcome: { kind: "unavailable_headless" },
+        }),
+      ]);
+      expect(kinds(items)).toEqual(["refused", "user", "sign_in"]);
+      expect(items[2]).toMatchObject({
+        command: "/login",
+        text: "/login isn't available in this environment.",
+      });
+      // Claude Code's answer to a command is no answer from Claude: the refusal stands.
+      expect(items[0]).not.toHaveProperty("settled");
+    });
+  });
+
   it("turns rejected rate limits into items with millisecond reset times", () => {
     const b = new TranscriptBuilder();
     const items = b.add([

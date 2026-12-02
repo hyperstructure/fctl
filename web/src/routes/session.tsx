@@ -35,6 +35,12 @@ import { useAutopilot } from "@/components/project/autopilot";
 import { ReviewFacts, ReviewFooter, useSessionReview } from "@/components/review";
 import { AutopilotLink, AutopilotStarter } from "@/components/session/autopilot";
 import { Changes } from "@/components/session/changes";
+import {
+  ConnectClaudeDialog,
+  type RefusalActions,
+  RefusalContext,
+  RefusedLine,
+} from "@/components/session/claude-refused";
 import { Composer } from "@/components/session/composer";
 import { DiffDialog, type DiffGroup, type DiffTarget } from "@/components/session/diff-dialog";
 import { FindBar, findShortcut, Reveal, useFind } from "@/components/session/find";
@@ -104,6 +110,7 @@ import type * as G from "@/gen";
 import { api } from "@/lib/api";
 import { setPageTitle } from "@/lib/attention";
 import { handoffHere } from "@/lib/autopilot";
+import { fixOf } from "@/lib/claude-refused";
 import { cn } from "@/lib/cn";
 import { followUpHint } from "@/lib/follow-ups";
 import { ago, duration, num, stamp, when } from "@/lib/format";
@@ -124,14 +131,14 @@ import {
   prTitle,
   pullRequests,
 } from "@/lib/pulls";
-import { keys, queryClient, useMe, useProject } from "@/lib/queries";
+import { keys, patchSession, queryClient, useMe, useProject } from "@/lib/queries";
 import { claudeAppLink, remoteControlUrl, remoteControlUser } from "@/lib/remote-control";
 import { parts } from "@/lib/runs";
 import { ariaShortcut, useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type DiskShort, diskOf, diskText, type Stall, stallText, useStall } from "@/lib/stall";
 import { besidePill, type StatusNote, statusNotes, suspendedTitle, waitsForYou } from "@/lib/status";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
-import { takeOverOf } from "@/lib/subscription";
+import { connectionOf, takeOverOf } from "@/lib/subscription";
 import type { Item } from "@/lib/transcript";
 import { factsOf, type Turn, type TurnFacts, turnOfSeq, turnSeq, turnsOf, turnTitle } from "@/lib/turns";
 import { cameAfter, newestSeq } from "@/lib/unseen";
@@ -175,6 +182,8 @@ export function SessionPage() {
   const [details, setDetails] = useState(false);
   const [share, setShare] = useState(false);
   const [moving, setMoving] = useState(false);
+  // Connecting Claude over the page, after Claude refused the session's connection.
+  const [connecting, setConnecting] = useState(false);
   // The diffs shown over the page, at the file opened in Changes (or the first, with c).
   const [diffAt, setDiffAt] = useState<DiffTarget>();
   // Only the conversation: the agent's work and the milestones left out.
@@ -192,6 +201,7 @@ export function SessionPage() {
     setOverlaysOf(id);
     setDetails(false);
     setShare(false);
+    setConnecting(false);
     setDiffAt(undefined);
     setQuiet(false);
     setLandTurn(undefined);
@@ -258,6 +268,23 @@ export function SessionPage() {
   const resume = useMutation({
     mutationFn: (b?: { prompt?: string; attachments?: G.AttachmentId[] }) =>
       api.resume(id, b?.prompt, b?.attachments),
+  });
+  // Claude refusing the connection the session runs on, while nothing settled it.
+  const refusal = useMemo(() => {
+    const it = s.items.findLast((x) => x.kind === "refused");
+    return it?.kind === "refused" && !it.settled ? it : undefined;
+  }, [s.items]);
+  // Going on with the session on the connection that works: taking it over, or resuming it.
+  const carryOn = useMutation({
+    mutationFn: (how: "continue" | "resume") => (how === "resume" ? api.resume(id) : api.takeOver(id)),
+    onSuccess: (updated, how) => {
+      patchSession(queryClient, updated);
+      setConnecting(false);
+      toast(
+        how === "resume" ? "Resuming on your Claude connection" : "It continues on your Claude connection",
+      );
+    },
+    onError: (e) => toast(e.message, "error"),
   });
   const stop = useMutation({
     mutationFn: () => api.stop(id),
@@ -364,7 +391,7 @@ export function SessionPage() {
   const newSince = useNewSince(s.items, atBottom);
   // Once the agent hands the turn over while the reader watches, the message box asks for a reply.
   const handedOver = s.session
-    ? !s.session.review && !s.session.question && waitsForYou(s.session)
+    ? !s.session.review && !s.session.question && !refusal && waitsForYou(s.session)
     : undefined;
   const invite = useJustNow(handedOver, id);
   const questionFloats = useQuestionFloats();
@@ -387,15 +414,26 @@ export function SessionPage() {
   const claudeUrl = session && remoteControlUrl(session.remote_control, session.created_by, me?.user.id);
   const role = s.role ?? session?.role;
   const isOwner = role === "owner";
-  // Whether you may move it to your Claude subscription now.
-  const takeOver = takeOverOf(session, role, me, {
-    // Only the session's own request says which of your connections it runs on.
-    mine: initial.data?.claude_connection,
+  // Which of your connections it runs on: only the session's own request says.
+  const connections = {
+    mine: connectionOf(initial.data),
     chosen: workspace?.id ? workspaceIndex.get(workspace.id)?.claude : undefined,
-  });
+  };
+  // Whether you may move it to your Claude subscription now.
+  const takeOver = takeOverOf(session, role, me, connections);
   // Once it can no longer be taken over (it runs again), an open dialog goes for good, rather
   // than open by itself the next time it pauses.
   if (moving && !takeOver) setMoving(false);
+  // What the reader can do about a connection Claude refused: connect Claude, then go on with the
+  // session on it (components/session/claude-refused.tsx).
+  const fix = session ? fixOf(session, role, me, connections, refusal?.ts) : undefined;
+  const refusalActions: RefusalActions | undefined = fix && {
+    fix,
+    connect: () => setConnecting(true),
+    carryOn: () => fix.carryOn && carryOn.mutate(fix.carryOn),
+    carrying: carryOn.isPending,
+    refused: !!refusal,
+  };
   // Beside the pill, which says its first word already: "Stopped · after being idle".
   const notes = session
     ? statusNotes(session, {
@@ -420,10 +458,12 @@ export function SessionPage() {
   });
   const live = !!status && BUSY.has(status) && !stall;
   // The agent ended its turn and waits for someone to write, who can.
+  // Not while Claude refuses its connection: a message would fail the same way.
   const yourTurn =
     !!session &&
     !session.review &&
     !session.question &&
+    !refusal &&
     waitsForYou(session) &&
     (role === "editor" || role === "owner");
   // With the find bar open, all of the transcript shows, for it to go to what it finds: asking for
@@ -831,43 +871,45 @@ export function SessionPage() {
             </div>
           ) : (
             <Reveal.Provider value={finder.reveal}>
-              <TurnTranscript
-                sessionId={id}
-                items={s.items}
-                live={s.live}
-                status={status}
-                stall={stall}
-                disk={disk}
-                canManage={isOwner}
-                startedBy={session.created_by}
-                me={me?.user.id}
-                projectSlug={session.project_slug}
-                onLoadOlder={() => void store.loadOlder()}
-                hasMoreBefore={s.hasMoreBefore}
-                loadingOlder={s.loadingOlder}
-                olderFailed={s.olderFailed}
-                cover={
-                  <Cover
-                    session={session}
-                    workspace={workspace}
-                    glance={
-                      <Glance
-                        session={session}
-                        turns={turns}
-                        facts={facts}
-                        live={!!status && BUSY.has(status)}
-                        hasMoreBefore={s.hasMoreBefore}
-                        onGo={go}
-                      />
-                    }
-                  />
-                }
-                quiet={quietNow}
-                newFrom={away.from}
-                diffGroups={diffGroups}
-                onDiff={setDiffAt}
-                tasks={s.tasks}
-              />
+              <RefusalContext value={refusalActions}>
+                <TurnTranscript
+                  sessionId={id}
+                  items={s.items}
+                  live={s.live}
+                  status={status}
+                  stall={stall}
+                  disk={disk}
+                  canManage={isOwner}
+                  startedBy={session.created_by}
+                  me={me?.user.id}
+                  projectSlug={session.project_slug}
+                  onLoadOlder={() => void store.loadOlder()}
+                  hasMoreBefore={s.hasMoreBefore}
+                  loadingOlder={s.loadingOlder}
+                  olderFailed={s.olderFailed}
+                  cover={
+                    <Cover
+                      session={session}
+                      workspace={workspace}
+                      glance={
+                        <Glance
+                          session={session}
+                          turns={turns}
+                          facts={facts}
+                          live={!!status && BUSY.has(status)}
+                          hasMoreBefore={s.hasMoreBefore}
+                          onGo={go}
+                        />
+                      }
+                    />
+                  }
+                  quiet={quietNow}
+                  newFrom={away.from}
+                  diffGroups={diffGroups}
+                  onDiff={setDiffAt}
+                  tasks={s.tasks}
+                />
+              </RefusalContext>
             </Reveal.Provider>
           )}
           {/* Also while the transcript loads: the question is known with the session. */}
@@ -934,6 +976,8 @@ export function SessionPage() {
                     limitOf={takeOver?.whose}
                     movedOn={movedOn}
                     suspended={!!s.sandboxSuspended}
+                    refused={refusal && refusalActions ? <RefusedLine actions={refusalActions} /> : undefined}
+                    onConnectClaude={fix?.canAct ? () => setConnecting(true) : undefined}
                     choices={
                       isOwner && session ? (
                         <SessionChoices session={session} perTurnEffort={s.perTurnEffort} />
@@ -1029,6 +1073,14 @@ export function SessionPage() {
           takeOver={takeOver}
           open={moving}
           onClose={() => setMoving(false)}
+        />
+      )}
+      {me && refusalActions && (
+        <ConnectClaudeDialog
+          open={connecting}
+          onClose={() => setConnecting(false)}
+          me={me}
+          actions={refusalActions}
         />
       )}
     </div>

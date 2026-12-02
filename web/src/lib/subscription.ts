@@ -21,14 +21,15 @@ export interface TakeOver {
  * those itself once taken over); it waits or rests; and it runs on someone else's subscription,
  * or on another of your connections than the one you chose for its workspace, which taking it
  * over moves it to. `mine`: the connection it runs on when it's yours (`Session.claude_connection`,
- * which only the session's own request has); `chosen`: the one you chose for its workspace
+ * which only the session's own request has), `null` once that request names none of yours (the
+ * one it ran on was removed), unknown without it; `chosen`: the one you chose for its workspace
  * (`Workspace.claude`).
  */
 export function takeOverOf(
   session: G.Session | undefined,
   role: G.SessionRole | undefined,
   me: Pick<G.Me, "user" | "claude"> | null | undefined,
-  connections: { mine?: string; chosen?: string } = {},
+  connections: { mine?: string | null; chosen?: string } = {},
 ): TakeOver | undefined {
   if (!session || !me || (role !== "editor" && role !== "owner")) return undefined;
   if (session.review || session.autopilot?.role === "pilot" || !MOVES.has(session.status)) return undefined;
@@ -37,10 +38,24 @@ export function takeOverOf(
   const runsOn = session.claude ?? session.created_by;
   if (runsOn.id !== me.user.id) return { whose: runsOn.name, waits: session.status === "paused" };
   // Yours: only to move it to the connection its workspace's sessions use now, as the server
-  // picks it, when that's another one.
+  // picks it, when that's another one: one of two that work, or one that works where the session's
+  // stopped working (Claude refused it, or it was removed).
   const now = workspaceConnection(active, connections.chosen);
-  if (active.length < 2 || !now || !connections.mine || connections.mine === now) return undefined;
+  if (!now || connections.mine === undefined || connections.mine === now) return undefined;
   return { waits: session.status === "paused" };
+}
+
+/**
+ * Which of your connections a session runs on, from its own request (`GET /sessions/{id}`), for
+ * `takeOverOf`'s `mine`: its id; `null` when the session runs on no connection that still exists,
+ * as when the one it ran on was removed (the request names neither its connection nor whose it
+ * is, which come from the same row); unknown without the request, or when it runs on someone
+ * else's.
+ */
+export function connectionOf(own: G.Session | undefined): string | null | undefined {
+  if (!own) return undefined;
+  if (own.claude_connection) return own.claude_connection;
+  return own.claude ? undefined : null;
 }
 
 /**

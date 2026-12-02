@@ -184,7 +184,13 @@ continues half a minute after the reset; a message that also says
 `refused` answers as Claude Code does when Claude refuses its credential
 (`authentication_failed`: in as many sessions as the instance's
 `claude_refusals` says, fctl marks the connection ended, and Settings →
-Claude and the People tab show it),
+Claude and the People tab show it), and so does every message after it
+until the session starts again, as with a real token that expired: the
+session page says the connection most likely expired, and connecting
+another (a made-up `sk-ant-oat01-` token will do) and continuing the
+session on it starts fake-claude again (`not logged in` does the same as
+Claude Code without a credential, and `/login` answers that it isn't
+available, as Claude Code does in a session),
 `overage` reports paid usage (the session must pause), `warning`
 reports plan usage with Claude Code's warning that the weekly limit goes
 faster than the week passes (`allowed_warning`: the apps go by the share

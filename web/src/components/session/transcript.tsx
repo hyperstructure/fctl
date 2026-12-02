@@ -54,6 +54,7 @@ import { type DiskShort, diskText, type Stall, stallText } from "@/lib/stall";
 import { findingsBefore, type Item, type LiveTurn } from "@/lib/transcript";
 import { MessageFiles } from "./attachments";
 import { AutopilotAction, WakeCard } from "./autopilot";
+import { RefusedNotice, SignInNotice } from "./claude-refused";
 import { useRevealed } from "./find";
 import { FindingsMessage } from "./findings";
 import { FollowUpMessage, HeldFollowUp } from "./follow-up";
@@ -664,6 +665,10 @@ export const ItemView = memo(function ItemView({
           {item.resetsAt ? ` · resets ${clock(item.resetsAt)}` : ""}
         </Milestone>
       );
+    case "refused":
+      return <RefusedNotice item={item} />;
+    case "sign_in":
+      return <SignInNotice item={item} />;
   }
 });
 

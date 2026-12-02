@@ -84,7 +84,18 @@ export interface AssistantMessage extends ClaudeMessage {
     stop_reason?: string | null;
   };
   parent_tool_use_id: string | null;
+  /**
+   * For a message Claude Code made of an API error rather than one from Claude: its kind
+   * (`authentication_failed`, `rate_limit`, …), with `message.model` `<synthetic>`.
+   */
   error?: string;
+  /** For an error Claude Code made a message of: what it says of it (`no_credential`: it had no sign-in). */
+  api_error?: string;
+  /** The message is Claude Code's own, of an API error (`isApiErrorMessage` before 2.1.330). */
+  is_api_error_message?: boolean;
+  isApiErrorMessage?: boolean;
+  /** For what a slash command answered: how it went (`unavailable_headless`: not without a terminal). */
+  local_command_outcome?: { kind?: string };
 }
 
 export interface UserToolMessage extends ClaudeMessage {

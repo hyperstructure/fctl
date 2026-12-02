@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type * as G from "@/gen";
-import { takeOverOf, workspaceConnection } from "./subscription";
+import { connectionOf, takeOverOf, workspaceConnection } from "./subscription";
 
 const ada: G.UserRef = { id: "usr_ada", name: "Ada" };
 const bo: G.UserRef = { id: "usr_bo", name: "Bo" };
@@ -37,14 +37,34 @@ describe("takeOverOf", () => {
     ).toBeUndefined();
     // Which one it runs on is unknown: nothing to offer.
     expect(takeOverOf(session(), "owner", me(ada, two), { chosen: "cred_2" })).toBeUndefined();
-    // A single connection, or another that no longer works.
-    expect(takeOverOf(session(), "owner", me(ada), { mine: "cred_0", chosen: "cred_1" })).toBeUndefined();
+    // Its own request names none of yours: the one it ran on was removed, and it moves.
+    expect(takeOverOf(session(), "owner", me(ada), { mine: null })).toEqual({ waits: true });
+    // Another that no longer works, where its own stopped working: it moves to the one that works.
+    expect(takeOverOf(session(), "owner", me(ada), { mine: "cred_0", chosen: "cred_1" })).toEqual({
+      waits: true,
+    });
+    expect(
+      takeOverOf(session(), "owner", me(ada, [connection("cred_0", "invalid"), connection("cred_1")]), {
+        mine: "cred_0",
+      }),
+    ).toEqual({ waits: true });
+    // A single connection, the one it runs on, or another that no longer works.
+    expect(takeOverOf(session(), "owner", me(ada), { mine: "cred_1" })).toBeUndefined();
     expect(
       takeOverOf(session(), "owner", me(ada, [connection("cred_1"), connection("cred_2", "invalid")]), {
         mine: "cred_1",
         chosen: "cred_2",
       }),
     ).toBeUndefined();
+  });
+
+  it("reads which of your connections a session runs on from its own request", () => {
+    expect(connectionOf(undefined)).toBeUndefined();
+    expect(connectionOf(session({ claude: ada, claude_connection: "cred_1" }))).toBe("cred_1");
+    // Someone else's: which one is theirs to know.
+    expect(connectionOf(session({ claude: bo }))).toBeUndefined();
+    // Neither the connection nor whose it is: it runs on none that still exists.
+    expect(connectionOf(session())).toBeNull();
   });
 
   it("picks the workspace's connection as the server does", () => {

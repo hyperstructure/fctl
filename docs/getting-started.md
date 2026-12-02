@@ -130,6 +130,14 @@ and lacks:
   Settings → Claude says it needs reconnecting, until you sign in again or
   connect a long-lived token.
 
+When Claude refuses the connection a session runs on (a login it ended, a
+token that ran out or was revoked), the session's page says so, in place of
+Claude Code's "Failed to authenticate" or "Not logged in": connect Claude
+again there, then continue the session on the new connection, where Claude
+picks up the same conversation. Messages alone fail the same way, since they
+keep a session on the connection it runs on, and Claude Code's `/login`
+doesn't work in a session.
+
 A long-lived token can also stay **on your runners**, never given to fctl.
 On each of your runners ([step 5](#5-bring-a-machine-online)), make a token
 and keep it there:
