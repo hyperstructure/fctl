@@ -2219,21 +2219,18 @@ async fn doctor() -> Result<()> {
     // fresh sandbox says, which boots a VM.
     let host = fctl_domain::reach::host_of(TARGET);
     if let Some(d) = driver
+        && slowly("asking the driver whether it is still ready", d.probe())
+            .await
+            .available
         && let Some(found) = slowly(
             &format!(
                 "starting a fresh sandbox to see whether sandboxes reach {host}: it has {} seconds",
                 (fctl_host::driver::COMMAND_TIMEOUT + network::REACH_WITHIN).as_secs()
             ),
-            async {
-                if !d.probe().await.available {
-                    return None;
-                }
-                d.fresh_reaches(
-                    fctl_host::agentbin::linux_agent_here(&cfg).as_deref(),
-                    &cfg.own_images(),
-                )
-                .await
-            },
+            d.fresh_reaches(
+                fctl_host::agentbin::linux_agent_here(&cfg).as_deref(),
+                &cfg.own_images(),
+            ),
         )
         .await
     {
