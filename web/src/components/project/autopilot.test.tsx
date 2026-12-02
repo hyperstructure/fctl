@@ -359,7 +359,53 @@ describe("a project's Autopilot tab", () => {
     expect(toast).toHaveBeenCalledWith("Sent shop#41 the file: it hears now");
   });
 
-  it("offers no files for an ask about no session", async () => {
+  it("takes files for an ask about no session, for its session that asked", async () => {
+    const asked = on({
+      asks: [
+        {
+          id: "apa_4",
+          kind: "question",
+          text: "Which logo goes on the receipts?",
+          options: ["The dark one"],
+          session: { id: "ses_40", number: 40, title: "Shop autopilot" },
+          status: "open",
+          created_at: Date.now(),
+        },
+      ],
+    });
+    autopilot.mockResolvedValue(asked);
+    answer.mockResolvedValue(on());
+    const file: G.Attachment = { id: "att_2", name: "logo.svg", media_type: "image/svg+xml", size: 900 };
+    upload.mockReturnValue({ promise: Promise.resolve(file), abort: vi.fn() });
+    queryClient.setQueryData(keys.autopilot("prj_1"), asked);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    expect(page.textContent).toContain(
+      "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach.",
+    );
+    const input = page.querySelector<HTMLInputElement>("input[type=file]");
+    expect(input).toBeTruthy();
+    await act(async () => {
+      if (!input) return;
+      Object.defineProperty(input, "files", {
+        value: [new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" })],
+        configurable: true,
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    expect(upload).toHaveBeenCalledWith(
+      { session: "ses_40" },
+      expect.any(File),
+      "logo.svg",
+      expect.any(Function),
+    );
+    await click("The dark one");
+    expect(answer).toHaveBeenCalledWith("prj_1", "apa_4", { answer: "The dark one", attachments: ["att_2"] });
+    expect(toast).toHaveBeenCalledWith("Answered, with the file: it hears now");
+  });
+
+  it("offers no files for an ask whose session is gone", async () => {
     const asked = on({
       asks: [
         {

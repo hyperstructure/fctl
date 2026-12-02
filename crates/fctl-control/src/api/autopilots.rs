@@ -1939,7 +1939,9 @@ pub async fn remove_note(ctx: &mut Ctx, id: &str, note: &str) -> AppResult<Respo
 /// autopilot hears only that it's set. Files attached to the answer go to
 /// the session the question is about, in a message from the caller with
 /// the answer as its text, before the answer is theirs: when they can't,
-/// the ask stays open.
+/// the ask stays open. For a question about no session, the autopilot's
+/// own session that asked keeps them, without a message: it hears of them
+/// with the answer, and downloads them from there.
 pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> AppResult<Response> {
     let body: AnswerAutopilotAskRequest = http::body(req).await?;
     let l = load(ctx, id).await?;
@@ -1998,8 +2000,9 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
     // The files go first, so that an ask stays open unless they went: the
     // session may have taken the message even where delivering it failed
     // (in waking the session), which an ask opened again would hide. The
-    // same answer sent again goes once.
-    if let Some(f) = &sending {
+    // same answer sent again goes once. Those kept in its own session went
+    // as they were claimed.
+    if let Some(f) = sending.as_ref().filter(|f| f.message) {
         f.deliver(ctx, ask, &me).await?;
     }
     let sent = sending
@@ -2021,11 +2024,11 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
         ],
     )?;
     let taken = || match &sending {
-        Some(f) => conflict(&format!(
+        Some(f) if f.message => conflict(&format!(
             "Someone answered it meanwhile, or it was taken back: your message went to {} all the same.",
             f.reference
         )),
-        None => conflict("Someone answered it already, or it was taken back."),
+        _ => conflict("Someone answered it already, or it was taken back."),
     };
     let line = match (secret, &answer, &sending) {
         // The secret goes in with the claim, in one transaction.
@@ -2038,6 +2041,10 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
         }
         (None, text, sending) => {
             if claim.run().await? == 0 {
+                // Files it would have kept go back to being unsent uploads.
+                if let Some(f) = sending.as_ref().filter(|f| !f.message) {
+                    f.give_back(ctx).await;
+                }
                 return Err(taken());
             }
             match (text, sending) {
@@ -2046,14 +2053,19 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
                         1 => "a file".to_owned(),
                         n => format!("{n} files"),
                     };
+                    // "sent shop#41 2 files"; to it, "sent it 2 files".
+                    let to = if f.message {
+                        f.reference.as_str()
+                    } else {
+                        "it"
+                    };
                     match text {
                         Some(text) => format!(
-                            "{} answered “{}”, and sent {} {what}",
+                            "{} answered “{}”, and sent {to} {what}",
                             ap::WHO,
                             short(text),
-                            f.reference
                         ),
-                        None => format!("{} sent {} {what}", ap::WHO, f.reference),
+                        None => format!("{} sent {to} {what}", ap::WHO),
                     }
                 }
                 (text, None) => format!(
@@ -2087,7 +2099,8 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
     get(ctx, id).await
 }
 
-/// Files an answer sends to the session its question is about.
+/// Files an answer sends to the session its question is about, or, for a
+/// question about none, hands the autopilot's own session that asked.
 struct Sending {
     session: String,
     project_id: String,
@@ -2095,6 +2108,10 @@ struct Sending {
     reference: String,
     text: String,
     attachments: Vec<fctl_proto::event::Attachment>,
+    /// They go in a message from the caller, to the session the question
+    /// is about; else its own session keeps them, claimed for it, and the
+    /// autopilot hears of them with the answer.
+    message: bool,
 }
 
 impl Sending {
@@ -2123,32 +2140,73 @@ impl Sending {
         .await?;
         Ok(())
     }
+
+    /// Hands files its own session kept back as unsent uploads, as the
+    /// answer they came with didn't count: best effort, as they go a day
+    /// later all the same.
+    async fn give_back(&self, ctx: &Ctx) {
+        let ids: Vec<fctl_proto::AttachmentId> =
+            self.attachments.iter().map(|a| a.id.clone()).collect();
+        if let Err(e) = crate::internal::unclaim_files(
+            &ctx.env,
+            &self.project_id,
+            &SessionId(self.session.clone()),
+            &ids,
+        )
+        .await
+        {
+            worker::console_error!(
+                "giving back the files of an answer in {}: {}",
+                self.reference,
+                e.0.message
+            );
+        }
+    }
 }
 
-/// The files `files` the caller attached to their answer to `ask`, for the
-/// session it is about, which they must be able to message: claimed for
-/// it, with the message's text.
+/// The files `files` the caller attached to their answer to `ask`: for the
+/// session it is about, which they must be able to message, claimed for it,
+/// with the message's text; for a question about none, claimed for the
+/// autopilot's own session that asked, whatever it does now, as no message
+/// goes.
 async fn files_for(
     ctx: &Ctx,
     ask: &engine::AskRow,
     answer: Option<&str>,
     files: &[fctl_proto::AttachmentId],
 ) -> AppResult<Sending> {
-    let about = ask.about().ok_or_else(|| {
-        validation(
-            "attachments",
-            "It asks about no session, so the files have nowhere to go: answer in words, or send them to a session yourself.",
-        )
-    })?;
-    let reference = format!("{}#{}", about.project_slug, about.number);
-    let target = access::session(ctx, &about.id.0).await?;
+    let (id, reference, message) = match ask.about() {
+        Some(about) => (
+            about.id.0.clone(),
+            format!("{}#{}", about.project_slug, about.number),
+            true,
+        ),
+        None => match (ask.asked_about.as_deref(), &ask.session_id, ask.kept_in()) {
+            (None, Some(id), Some(reference)) => (id.clone(), reference, false),
+            (Some(_), ..) => {
+                return Err(validation(
+                    "attachments",
+                    "The session it asks about is gone, so the files have nowhere to go: answer in words.",
+                ));
+            }
+            _ => {
+                return Err(validation(
+                    "attachments",
+                    "The session that asked is gone, so the files have nowhere to go: answer in words, or send them to a session yourself.",
+                ));
+            }
+        },
+    };
+    let target = access::session(ctx, &id).await?;
     target.require_editor()?;
-    crate::api::sessions::refuse_review(&target.row)?;
-    let status = target.row.status();
-    if !status.accepts_messages() && !status.resumes_for_messages() {
-        return Err(conflict(&format!(
-            "{reference} failed: resume it, then answer with the files."
-        )));
+    if message {
+        crate::api::sessions::refuse_review(&target.row)?;
+        let status = target.row.status();
+        if !status.accepts_messages() && !status.resumes_for_messages() {
+            return Err(conflict(&format!(
+                "{reference} failed: resume it, then answer with the files."
+            )));
+        }
     }
     let text = fctl_domain::validate::message_with_files(
         "answer",
@@ -2170,6 +2228,7 @@ async fn files_for(
         reference,
         text,
         attachments,
+        message,
     })
 }
 

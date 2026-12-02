@@ -33,7 +33,7 @@ secret?: AskedSecret,
 /**
  * The session it asks about, for a question: people open it from the
  * ask, and files they attach to their answer go to it. Control planes
- * before it leave it out.
+ * before it leave it out. Without it, files go to `session`.
  */
 about?: AskedSession, status: AutopilotAskStatus, 
 /**
@@ -44,7 +44,8 @@ about?: AskedSession, status: AutopilotAskStatus,
 answer?: string, 
 /**
  * The files the answer sent to the session it asks about (`about`), in
- * a message from whoever answered.
+ * a message from whoever answered; for a question about none, those
+ * its session that asked (`session`) keeps.
  */
 files?: Array<Attachment>, 
 /**

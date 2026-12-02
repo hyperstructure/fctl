@@ -1658,10 +1658,12 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   // What is on its way: the option clicked, or what was typed.
   const [sending, setSending] = useState<{ value: string }>();
   const [declining, setDeclining] = useState(false);
-  // Files go to the session it asks about, with the answer.
+  // Files go with the answer: to the session it asks about, in a message from you, or else to its
+  // own session that asked, which keeps them for it.
   const about = ask.about;
-  const files = useAttachments(about ? { session: about.id } : undefined);
-  const drop = useCardDrop(files.add, !!about);
+  const to = about ?? ask.session;
+  const files = useAttachments(to ? { session: to.id } : undefined);
+  const drop = useCardDrop(files.add, !!to);
   const send = async (value: string) => {
     const answer = value.trim();
     if (sending || (!answer && !files.drafts.length)) return;
@@ -1678,10 +1680,13 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
       });
       for (const url of Object.values(taken.files.previews)) URL.revokeObjectURL(url);
       patched(x);
+      const these = attachments.length === 1 ? "the file" : `the ${attachments.length} files`;
       toast(
-        attachments.length && about
-          ? `Sent ${aboutRef(about)} ${attachments.length === 1 ? "the file" : `the ${attachments.length} files`}: it hears now`
-          : "Answered: it hears now",
+        !attachments.length
+          ? "Answered: it hears now"
+          : about
+            ? `Sent ${aboutRef(about)} ${these}: it hears now`
+            : `Answered, with ${these}: it hears now`,
       );
     } catch (e) {
       restore?.();
@@ -1738,14 +1743,14 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
             }
           }}
           onPaste={(e) => {
-            if (!about) return;
+            if (!to) return;
             const pasted = filesFromPaste(e.clipboardData);
             if (!pasted.length) return;
             e.preventDefault();
             files.add(pasted, { pasted: true });
           }}
         />
-        {about && <AttachButton field onFiles={files.add} disabled={!!sending} />}
+        {to && <AttachButton field onFiles={files.add} disabled={!!sending} />}
         <Button
           type="submit"
           size="field"
@@ -1760,7 +1765,9 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         <span>
           {about
             ? `It goes on with what it can meanwhile. Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
-            : "It goes on with what it can meanwhile, and hears your answer at once."}
+            : to
+              ? "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach."
+              : "It goes on with what it can meanwhile, and hears your answer at once."}
         </span>
         <button
           type="button"
@@ -1771,7 +1778,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         </button>
       </div>
       <DeclineDialog a={a} ask={ask} open={declining} onClose={() => setDeclining(false)} />
-      {about && <DropHint show={drop.over} />}
+      {to && <DropHint show={drop.over} />}
     </div>
   );
 }

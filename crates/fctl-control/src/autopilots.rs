@@ -1652,6 +1652,12 @@ pub struct AskRow {
     #[serde(deserialize_with = "opt_int", default)]
     pub session_number: Option<i64>,
     pub session_title: Option<String>,
+    /// The project of the session that asked, while it is there.
+    #[serde(default)]
+    pub session_project_slug: Option<String>,
+    /// The session a question is about, as it asked, there or not.
+    #[serde(default)]
+    pub asked_about: Option<String>,
     /// The session a question is about, while it is there.
     pub about_id: Option<String>,
     pub about_project_id: Option<String>,
@@ -1659,7 +1665,8 @@ pub struct AskRow {
     #[serde(deserialize_with = "opt_int", default)]
     pub about_number: Option<i64>,
     pub about_title: Option<String>,
-    /// The files its answer sent to that session, as JSON.
+    /// The files its answer sent to that session, or kept in the session
+    /// that asked for a question about none ([`AskRow::kept_in`]), as JSON.
     pub files: Option<String>,
     #[serde(deserialize_with = "int")]
     pub created_at: i64,
@@ -1668,12 +1675,14 @@ pub struct AskRow {
 pub const ASK_SELECT: &str = "SELECT k.id, k.kind, k.text, k.detail, k.options, k.secret_name, k.secret_project_id, \
     sp.slug AS secret_project_slug, k.status, k.answer, k.answered_by, au.name AS answered_by_name, \
     au.avatar_url AS answered_by_avatar, k.answered_at, k.seen_at, k.session_id, ks.number AS session_number, \
-    ks.title AS session_title, xs.id AS about_id, xs.project_id AS about_project_id, xp.slug AS about_project_slug, \
+    ks.title AS session_title, ksp.slug AS session_project_slug, k.about_id AS asked_about, xs.id AS about_id, \
+    xs.project_id AS about_project_id, xp.slug AS about_project_slug, \
     xs.number AS about_number, xs.title AS about_title, k.files, k.created_at \
     FROM autopilot_asks k \
     LEFT JOIN projects sp ON sp.id = k.secret_project_id \
     LEFT JOIN users au ON au.id = k.answered_by \
     LEFT JOIN sessions ks ON ks.id = k.session_id \
+    LEFT JOIN projects ksp ON ksp.id = ks.project_id \
     LEFT JOIN sessions xs ON xs.id = k.about_id \
     LEFT JOIN projects xp ON xp.id = xs.project_id";
 
@@ -1699,7 +1708,27 @@ impl AskRow {
         }
     }
 
-    /// The files its answer sent to the session it is about.
+    /// Where the files of an answer to a question about no session go:
+    /// the autopilot's own session that asked, while it is there, which
+    /// keeps them for it to download (`fctl files get`), as
+    /// `project#number`. `None` for a question about a session, whose
+    /// files go to that one in a message.
+    pub fn kept_in(&self) -> Option<String> {
+        if self.asked_about.is_some() {
+            return None;
+        }
+        match (
+            &self.session_id,
+            &self.session_project_slug,
+            self.session_number,
+        ) {
+            (Some(_), Some(slug), Some(number)) => Some(format!("{slug}#{number}")),
+            _ => None,
+        }
+    }
+
+    /// The files its answer sent to the session it is about, or kept in
+    /// the one that asked ([`AskRow::kept_in`]).
     pub fn files(&self) -> Vec<fctl_proto::event::Attachment> {
         self.files
             .as_deref()
@@ -2315,6 +2344,7 @@ pub fn ask_view<'a>(a: &'a AskRow, options: &'a [String]) -> ap::AskView<'a> {
             .about()
             .map(|x| format!("{}#{}", x.project_slug, x.number)),
         files: a.files().into_iter().map(|f| f.name).collect(),
+        kept_in: a.kept_in(),
     }
 }
 
@@ -4404,6 +4434,49 @@ mod tests {
         assert_eq!(view.about.as_deref(), Some("web#41"));
         assert_eq!(view.files, ["hotdog.3mf"]);
         assert_eq!(view.answer, None);
+        // Its files went to that session: none are kept in the one that asked.
+        assert_eq!(view.kept_in, None);
+        Ok(())
+    }
+
+    /// The files of an answer to a question about no session are kept in
+    /// its own session that asked, which it hears of; a question whose
+    /// session is gone keeps none there.
+    #[wasm_bindgen_test]
+    async fn an_answer_about_no_session_keeps_its_files_where_it_was_asked() -> AppResult<()> {
+        let db = testing::database();
+        autopilot(&db).await?;
+        let own = crew(&db, 40, "idle", NOW).await?;
+        let files =
+            r#"[{"id":"att_1","name":"receipt-logo.svg","media_type":"image/svg+xml","size":5}]"#;
+        for (id, about) in [("apa_1", None), ("apa_2", Some("ses_gone"))] {
+            q(
+                &db,
+                "INSERT INTO autopilot_asks (id, project_id, kind, text, status, answered_by, answered_at, session_id, \
+                 about_id, files, created_at) VALUES (?1, 'prj_web', 'question', 'Which logo goes on the receipts?', \
+                 'answered', 'usr_ada', ?2, ?3, ?4, ?5, ?2)",
+                &[s(id), n(NOW), s(&own), os(about), s(files)],
+            )?
+            .run()
+            .await?;
+        }
+        async fn read(db: &D1Database, id: &str) -> AppResult<AskRow> {
+            let ask: Option<AskRow> = q(db, &format!("{ASK_SELECT} WHERE k.id = ?"), &[s(id)])?
+                .first()
+                .await?;
+            ask.ok_or_else(|| internal("no ask"))
+        }
+        let ask = read(&db, "apa_1").await?;
+        assert_eq!(ask.about().map(|a| a.number), None);
+        assert_eq!(ask.kept_in().as_deref(), Some("web#40"));
+        let options = ask.options();
+        let view = ask_view(&ask, &options);
+        assert_eq!(view.kept_in.as_deref(), Some("web#40"));
+        assert_eq!(view.files, ["receipt-logo.svg"]);
+        // About a session that is gone: its files went there, not here.
+        let gone = read(&db, "apa_2").await?;
+        assert_eq!(gone.about().map(|a| a.number), None);
+        assert_eq!(gone.kept_in(), None);
         Ok(())
     }
 

@@ -23,6 +23,7 @@ project?: string,
  * The session a question is about (its id), in the autopilot's
  * projects: one it started that needs files only people have, say.
  * People open it from the ask, and the files they attach to their
- * answer go to it.
+ * answer go to it. Absent, the autopilot's session that asks keeps
+ * them.
  */
 about?: SessionId, };

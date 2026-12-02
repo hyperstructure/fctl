@@ -168,7 +168,8 @@ pub enum AutopilotCmd {
         all: bool,
     },
     /// Answer what it asked. Files you attach go to the session it asks
-    /// about, in a message from you with your answer.
+    /// about, in a message from you with your answer; for a question about
+    /// none, its own session that asked keeps them for it.
     #[command(after_help = "Examples:
   fctl autopilot answer apa_… \"Stripe\"
   fctl autopilot answer apa_… --attach hotdog.3mf --attach hotdog-v2.3mf \"The v2 one is newer\"")]
@@ -177,7 +178,8 @@ pub enum AutopilotCmd {
         ask: String,
         /// The answer (or pipe it in); it may be left out with --attach.
         answer: Vec<String>,
-        /// A file for the session it asks about (repeatable, up to 10).
+        /// A file for the session it asks about, or for it (repeatable, up
+        /// to 10).
         #[arg(short, long = "attach", value_name = "FILE")]
         attach: Vec<PathBuf>,
     },
@@ -270,7 +272,7 @@ pub enum AutopilotCmd {
         /// The session the question is about (ses_… or project#number), in
         /// your projects: one that needs files only people have, say.
         /// People open it from the ask, and the files they attach to their
-        /// answer go to it.
+        /// answer go to it; without it, your session that asked keeps them.
         #[arg(long, value_name = "SESSION", conflicts_with = "secret")]
         session: Option<String>,
     },
@@ -569,7 +571,8 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 )?,
                 false => answer.join(" ").trim().to_owned(),
             };
-            // Files go to the session it asks about.
+            // Files go to the session it asks about, or else to its own
+            // session that asked, which keeps them for it.
             let (attachments, to) = match attach.is_empty() {
                 true => (Vec::new(), None),
                 false => {
@@ -579,21 +582,23 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                             "It asks nothing by that id: fctl autopilot asks -p {p} lists what it asks"
                         );
                     };
-                    let Some(about) = &asked.about else {
-                        bail!(
-                            "That ask is about no session, so the files have nowhere to go: answer in words, or send them to a session with fctl send --attach"
-                        );
+                    let (session, to) = match (&asked.about, &asked.session) {
+                        (Some(about), _) => (
+                            &about.id,
+                            Some(format!("{}#{}", about.project_slug, about.number)),
+                        ),
+                        (None, Some(own)) => (&own.id, None),
+                        (None, None) => bail!(
+                            "The session that asked is gone, so the files have nowhere to go: answer in words, or send them to a session with fctl send --attach"
+                        ),
                     };
                     let ids = crate::cmd::sessions::upload(
                         &api,
-                        crate::cmd::sessions::UploadTo::Session(&about.id.0),
+                        crate::cmd::sessions::UploadTo::Session(&session.0),
                         &attach,
                     )
                     .await?;
-                    (
-                        ids,
-                        Some(format!("{}#{}", about.project_slug, about.number)),
-                    )
+                    (ids, Some(to))
                 }
             };
             let a = api
@@ -611,8 +616,12 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&a);
             }
             match to {
-                Some(to) => println!(
+                Some(Some(to)) => println!(
                     "{} Answered, and sent {to} the files: the autopilot hears now",
+                    style::accent("✓")
+                ),
+                Some(None) => println!(
+                    "{} Answered, with the files: the autopilot hears now",
                     style::accent("✓")
                 ),
                 None => println!("{} Answered: it hears now", style::accent("✓")),
