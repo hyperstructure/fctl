@@ -824,6 +824,15 @@
 [data-clock="12"] {
   --time-w: 3.125rem;
 }
+/* Quieter than the quietest ink, which stands out more on the dark page than on the light one: the
+   times are there to look up, not to read along. */
+:root,
+:root[data-theme="dark"] {
+  --time-ink: color-mix(in srgb, var(--c-ink-4) 75%, var(--c-canvas));
+}
+:root[data-theme="light"] {
+  --time-ink: color-mix(in srgb, var(--c-ink-4) 85%, var(--c-canvas));
+}
 .row-time {
   position: absolute;
   top: var(--time-y, 1rem);
@@ -836,7 +845,7 @@
   letter-spacing: 0.01em;
   text-align: right;
   white-space: nowrap;
-  color: var(--c-ink-4);
+  color: var(--time-ink);
   user-select: none;
   -webkit-user-select: none;
 }
