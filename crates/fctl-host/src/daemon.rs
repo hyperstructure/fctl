@@ -1782,22 +1782,25 @@ impl Daemon {
                     kind,
                 });
             }
-            // It never started: its driver isn't ready. The control plane
-            // queues it again, and hears why from the next heartbeat, which
-            // comes now (`serve`), as the drivers changed.
-            SessionEvent::Ended {
+            // It never started: its sandbox couldn't be made or started
+            // here. The control plane queues it again, declined: for its
+            // driver, which isn't ready (it hears why from the next
+            // heartbeat, which comes now, `serve`, as the drivers changed),
+            // or for something else, when it starts the session on another
+            // runner that can run it.
+            SessionEvent::HandedBack {
                 session_id,
-                status: SessionStatus::Queued,
                 reason,
-                ..
+                unready,
             } => {
                 self.sessions.remove(&session_id);
                 self.removable = true;
+                tracing::info!("session {session_id} goes back to the control plane: {reason}");
                 self.outbox.push_back(HostToFleet::StartResult {
                     session_id,
                     accepted: false,
-                    error: reason,
-                    unready: Some(true),
+                    error: Some(reason),
+                    unready: unready.then_some(true),
                 });
             }
             SessionEvent::Ended {
@@ -2967,11 +2970,10 @@ mod tests {
         // A run that couldn't make its sandbox for that goes back to the
         // queue: declined, with no end of a run to report.
         running(&mut d, "ses_01BACK");
-        d.on_session_event(SessionEvent::Ended {
+        d.on_session_event(SessionEvent::HandedBack {
             session_id: SessionId("ses_01BACK".into()),
-            status: SessionStatus::Queued,
-            reason: Some(refused.clone()),
-            run_id: Some("run_1".into()),
+            reason: refused.clone(),
+            unready: true,
         });
         assert!(d.sessions.is_empty());
         assert_eq!(
@@ -2981,6 +2983,25 @@ mod tests {
                 accepted: false,
                 error: Some(refused),
                 unready: Some(true),
+            }]
+        );
+        // So does one that couldn't for something else, not saying it is
+        // for the driver: the control plane starts it on another runner.
+        running(&mut d, "ses_01PULL");
+        let pull = "ghcr.io/acme/agent:1 is not on this host and can't be pulled: unauthorized";
+        d.on_session_event(SessionEvent::HandedBack {
+            session_id: SessionId("ses_01PULL".into()),
+            reason: pull.into(),
+            unready: false,
+        });
+        assert!(d.sessions.is_empty());
+        assert_eq!(
+            d.outbox.drain(..).collect::<Vec<_>>(),
+            [HostToFleet::StartResult {
+                session_id: SessionId("ses_01PULL".into()),
+                accepted: false,
+                error: Some(pull.into()),
+                unready: None,
             }]
         );
         // Ready again: it takes sessions.

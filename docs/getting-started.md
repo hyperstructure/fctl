@@ -182,7 +182,10 @@ its agent there. One machine is one runner: it runs several sessions at
 once (4 unless `--capacity` says otherwise), all in sandboxes from the same
 driver, and can run sessions for several workspaces. You look after it on
 the machine itself with `fctl host` (`status`, `drain`, `uninstall`), and
-from anywhere on the Runners tab or with `fctl runners`.
+from anywhere on the Runners tab or with `fctl runners`. With more than one
+runner, a session that one can't start (an image it can't pull, a sandbox
+that doesn't start there) starts on another, and its transcript says why
+the first couldn't.
 
 Any Mac with Apple silicon (or a Linux box) can be a runner. On the Mac:
 

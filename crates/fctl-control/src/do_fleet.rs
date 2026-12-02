@@ -15,7 +15,7 @@ use crate::internal::{
 use crate::spec;
 use fctl_domain::image::HostImages;
 use fctl_domain::reconcile::{self, Known, Unassigned};
-use fctl_domain::schedule::{Home, Slot, TokenWait, Unready, Wait};
+use fctl_domain::schedule::{Home, Slot, TokenWait, Tried, Unready, Wait};
 use fctl_proto::api::{ClaudeLoginJob, ClaudeLoginState, FeedServer, Placement};
 use fctl_proto::event::{Notice, NoticeLevel};
 use fctl_proto::microvm::FEATURE_MICROVMS;
@@ -157,6 +157,25 @@ struct QueueRow {
     /// Why it waits, in a word (`Wait::kind`), as demand counts it.
     #[serde(default)]
     wait: Option<String>,
+    /// The runners that couldn't start it (JSON, [`tried_from`]).
+    #[serde(default)]
+    tried: Option<String>,
+}
+
+/// The runners that couldn't start a session, as the queue and its runs
+/// keep them (JSON).
+fn tried_from(json: Option<&str>) -> Vec<Tried> {
+    json.and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default()
+}
+
+/// `tried` as the queue and its runs keep it: none for none.
+fn tried_value(tried: &[Tried]) -> SqlStorageValue {
+    SqlStorageValue::from(
+        (!tried.is_empty())
+            .then(|| serde_json::to_string(tried).ok())
+            .flatten(),
+    )
 }
 
 impl QueueRow {
@@ -169,6 +188,11 @@ impl QueueRow {
     /// queues it again, which keeps it.
     fn driver_declined(&self) -> SqlStorageValue {
         iv(i64::from(self.declined_for_driver()))
+    }
+
+    /// The runners that couldn't start it, which it doesn't go to again.
+    fn tried(&self) -> Vec<Tried> {
+        tried_from(self.tried.as_deref())
     }
 }
 
@@ -288,6 +312,20 @@ fn pick_runner(
     }
     let all: Vec<&Candidate> = candidates.iter().collect();
     pick_from(&all, want, labels, home, wait)
+}
+
+/// Of `candidates`, those that didn't fail to start the session (`tried`).
+fn untried(candidates: Vec<Candidate>, tried: &[Tried]) -> Vec<Candidate> {
+    candidates
+        .into_iter()
+        .filter(|c| !tried.iter().any(|t| t.runner_id == c.id))
+        .collect()
+}
+
+/// Whether the labels a session needs now (`labels`) are its project's
+/// until it has waited long enough, after which any runner takes it.
+fn labels_fall_back(want: &spec::SessionWants, labels: &[String]) -> bool {
+    want.fallback_minutes.is_some() && !labels.is_empty()
 }
 
 /// A connected runner, as scheduling sees it.
@@ -514,6 +552,11 @@ impl DurableObject for FleetObject {
         add_column(&sql, "queue", "spec_failures", "INTEGER");
         // Why it waits, in a word (`Wait::kind`), which demand counts.
         add_column(&sql, "queue", "wait", "TEXT");
+        // The runners that couldn't start it since it was queued, and why
+        // (JSON `Vec<schedule::Tried>`), which it doesn't go to again: the
+        // queue's, and the run's, for a decline to add to.
+        add_column(&sql, "queue", "tried", "TEXT");
+        add_column(&sql, "assignments", "tried", "TEXT");
         add_column(&sql, "runners", "memory_available_mb", "INTEGER");
         add_column(&sql, "runners", "disk_available_mb", "INTEGER");
         // Set while the runner drains: since when, and the admin who drained
@@ -1330,7 +1373,7 @@ impl FleetObject {
                 unready,
             } => {
                 let unready = unready == Some(true);
-                self.on_start_result(&rs.id, &session_id, accepted, error, unready, now)
+                self.on_start_result(rs, &session_id, accepted, error, unready, now)
                     .await;
             }
             HostToFleet::SessionEnded {
@@ -2085,15 +2128,19 @@ impl FleetObject {
 
     /// `unready`: the runner declined it, or handed it back, because its
     /// driver isn't ready, so a resume still goes back to it once it is.
+    /// Declined or handed back for anything else (an image the runner
+    /// can't pull, a sandbox that doesn't start there), it goes to another
+    /// runner that can run it, and fails when there is none.
     async fn on_start_result(
         &self,
-        runner_id: &str,
+        runner: &RunnerSocket,
         session_id: &SessionId,
         accepted: bool,
         error: Option<String>,
         unready: bool,
         now: i64,
     ) {
+        let runner_id = runner.id.as_str();
         // Only the runner the session was given answers for it: another
         // one's answer, late or made up, leaves it alone.
         if !self.assigned_to(session_id.as_str(), runner_id) {
@@ -2125,11 +2172,13 @@ impl FleetObject {
             attempts: Option<f64>,
             #[serde(default)]
             home_before: Option<String>,
+            #[serde(default)]
+            tried: Option<String>,
         }
         let run = self
             .sql
             .exec(
-                "SELECT accepted, stopping, attempts, home_before FROM assignments WHERE session_id = ? AND runner_id = ?",
+                "SELECT accepted, stopping, attempts, home_before, tried FROM assignments WHERE session_id = ? AND runner_id = ?",
                 Some(vec![sv(session_id.as_str()), sv(runner_id)]),
             )
             .and_then(|c| c.to_array::<Run>())
@@ -2140,11 +2189,12 @@ impl FleetObject {
             "DELETE FROM assignments WHERE session_id = ?",
             Some(vec![sv(session_id.as_str())]),
         );
-        // Handed back once its driver stopped being ready: it accepted the
+        // Handed back once its driver stopped being ready, or because its
+        // sandbox couldn't be made or started there: it accepted the
         // session, which made it the session's home, but a session that had
         // no sandbox there has none now either, so its home is the one it
         // had before.
-        if unready && run.accepted > 0.0 {
+        if run.accepted > 0.0 {
             match run.home_before.as_deref() {
                 Some(home) if home == runner_id => {}
                 Some(home) => self.set_home(session_id.as_str(), home, now),
@@ -2156,9 +2206,8 @@ impl FleetObject {
                 }
             }
         }
-        // Declined, or handed back once its driver stopped being ready
-        // (`FEATURE_DRIVERS`), after someone stopped it: it stays stopped,
-        // unless a message or a resume queued it again since.
+        // Declined, or handed back, after someone stopped it: it stays
+        // stopped, unless a message or a resume queued it again since.
         if run.stopping.is_some_and(|s| s > 0.0) {
             if !self.queued(session_id.as_str()) {
                 self.session_control(
@@ -2173,52 +2222,126 @@ impl FleetObject {
             return;
         }
         // Its earlier declines count: the run's, or the queue's when it was
-        // queued again meanwhile.
+        // queued again meanwhile. So do the runners that couldn't start it,
+        // which it doesn't go to again: this one with them, unless it
+        // declined for its driver, which takes it back once ready.
         #[derive(Deserialize)]
         struct A {
             attempts: f64,
+            #[serde(default)]
+            tried: Option<String>,
         }
-        let queued_attempts = self
+        let queued = self
             .sql
             .exec(
-                "SELECT attempts FROM queue WHERE session_id = ?",
+                "SELECT attempts, tried FROM queue WHERE session_id = ?",
                 Some(vec![sv(session_id.as_str())]),
             )
             .and_then(|c| c.to_array::<A>())
             .ok()
-            .and_then(|r| r.first().map(|a| a.attempts as i64))
-            .unwrap_or(0);
+            .and_then(|r| r.into_iter().next());
+        let queued_attempts = queued.as_ref().map_or(0, |a| a.attempts as i64);
         let attempts = queued_attempts.max(run.attempts.unwrap_or(0.0) as i64);
         let reason = error.unwrap_or_else(|| "The runner declined the session".into());
-        if attempts + 1 >= MAX_ATTEMPTS {
+        let this = Tried {
+            runner_id: runner_id.to_owned(),
+            name: runner.name.clone(),
+            reason: reason.clone(),
+        };
+        let mut tried = tried_from(run.tried.as_deref());
+        for t in tried_from(queued.as_ref().and_then(|a| a.tried.as_deref())) {
+            tried = fctl_domain::schedule::tried_on(tried, t);
+        }
+        if !unready {
+            tried = fctl_domain::schedule::tried_on(tried, this.clone());
+        }
+        // No other runner could run it now, busy or not: it fails rather
+        // than wait, saying why each runner couldn't start it.
+        let out_of_attempts = attempts + 1 >= MAX_ATTEMPTS;
+        if out_of_attempts || (!unready && self.none_left(session_id.as_str(), &tried, now).await) {
+            let why = match (tried.is_empty(), unready) {
+                (true, _) => reason,
+                (false, false) => fctl_domain::schedule::couldnt_start(&tried),
+                (false, true) => fctl_domain::schedule::couldnt_start(
+                    &fctl_domain::schedule::tried_on(tried, this),
+                ),
+            };
             let _ = self.sql.exec(
                 "DELETE FROM queue WHERE session_id = ?",
                 Some(vec![sv(session_id.as_str())]),
             );
-            self.session_control(session_id, Some(SessionStatus::Failed), Some(reason), true)
+            self.session_control(session_id, Some(SessionStatus::Failed), Some(why), true)
                 .await;
-        } else {
-            let backoff = 5_000 * (1 << attempts.min(5));
-            let _ = self.sql.exec(
-                "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined) VALUES (?, ?, ?, ?, ?) \
-                 ON CONFLICT (session_id) DO UPDATE SET attempts = excluded.attempts, not_before = excluded.not_before, driver_declined = excluded.driver_declined",
-                Some(vec![
-                    sv(session_id.as_str()),
-                    iv(now),
-                    iv(attempts + 1),
-                    iv(now + backoff),
-                    iv(i64::from(unready)),
-                ]),
-            );
-            self.session_control(
-                session_id,
-                Some(SessionStatus::Queued),
-                Some(format!("Retrying: {reason}")),
-                true,
-            )
-            .await;
-            self.ensure_alarm().await;
+            return;
         }
+        // For its driver, it tries again in a while, and goes back there
+        // once it is ready; otherwise it goes to another runner now.
+        let (not_before, said) = if unready {
+            let backoff = 5_000 * (1 << attempts.min(5));
+            (now + backoff, format!("Retrying: {reason}"))
+        } else {
+            (now, fctl_domain::schedule::tries_another(&this))
+        };
+        let _ = self.sql.exec(
+            "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, tried) VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (session_id) DO UPDATE SET attempts = excluded.attempts, not_before = excluded.not_before, driver_declined = excluded.driver_declined, tried = excluded.tried",
+            Some(vec![
+                sv(session_id.as_str()),
+                iv(now),
+                iv(attempts + 1),
+                iv(not_before),
+                iv(i64::from(unready)),
+                tried_value(&tried),
+            ]),
+        );
+        self.session_control(session_id, Some(SessionStatus::Queued), Some(said), true)
+            .await;
+        if !unready {
+            self.dispatch().await;
+        }
+        self.ensure_alarm().await;
+    }
+
+    /// Whether no runner online but those that couldn't start the session
+    /// (`tried`) could run it, busy or not (`Wait::rules_out`), so that it
+    /// fails rather than wait. Not when D1 doesn't answer: dispatch looks
+    /// again.
+    async fn none_left(&self, session_id: &str, tried: &[Tried], now: i64) -> bool {
+        let Ok(db) = self.env.d1("DB") else {
+            return false;
+        };
+        let want = match spec::session_wants(&db, &[session_id], now).await {
+            Ok(mut wants) => wants.remove(session_id),
+            Err(e) => {
+                worker::console_error!("reading what {session_id} wants: {}", e.0.message);
+                None
+            }
+        };
+        let Some(want) = want else {
+            return false;
+        };
+        self.load_runner_workspaces(&db).await;
+        let labels = want.labels_at(now, now);
+        match self.pick_runner(&want, labels, None, false, tried) {
+            Ok(_) => false,
+            Err(wait) => wait.rules_out(labels_fall_back(&want, labels)),
+        }
+    }
+
+    /// Fails a queued session that couldn't start on the runners it
+    /// `tried`, and that no other runner could run now.
+    async fn fail_tried(&self, session_id: &str, tried: &[Tried]) {
+        let _ = self.sql.exec(
+            "DELETE FROM queue WHERE session_id = ?",
+            Some(vec![sv(session_id)]),
+        );
+        self.session_control(
+            &SessionId(session_id.to_owned()),
+            Some(SessionStatus::Failed),
+            Some(fctl_domain::schedule::couldnt_start(tried)),
+            true,
+        )
+        .await;
     }
 
     /// Runners offline for longer than the grace period lose their sessions,
@@ -2625,7 +2748,7 @@ impl FleetObject {
         let now = now_ms();
         let queued: Vec<QueueRow> = self
             .sql
-            .exec("SELECT session_id, attempts, reason, enqueued_at, driver_declined, spec_failures, wait FROM queue WHERE not_before <= ? ORDER BY enqueued_at ASC LIMIT 50", Some(vec![iv(now)]))
+            .exec("SELECT session_id, attempts, reason, enqueued_at, driver_declined, spec_failures, wait, tried FROM queue WHERE not_before <= ? ORDER BY enqueued_at ASC LIMIT 50", Some(vec![iv(now)]))
             .and_then(|c| c.to_array::<QueueRow>())
             .unwrap_or_default();
         if queued.is_empty() {
@@ -2678,14 +2801,27 @@ impl FleetObject {
                 self.home_of(&item.session_id)
             };
             let wait = now - (item.enqueued_at as i64) < HOME_WAIT_MS;
-            let picked = self.pick_runner(&want, &labels, home.as_deref(), wait);
+            // Not on the runners that couldn't start it since it was queued.
+            let tried = item.tried();
+            let picked = self.pick_runner(&want, &labels, home.as_deref(), wait, &tried);
             let (runner_id, runner_name) = match picked {
                 Ok(r) => r,
+                // Nor could any other now, busy or not: it fails, saying
+                // why each couldn't start it.
+                Err(wait)
+                    if !tried.is_empty() && wait.rules_out(labels_fall_back(&want, &labels)) =>
+                {
+                    self.fail_tried(&item.session_id, &tried).await;
+                    continue;
+                }
                 // A session that cannot start now says why and lets the
                 // ones behind it try: a smaller one may fit where it does
                 // not.
                 Err(wait) => {
-                    let reason = self.why_waits(&want, &labels, &wait);
+                    let reason = fctl_domain::schedule::waits_after(
+                        &self.why_waits(&want, &labels, &wait),
+                        &tried,
+                    );
                     self.note_waiting(&item, reason, wait.kind()).await;
                     continue;
                 }
@@ -2723,8 +2859,8 @@ impl FleetObject {
                             && failures < MAX_ATTEMPTS;
                     if retryable {
                         let _ = self.sql.exec(
-                            "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, spec_failures) VALUES (?, ?, ?, ?, ?, ?)",
-                            Some(vec![sv(&item.session_id), iv(now), iv(item.attempts as i64), iv(now + 15_000), item.driver_declined(), iv(failures + 1)]),
+                            "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, spec_failures, tried) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            Some(vec![sv(&item.session_id), iv(now), iv(item.attempts as i64), iv(now + 15_000), item.driver_declined(), iv(failures + 1), tried_value(&tried)]),
                         );
                         let why = if e.0.code == ErrorCode::Internal {
                             "Retrying after an error on our side".to_owned()
@@ -2767,11 +2903,12 @@ impl FleetObject {
                 Some(vec![sv(&item.session_id)]),
             );
             let run_id = spec.run_id.clone().unwrap_or_default();
-            // With the attempts so far, for a decline to count on, and the
-            // runner that has its sandbox, for a hand-back to keep.
+            // With the attempts so far and the runners that couldn't start
+            // it, for a decline to count on, and the runner that has its
+            // sandbox, for a hand-back to keep.
             let home_before = self.home_of(&item.session_id);
             let _ = self.sql.exec(
-                "INSERT OR REPLACE INTO assignments (session_id, runner_id, assigned_at, accepted, run_id, attempts, home_before) VALUES (?, ?, ?, 0, ?, ?, ?)",
+                "INSERT OR REPLACE INTO assignments (session_id, runner_id, assigned_at, accepted, run_id, attempts, home_before, tried) VALUES (?, ?, ?, 0, ?, ?, ?, ?)",
                 Some(vec![
                     sv(&item.session_id),
                     sv(&runner_id),
@@ -2779,6 +2916,7 @@ impl FleetObject {
                     sv(&run_id),
                     iv(item.attempts as i64),
                     SqlStorageValue::from(home_before),
+                    tried_value(&tried),
                 ]),
             );
             let sent = self.send_runner(
@@ -2816,8 +2954,8 @@ impl FleetObject {
                     Some(vec![sv(&item.session_id)]),
                 );
                 let _ = self.sql.exec(
-                    "INSERT OR REPLACE INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined) VALUES (?, ?, ?, ?, ?)",
-                    Some(vec![sv(&item.session_id), iv(now), iv(item.attempts as i64), iv(now + 5_000), item.driver_declined()]),
+                    "INSERT OR REPLACE INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, tried) VALUES (?, ?, ?, ?, ?, ?)",
+                    Some(vec![sv(&item.session_id), iv(now), iv(item.attempts as i64), iv(now + 5_000), item.driver_declined(), tried_value(&tried)]),
                 );
             }
         }
@@ -3283,14 +3421,16 @@ impl FleetObject {
     /// pool places sessions (`fctl_domain::schedule::pick`), or why there
     /// is none. `home`, the runner that has the session's sandbox, comes
     /// first, and with `wait` the session waits for it while it is busy.
+    /// The runners that couldn't start it (`tried`) don't take it.
     fn pick_runner(
         &self,
         want: &spec::SessionWants,
         labels: &[String],
         home: Option<&str>,
         wait: bool,
+        tried: &[Tried],
     ) -> std::result::Result<(String, String), Wait> {
-        pick_runner(&self.candidates(), want, labels, home, wait)
+        pick_runner(&untried(self.candidates(), tried), want, labels, home, wait)
     }
 
     async fn stop(&self, b: Stop) -> std::result::Result<serde_json::Value, ApiError> {
@@ -4442,6 +4582,48 @@ mod tests {
             runner("rnr_a", 0, true, Some("s3://acme/team-a")),
         ];
         assert_eq!(picked(&room, &want, true).as_deref(), Ok("rnr_a"));
+    }
+
+    /// A session that studio couldn't start (an image it can't pull, say)
+    /// goes to another runner, busy or not, and fails once none other
+    /// could run it.
+    #[wasm_bindgen_test]
+    fn a_session_goes_to_the_runners_that_didnt_fail_to_start_it() {
+        let want = spec::SessionWants {
+            workspace_id: "wsp_1".into(),
+            person: Some("usr_owner".into()),
+            ..Default::default()
+        };
+        let studio = Tried {
+            runner_id: "rnr_studio".into(),
+            name: "studio".into(),
+            reason: "ghcr.io/acme/agent:1 is not on this host and can't be pulled".into(),
+        };
+        let tried = std::slice::from_ref(&studio);
+        let runners = |laptop_busy: u32| {
+            vec![
+                runner("rnr_studio", 0, false, None),
+                runner("rnr_laptop", laptop_busy, false, None),
+            ]
+        };
+        let pick = |runners: Vec<Candidate>, tried: &[Tried]| {
+            pick_runner(&untried(runners, tried), &want, &[], None, false).map(|(id, _)| id)
+        };
+        // Free, studio would take it first; it goes to laptop instead.
+        assert_eq!(pick(runners(1), &[]).as_deref(), Ok("rnr_studio"));
+        assert_eq!(pick(runners(0), tried).as_deref(), Ok("rnr_laptop"));
+        // While laptop is busy, it waits for laptop.
+        let busy = pick(runners(1), tried);
+        assert_eq!(busy, Err(Wait::Busy));
+        assert!(!busy.is_err_and(|w| w.rules_out(false)));
+        // With no other runner online, it fails.
+        let alone = pick(vec![runner("rnr_studio", 0, false, None)], tried);
+        assert!(alone.is_err_and(|w| w.rules_out(false)));
+        // Nor does one of another workspace take it.
+        let mut elsewhere = runner("rnr_other", 0, false, None);
+        elsewhere.serves.workspaces = vec![("wsp_2".into(), false)];
+        let other = pick(vec![runner("rnr_studio", 0, false, None), elsewhere], tried);
+        assert!(other.is_err_and(|w| w.rules_out(false)));
     }
 
     #[wasm_bindgen_test]

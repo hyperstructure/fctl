@@ -363,14 +363,32 @@ pub enum SessionEvent {
         request_id: String,
         kind: CredentialKind,
     },
-    /// The run ended. `Queued`: it never started, since the driver isn't
-    /// ready (`reason` says so), and the control plane queues it again.
+    /// The run ended.
     Ended {
         session_id: SessionId,
         status: SessionStatus,
         reason: Option<String>,
         run_id: Option<String>,
     },
+    /// The run never started: its sandbox couldn't be made or started here
+    /// (`reason` says why), and the control plane queues it again. For the
+    /// driver, which isn't ready (`unready`), it comes back here once it
+    /// is; for anything else, it starts on another runner that can run it,
+    /// or fails when there is none.
+    HandedBack {
+        session_id: SessionId,
+        reason: String,
+        unready: bool,
+    },
+}
+
+/// How a run ended, as [`run`] says it.
+#[derive(Debug, PartialEq)]
+enum Ran {
+    /// It ran, or tried to, and ended: how and why.
+    Ended(SessionStatus, Option<String>),
+    /// It never started here ([`SessionEvent::HandedBack`]).
+    HandedBack { reason: String, unready: bool },
 }
 
 #[derive(Clone)]
@@ -403,13 +421,20 @@ pub fn spawn(
             Start::New(spec) => (spec.session_id.clone(), spec.run_id.clone()),
             Start::Recover(id) => (id.clone(), None),
         };
-        let (status, reason) = run(ctx, start, rx, events.clone(), r).await;
-        let _ = events.send(SessionEvent::Ended {
-            session_id: id,
-            status,
-            reason,
-            run_id,
-        });
+        let event = match run(ctx, start, rx, events.clone(), r).await {
+            Ran::Ended(status, reason) => SessionEvent::Ended {
+                session_id: id,
+                status,
+                reason,
+                run_id,
+            },
+            Ran::HandedBack { reason, unready } => SessionEvent::HandedBack {
+                session_id: id,
+                reason,
+                unready,
+            },
+        };
+        let _ = events.send(event);
     });
     SessionHandle { tx, report }
 }
@@ -1285,7 +1310,7 @@ async fn run(
     mut cmds: mpsc::UnboundedReceiver<SessionCmd>,
     events: mpsc::UnboundedSender<SessionEvent>,
     report: Arc<Mutex<Report>>,
-) -> (SessionStatus, Option<String>) {
+) -> Ran {
     let (session_id, mut spec) = match start {
         Start::New(spec) => (spec.session_id.clone(), Some(spec)),
         Start::Recover(id) => (id, None),
@@ -1412,44 +1437,69 @@ async fn run(
                         true => stopped_stuck(&ctx.cfg.name),
                         false => failure(&ctx.cfg.name, &e),
                     };
+                    // The session goes back to the control plane's queue
+                    // rather than fail, unless someone stopped it meanwhile.
                     // The driver may have stopped being ready since the host
-                    // last probed it (Docker quit, say): then the session
-                    // goes back to the control plane's queue, to start once
-                    // a runner can start it, rather than fail. Not when
-                    // someone stopped it meanwhile.
-                    // So does one whose sandbox can't start for now, Apple's
-                    // `container` having lost the network
-                    // (`driver::network`).
+                    // last probed it (Docker quit, say): the session starts
+                    // once a runner can start it, back here once the driver
+                    // is ready. So does one whose sandbox can't start for
+                    // now, Apple's `container` having lost the network
+                    // (`driver::network`). Anything else that kept it from
+                    // starting here (an image this runner can't pull, a
+                    // sandbox that doesn't start) may not keep another
+                    // runner from it: the control plane starts it there, or
+                    // fails it when no other runner can run it.
                     let down = e
                         .downcast_ref::<crate::driver::network::Down>()
                         .map(|d| d.0.clone());
-                    if let Some(why) = ctx.recheck_driver().await.or(down)
-                        && !stop_asked(&mut cmds)
-                    {
-                        let reason = not_ready(&ctx, &why);
-                        tracing::warn!("{session_id} goes back to the queue: {reason} ({msg})");
-                        // A sandbox it made or started stops: another runner
-                        // may start the session, and one that ran here would
-                        // keep its share of the machine. Should it come back
-                        // here, it starts again.
-                        let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
-                        if let Err(e) = ctx.driver.stop(&sb).await {
-                            tracing::debug!("stopping {}: {e:#}", sb.name);
-                        }
-                        host_log(
-                            &uplink,
-                            LogLevel::Warn,
-                            format!(
-                                "{reason}, so the session waits for a runner that can start it"
-                            ),
-                        );
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                        return (SessionStatus::Queued, Some(reason));
+                    let unready = ctx.recheck_driver().await.or(down);
+                    if stop_asked(&mut cmds) {
+                        host_log(&uplink, LogLevel::Error, msg.clone());
+                        uplink.state(state(SessionStatus::Failed, &msg));
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        return Ran::Ended(SessionStatus::Failed, Some(msg));
                     }
-                    host_log(&uplink, LogLevel::Error, msg.clone());
-                    uplink.state(state(SessionStatus::Failed, &msg));
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    return (SessionStatus::Failed, Some(msg));
+                    // A sandbox it made or started stops: another runner
+                    // may start the session, and one that ran here would
+                    // keep its share of the machine. Should it come back
+                    // here, it starts again.
+                    let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
+                    if let Err(e) = ctx.driver.stop(&sb).await {
+                        tracing::debug!("stopping {}: {e:#}", sb.name);
+                    }
+                    let back = match unready {
+                        Some(why) => {
+                            let reason = not_ready(&ctx, &why);
+                            tracing::warn!("{session_id} goes back to the queue: {reason} ({msg})");
+                            host_log(
+                                &uplink,
+                                LogLevel::Warn,
+                                format!(
+                                    "{reason}, so the session waits for a runner that can start it"
+                                ),
+                            );
+                            Ran::HandedBack {
+                                reason,
+                                unready: true,
+                            }
+                        }
+                        None => {
+                            tracing::warn!(
+                                "{session_id} goes back to the queue, for another runner: {msg}"
+                            );
+                            host_log(
+                                &uplink,
+                                LogLevel::Warn,
+                                format!("Couldn't start the session on {}: {msg}", ctx.cfg.name),
+                            );
+                            Ran::HandedBack {
+                                reason: msg,
+                                unready: false,
+                            }
+                        }
+                    };
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    return back;
                 }
                 Err(destroy) => {
                     let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
@@ -1463,7 +1513,7 @@ async fn run(
                     let msg = "Stopped before it started".to_owned();
                     uplink.state(state(SessionStatus::Stopped, &msg));
                     tokio::time::sleep(Duration::from_millis(500)).await;
-                    return (SessionStatus::Stopped, Some(msg));
+                    return Ran::Ended(SessionStatus::Stopped, Some(msg));
                 }
             }
         }
@@ -2503,7 +2553,7 @@ async fn run(
     }
     set_report(status, None);
     tokio::time::sleep(Duration::from_millis(500)).await;
-    (status, reason)
+    Ran::Ended(status, reason)
 }
 
 /// Resumes the sandbox the host held paused, and says so. False while it
@@ -2827,19 +2877,31 @@ mod tests {
         }))?)
     }
 
-    /// Starts a new run of `session_id` and waits for it to end: how, and why.
-    async fn run_to_end(
-        ctx: &Arc<HostCtx>,
-        session_id: &str,
-    ) -> Result<(SessionStatus, Option<String>)> {
+    /// Starts a new run of `session_id` and waits for it to end: how, and
+    /// why, or why it went back to the control plane.
+    async fn run_to_end(ctx: &Arc<HostCtx>, session_id: &str) -> Result<Ran> {
         let (events, mut ended) = mpsc::unbounded_channel();
         let _handle = spawn(ctx.clone(), Start::New(spec(session_id)?), events);
         loop {
             let event = tokio::time::timeout(Duration::from_secs(60), ended.recv()).await?;
             match event.context("the run ended without saying so")? {
-                SessionEvent::Ended { status, reason, .. } => return Ok((status, reason)),
+                SessionEvent::Ended { status, reason, .. } => {
+                    return Ok(Ran::Ended(status, reason));
+                }
+                SessionEvent::HandedBack {
+                    reason, unready, ..
+                } => return Ok(Ran::HandedBack { reason, unready }),
                 SessionEvent::CredentialRequest { .. } => {}
             }
+        }
+    }
+
+    /// Why a run went back to the control plane, and whether for the
+    /// driver, or how it ended instead.
+    fn handed_back(ran: Ran) -> Result<(String, bool)> {
+        match ran {
+            Ran::HandedBack { reason, unready } => Ok((reason, unready)),
+            ended => anyhow::bail!("it didn't go back to the control plane: {ended:?}"),
         }
     }
 
@@ -2869,9 +2931,8 @@ mod tests {
         cli.refuse(
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
         )?;
-        let (status, reason) = run_to_end(&ctx, "ses_01DOWN").await?;
-        assert_eq!(status, SessionStatus::Queued);
-        let reason = reason.unwrap_or_default();
+        let (reason, unready) = handed_back(run_to_end(&ctx, "ses_01DOWN").await?)?;
+        assert!(unready);
         assert!(
             reason
                 .starts_with("studio's docker driver isn't ready: the Docker daemon isn't running"),
@@ -2881,19 +2942,49 @@ mod tests {
         let why = ctx.driver_problem().unwrap_or_default();
         assert!(why.starts_with("the Docker daemon isn't running"), "{why}");
         // Docker answers again, but the sandbox can't be made for another
-        // reason: that session fails, as before.
+        // reason: that session goes back too, not for the driver, and the
+        // control plane starts it on another runner, or fails it.
         cli.answer()?;
         cli.fail_runs()?;
-        let (status, reason) = run_to_end(&ctx, "ses_01FULL").await?;
-        assert_eq!(status, SessionStatus::Failed);
-        assert!(
-            reason
-                .as_deref()
-                .unwrap_or_default()
-                .contains("no room for it"),
-            "{reason:?}"
-        );
+        let (reason, unready) = handed_back(run_to_end(&ctx, "ses_01FULL").await?)?;
+        assert!(!unready);
+        assert!(reason.contains("no room for it"), "{reason}");
         assert_eq!(ctx.driver_problem(), None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_image_cant_be_pulled_goes_to_another_runner() -> Result<()> {
+        use crate::driver::container::Flavor;
+        use crate::driver::fake::FakeCli;
+        let data = tempfile::tempdir()?;
+        let cfg = HostConfig {
+            name: "studio".into(),
+            driver: "docker".into(),
+            // Nothing answers there: the session's uplink tries in vain.
+            server: "http://127.0.0.1:9".into(),
+            data_dir: Some(data.path().to_owned()),
+            ..HostConfig::default()
+        };
+        // Its image isn't here, and its registry refuses this runner.
+        let cli = FakeCli::new(&[], &[])?;
+        let ctx = Arc::new(HostCtx::new(
+            cfg,
+            cli.host_driver(Flavor::Docker),
+            "fctl_rt_test".into(),
+        ));
+        *ctx.drivers.lock().unwrap_or_else(PoisonError::into_inner) =
+            vec![ctx.driver.probe().await];
+        let (reason, unready) = handed_back(run_to_end(&ctx, "ses_01PULL").await?)?;
+        assert!(!unready);
+        assert!(
+            reason.contains("is not on this host and can't be pulled"),
+            "{reason}"
+        );
+        // Docker itself answers: nothing keeps the runner from other sessions.
+        assert_eq!(ctx.driver_problem(), None);
+        let calls = cli.calls();
+        assert!(!calls.iter().any(|c| c.starts_with("run ")), "{calls:?}");
         Ok(())
     }
 
@@ -2935,6 +3026,9 @@ mod tests {
             let event = tokio::time::timeout(Duration::from_secs(60), ended.recv()).await?;
             match event.context("the run ended without saying so")? {
                 SessionEvent::Ended { status, reason, .. } => break (status, reason),
+                SessionEvent::HandedBack { reason, .. } => {
+                    anyhow::bail!("it went back to the control plane: {reason}")
+                }
                 SessionEvent::CredentialRequest { .. } => {}
             }
         };
@@ -2980,9 +3074,8 @@ mod tests {
         // Its sandbox doesn't reach it, nor does a fresh one, and restarting
         // Apple's `container` doesn't bring their network back: the session
         // goes back to the queue rather than fail, before fctl-agent starts.
-        let (status, reason) = run_to_end(&ctx, "ses_01OFFLINE").await?;
-        assert_eq!(status, SessionStatus::Queued);
-        let reason = reason.unwrap_or_default();
+        let (reason, unready) = handed_back(run_to_end(&ctx, "ses_01OFFLINE").await?)?;
+        assert!(unready);
         assert!(
             reason.starts_with(
                 "studio's apple driver isn't ready: its sandboxes don't reach 127.0.0.1, though this Mac does"
@@ -2998,8 +3091,8 @@ mod tests {
         // The next session that comes meanwhile goes back too, without
         // another restart, and its sandbox stops, for another runner may
         // start it.
-        let (status, _) = run_to_end(&ctx, "ses_01OFFLINE2").await?;
-        assert_eq!(status, SessionStatus::Queued);
+        let (_, unready) = handed_back(run_to_end(&ctx, "ses_01OFFLINE2").await?)?;
+        assert!(unready);
         let calls = apple.calls()?;
         assert_eq!(
             calls.iter().filter(|c| c.as_str() == "system stop").count(),
