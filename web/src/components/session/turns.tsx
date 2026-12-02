@@ -61,6 +61,7 @@ import { AutopilotAuthorLine, WakeCard } from "./autopilot";
 import type { DiffGroup, DiffTarget } from "./diff-files";
 import { Chevron, Milestone, RailIcon, Unreadable } from "./lines";
 import { PathText } from "./path";
+import { type FirstLine, Leads, RowTime, useTimeSwipe, useTimesInPlace } from "./times";
 import { CallTasks, SessionImages, WorkDir } from "./tool";
 import {
   EarlierActivity,
@@ -210,6 +211,13 @@ export const TurnTranscript = memo(function TurnTranscript({
   const list = useRef<HTMLDivElement>(null);
   // Earlier activity goes in above the reader, who stays where they are.
   const keepPlace = useKeepPlace(list, loadingOlder);
+  // When each row came, in the margin (times.tsx): placed beside its first line, and on a phone
+  // swiped in from the right.
+  useTimesInPlace(list);
+  useTimeSwipe(list);
+  const leads = new Leads();
+  const timeOf = (ts: number | undefined, at: FirstLine) =>
+    ts ? <RowTime ts={ts} at={at} {...leads.next(ts)} /> : null;
   useLayoutEffect(() => {
     if (loadingOlder) keepPlace();
   }, [loadingOlder, keepPlace]);
@@ -245,14 +253,21 @@ export const TurnTranscript = memo(function TurnTranscript({
     lineBefore(thread);
     const beside = p.kind === "item" && besideThread(p.item);
     const seq = p.kind === "run" ? p.steps[0]?.seq : p.item.seq;
+    const ts = p.kind === "run" ? p.steps[0]?.ts : p.item.ts;
     rows.push(
       <div
         key={p.key}
         data-item
         data-part={p.key}
-        className={cn(thread && "thread", thread && arrived(seq) && "arrive", sweep && "sweep")}
+        className={cn(
+          "time-scope relative",
+          thread && "thread",
+          thread && arrived(seq) && "arrive",
+          sweep && "sweep",
+        )}
         style={sweep}
       >
+        {timeOf(ts, beside ? "text" : "rail")}
         <Unreadable>
           {beside ? (
             <div className="pl-[34px]">
@@ -281,6 +296,8 @@ export const TurnTranscript = memo(function TurnTranscript({
     if (turn.ask && turn.askPart) {
       // What came while the reader was away starts with this turn: the line says so above its card.
       reached(turn.askPart.key);
+      // Its card says when it came: the times after it go on from there.
+      leads.saw(turn.ask.ts);
       const isNew = lineDue;
       lineDue = false;
       if (isNew) lined = true;
@@ -307,7 +324,8 @@ export const TurnTranscript = memo(function TurnTranscript({
       rows.push(
         <div key={`start-${turn.key}`} data-turn={turn.key} className={cn(!first && "pt-10")}>
           {gap}
-          <div className="thread thread-start">
+          <div className="thread thread-start time-scope">
+            {timeOf(start, "rail")}
             <Milestone icon={<Sparkle />}>The agent went on without a message</Milestone>
           </div>
         </div>,
@@ -338,9 +356,14 @@ export const TurnTranscript = memo(function TurnTranscript({
       rows.push(
         <div
           key={`end-${turn.end.key}`}
-          className={cn("thread thread-end", arrived(turn.end.seq) && "arrive", sweeping && "sweep")}
+          className={cn(
+            "thread thread-end time-scope",
+            arrived(turn.end.seq) && "arrive",
+            sweeping && "sweep",
+          )}
           style={sweepOf(0)}
         >
+          {timeOf(turn.end.ts, "rail")}
           <Outcome
             turn={turn}
             facts={factsOf(turn, t.cwd)}

@@ -99,6 +99,8 @@ export const UserMessage = memo(function UserMessage({
   if (item.review)
     return <FindingsMessage review={item.review} text={item.text} ts={item.ts} findKey={item.key} />;
   if (item.wake) return <WakeCard item={item} />;
+  const source =
+    item.source === "cli" ? "from the CLI" : item.source === "remote_control" ? "from the Claude app" : "";
   return (
     <div className={cn("group/msg animate-rise py-3", item.pending && "opacity-70")}>
       <div className="mb-1.5 flex items-center gap-2.5 text-[12.5px]">
@@ -115,9 +117,18 @@ export const UserMessage = memo(function UserMessage({
           {item.autopilot ? `${item.autopilot.project_slug}'s autopilot` : (author?.name ?? "fctl")}
         </span>
         <span className="text-ink-4 opacity-0 transition-opacity group-hover/msg:opacity-100">
-          {item.pending ? "Sending…" : clock(item.ts)}
-          {item.source === "cli" && " · from the CLI"}
-          {item.source === "remote_control" && " · from the Claude app"}
+          {item.pending ? (
+            "Sending…"
+          ) : (
+            // On a computer the margin says when it came (times.tsx).
+            <span className="md:hidden">{clock(item.ts)}</span>
+          )}
+          {source && (
+            <>
+              <span className={cn(!item.pending && "md:hidden")}> · </span>
+              {source}
+            </>
+          )}
         </span>
       </div>
       {item.text && (
@@ -830,6 +841,7 @@ export function PartView({
       progress={
         progress && p.steps.some((s) => s.kind === "tool" && s.id === progress.id) ? progress : undefined
       }
+      timed
     />
   ) : (
     <ItemView

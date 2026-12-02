@@ -109,6 +109,7 @@ import { followUpHint } from "@/lib/follow-ups";
 import { ago, duration, num, stamp, when } from "@/lib/format";
 import { blobLink, branchOf, hasChanges, repoChanges } from "@/lib/git";
 import { onGithub, sessionGithub } from "@/lib/github-access";
+import { useHourCycle } from "@/lib/hour-cycle";
 import { useLiveSession } from "@/lib/live";
 import { nowOf, waitingOf } from "@/lib/now";
 import { planOf } from "@/lib/plan";
@@ -169,6 +170,7 @@ export function SessionPage() {
   // An earlier session of an autopilot's own: where it works now, which messages go to instead.
   const movedOn = useMovedOn(session);
   const [rail, setRail] = useState(true);
+  const [clock] = useHourCycle();
   // The details sheet, where the rail doesn't fit.
   const [details, setDetails] = useState(false);
   const [share, setShare] = useState(false);
@@ -482,7 +484,8 @@ export function SessionPage() {
   );
 
   return (
-    <div className="flex min-h-dvh">
+    // The clock the transcript's times are on, which says how much room they take (app.css).
+    <div className="flex min-h-dvh" data-clock={clock}>
       <div className="flex min-w-0 flex-1 flex-col">
         <div ref={header} className="sticky top-(--viewport-shift) z-10">
           <header
@@ -791,7 +794,7 @@ export function SessionPage() {
           {/* Under the header: finding in the transcript, or the turn the reader is in. */}
           {finder.open ? (
             <div className="absolute inset-x-0 top-full bg-canvas/85 backdrop-blur-xl">
-              <div className="mx-auto w-full max-w-[760px] px-2.5 py-2 md:px-6 md:py-2.5">
+              <div className="session-column mx-auto w-full max-w-[760px] px-2.5 py-2 md:pr-6 md:py-2.5">
                 <FindBar {...finder.bar} />
               </div>
             </div>
@@ -809,7 +812,10 @@ export function SessionPage() {
         </div>
 
         {/* Transcript */}
-        <div ref={transcript} className="mx-auto w-full max-w-[760px] flex-1 px-4 pt-2 pb-4 md:px-6 md:pt-4">
+        <div
+          ref={transcript}
+          className="session-column mx-auto w-full max-w-[760px] flex-1 px-4 pt-2 pb-4 md:pr-6 md:pt-4"
+        >
           {s.error && (
             <Banner tone="error" className="mb-4">
               {s.error}
@@ -873,74 +879,76 @@ export function SessionPage() {
           ref={footer}
           className="pointer-events-none sticky -bottom-(--viewport-shift) z-10 bg-gradient-to-t from-canvas via-canvas/95 to-transparent pt-12 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
         >
-          <div className="relative mx-auto w-full max-w-[760px] px-4 md:px-6">
-            <div className="absolute inset-x-4 -top-10 flex h-8 items-center justify-between gap-2 md:inset-x-6">
-              <NowLine
-                now={now}
-                plan={planNow}
-                onReply={yourTurn ? focusReply : undefined}
-                autopilot={session?.autopilot}
-                movedTo={movedOn?.session.number}
-                background={
-                  waiting && {
-                    waiting,
-                    cwd,
-                    earlier: s.hasMoreBefore,
-                    looking: s.loadingOlder,
-                    failed: s.olderFailed,
-                    onLookBack:
-                      s.hasMoreBefore && lookedBack < LOOK_BACK_PAGES
-                        ? () => {
-                            setLookedBack((n) => n + LOOK_BACK_AT_ONCE);
-                            void store.loadEarlier({ pages: LOOK_BACK_AT_ONCE });
-                          }
-                        : undefined,
-                    onGo: goToTask,
+          <div className="session-column mx-auto w-full max-w-[760px] px-4 md:pr-6">
+            <div className="relative">
+              <div className="absolute inset-x-0 -top-10 flex h-8 items-center justify-between gap-2">
+                <NowLine
+                  now={now}
+                  plan={planNow}
+                  onReply={yourTurn ? focusReply : undefined}
+                  autopilot={session?.autopilot}
+                  movedTo={movedOn?.session.number}
+                  background={
+                    waiting && {
+                      waiting,
+                      cwd,
+                      earlier: s.hasMoreBefore,
+                      looking: s.loadingOlder,
+                      failed: s.olderFailed,
+                      onLookBack:
+                        s.hasMoreBefore && lookedBack < LOOK_BACK_PAGES
+                          ? () => {
+                              setLookedBack((n) => n + LOOK_BACK_AT_ONCE);
+                              void store.loadEarlier({ pages: LOOK_BACK_AT_ONCE });
+                            }
+                          : undefined,
+                      onGo: goToTask,
+                    }
                   }
-                }
-              />
-              <Pill away={away} atBottom={atBottom} newSince={newSince} letGo={letGo} header={bar} />
-            </div>
-            <div className={cn("pointer-events-auto", invite && "invite")}>
-              {questionFloats && question}
-              {session?.review ? (
-                <ReviewFooter session={session} review={review} />
-              ) : (
-                <Composer
-                  status={status}
-                  role={role}
-                  viewers={s.viewers}
-                  meId={me?.user.id}
-                  sessionId={id}
-                  onSend={(t, files) =>
-                    store.send(
-                      t,
-                      me?.user
-                        ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url }
-                        : undefined,
-                      files,
-                    )
-                  }
-                  onInterrupt={() => store.interrupt()}
-                  onTyping={() => store.typing()}
-                  onTakeOver={takeOver?.waits ? () => setMoving(true) : undefined}
-                  limitOf={takeOver?.whose}
-                  movedOn={movedOn}
-                  suspended={!!s.sandboxSuspended}
-                  choices={
-                    isOwner && session ? (
-                      <SessionChoices session={session} perTurnEffort={s.perTurnEffort} />
-                    ) : undefined
-                  }
-                  onResume={async (t, files) => {
-                    await resume.mutateAsync({
-                      prompt: t,
-                      attachments: files.attachments.map((a) => a.id),
-                    });
-                    for (const url of Object.values(files.previews)) URL.revokeObjectURL(url);
-                  }}
                 />
-              )}
+                <Pill away={away} atBottom={atBottom} newSince={newSince} letGo={letGo} header={bar} />
+              </div>
+              <div className={cn("pointer-events-auto", invite && "invite")}>
+                {questionFloats && question}
+                {session?.review ? (
+                  <ReviewFooter session={session} review={review} />
+                ) : (
+                  <Composer
+                    status={status}
+                    role={role}
+                    viewers={s.viewers}
+                    meId={me?.user.id}
+                    sessionId={id}
+                    onSend={(t, files) =>
+                      store.send(
+                        t,
+                        me?.user
+                          ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url }
+                          : undefined,
+                        files,
+                      )
+                    }
+                    onInterrupt={() => store.interrupt()}
+                    onTyping={() => store.typing()}
+                    onTakeOver={takeOver?.waits ? () => setMoving(true) : undefined}
+                    limitOf={takeOver?.whose}
+                    movedOn={movedOn}
+                    suspended={!!s.sandboxSuspended}
+                    choices={
+                      isOwner && session ? (
+                        <SessionChoices session={session} perTurnEffort={s.perTurnEffort} />
+                      ) : undefined
+                    }
+                    onResume={async (t, files) => {
+                      await resume.mutateAsync({
+                        prompt: t,
+                        attachments: files.attachments.map((a) => a.id),
+                      });
+                      for (const url of Object.values(files.previews)) URL.revokeObjectURL(url);
+                    }}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>
