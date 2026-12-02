@@ -895,10 +895,13 @@ app offers them none to create. The workspaces that exist stay as they are.
   in the light one, keeping its hue, only as far as its lines need to stand
   4.5:1 against the background, as the workspace colors' shades do
   (`web/src/lib/color.ts`). The web app carries the glyphs it offers,
-  about 240 of them, in three styles
+  about 380 of them, in three styles
   (`web/src/lib/project-icon-data.ts`, in a chunk of its own, which
-  `web/scripts/project-icons.mjs` adds to from IconMCP's MCP server), and
-  draws them as React elements, not markup it inserts. The control plane
+  `web/scripts/project-icons.mjs` adds to from IconMCP's MCP server; IconMCP
+  no longer draws solid, so `web/scripts/project-icon-solid.mjs` fills the
+  outline where duotone tints it and cuts out the lines within, as
+  IconMCP's solid did), and draws them as React elements, not markup it
+  inserts. The control plane
   checks a name's shape only, so the set can grow with the web app; a name the
   app doesn't have, like a project without an icon, shows the glyph that
   fits the project best: the words of its name, its description's emoji,

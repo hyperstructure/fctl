@@ -1,5 +1,7 @@
-// Adds IconMCP's icons to projects' icon set (src/lib/project-icon-data.ts), each in outline, solid
-// and duotone as its MCP server's get_icon draws them at 16 px, with its label, set and tags.
+// Adds IconMCP's icons to projects' icon set (src/lib/project-icon-data.ts), each in outline and
+// duotone as its MCP server's get_icon draws them at 16 px, with its label, set and tags. IconMCP
+// no longer draws solid: project-icon-solid.mjs fills its outline where duotone tints it, as
+// IconMCP's own solid did.
 //
 //   node scripts/project-icons.mjs [--after=NAME] GROUP:NAME[:TAG,TAG…] …
 //
@@ -9,11 +11,12 @@
 // its place, with the tags given. IconMCP answers about 100 calls in a row, then asks to wait.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { solidOf } from "./project-icon-solid.mjs";
 
 const FILE = new URL("../src/lib/project-icon-data.ts", import.meta.url);
 const MARK = "export const ICONS: IconDef[] = ";
 const GROUPS = ["Build", "Business", "Life"];
-const STYLES = ["outline", "solid", "duotone"];
+const STYLES = ["outline", "duotone"];
 // Attributes the glyphs keep as numbers; the rest stay strings.
 const NUMBERS = new Set(["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2"]);
 
@@ -88,6 +91,7 @@ async function icon(name) {
     Object.assign(def, { label: m.label, set: m.set, tags: m.tags });
     def[style] = parse(svg, name);
   }
+  def.solid = solidOf(def.outline, def.duotone);
   return def;
 }
 
@@ -99,6 +103,9 @@ const icons = JSON.parse(
     .trim()
     .replace(/;$/, ""),
 );
+
+// Saved after each icon, so that one IconMCP doesn't have keeps those drawn before it.
+const save = () => writeFileSync(FILE, `${source.slice(0, at + MARK.length)}${JSON.stringify(icons)};\n`);
 
 let after;
 let added = 0;
@@ -126,6 +133,7 @@ for (const arg of process.argv.slice(2)) {
   const old = icons.findIndex((i) => i.name === name);
   if (old >= 0) {
     icons[old] = def;
+    save();
     console.log(`drew ${name} again`);
     continue;
   }
@@ -134,8 +142,8 @@ for (const arg of process.argv.slice(2)) {
   icons.splice(place, 0, def);
   if (after) after = name;
   added++;
+  save();
   console.log(`added ${name} (${drawn.label})`);
 }
 
-writeFileSync(FILE, `${source.slice(0, at + MARK.length)}${JSON.stringify(icons)};\n`);
 console.log(`${added} added, ${icons.length} icons`);
