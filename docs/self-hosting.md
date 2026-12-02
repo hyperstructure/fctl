@@ -117,7 +117,7 @@ secrets there when you use them.
 
 ### From a clone, without Docker
 
-With Rust and Node.js 22 or newer, as for [development](development.md#setup):
+With Rust and Node.js 22.12 or newer, as for [development](development.md#setup):
 
 ```sh
 git clone https://github.com/hyperstructure/fctl && cd fctl
@@ -430,7 +430,7 @@ Durable Objects) and a D1 database, on your Cloudflare account and domain.
   ($5 a month) is recommended for its higher limits; a small team stays well
   inside what it includes.
 - Rust (via [rustup](https://rustup.rs); the repository pins its toolchain)
-  and Node.js 22 or newer.
+  and Node.js 22.12 or newer.
 - Wrangler signed in to that account: run `npx wrangler login` in the
   repository, or export `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
   An API token needs **Workers Scripts: Edit**, **D1: Edit**,

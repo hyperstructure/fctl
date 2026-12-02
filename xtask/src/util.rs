@@ -326,7 +326,9 @@ pub fn npm_installed(root: &Path) -> bool {
 
 pub fn npm_install(root: &Path) -> Result<()> {
     if !has("npm") {
-        bail!("npm is not installed (Node.js 22 or newer is needed for the web app and wrangler)");
+        bail!(
+            "npm is not installed (Node.js 22.12 or newer is needed for the web app and wrangler)"
+        );
     }
     run(Command::new("npm")
         .args(["ci", "--no-audit", "--no-fund"])

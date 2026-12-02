@@ -7,8 +7,8 @@ subscription, Cloudflare account or GitHub App.
 
 - Rust via [rustup](https://rustup.rs) — `rust-toolchain.toml` pins the
   version and adds the `wasm32-unknown-unknown` target.
-- Node.js 22 or newer (`npm ci` at the root installs the web app and
-  wrangler), 22.13 or newer for the control plane's tests, which use its
+- Node.js 22.12 or newer (`npm ci` at the root installs the web app and
+  wrangler, which needs it), 22.13 or newer for the control plane's tests, which use its
   `node:sqlite`. The web app depends on
   [@hyperstructure/design](https://github.com/hyperstructure/design) through
   git, at a tag, which `npm ci` downloads from GitHub without signing in.

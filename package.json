@@ -13,10 +13,13 @@
     "wrangler": "wrangler"
   },
   "devDependencies": {
-    "wrangler": "4.156.1"
+    "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "allowScripts": {
     "esbuild": true,

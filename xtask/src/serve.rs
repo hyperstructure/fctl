@@ -62,7 +62,7 @@ pub fn serve(root: &Path, opts: ServeOpts) -> Result<()> {
         run(util::worker_build()?.arg("--release").current_dir(&control))?;
     }
     if !util::has("node") {
-        bail!("node is not installed (Node.js 22 or newer runs the control plane)");
+        bail!("node is not installed (Node.js 22.12 or newer runs the control plane)");
     }
     std::fs::create_dir_all(&data)?;
     let data = data
