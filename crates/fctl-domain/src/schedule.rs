@@ -3,6 +3,7 @@
 use crate::image::{HostImages, ImageWant};
 use crate::size::{self, Want};
 use fctl_proto::runner::{DriverInfo, SandboxLimits, SandboxSize};
+use serde::{Deserialize, Serialize};
 
 /// A runner as the scheduler sees it.
 #[derive(Clone, Debug)]
@@ -206,6 +207,33 @@ impl Wait {
                         .join("; ")
                 ),
             },
+        }
+    }
+
+    /// Whether no runner of those it looked at could run the session
+    /// however long it waited, as for a session that some runners couldn't
+    /// start, which it tries no more ([`Tried`]): none of the others online
+    /// runs its workspace's sessions for its person, has its labels, runs
+    /// review agents, its image or gives its size. Unless the labels are
+    /// its project's for now only (`labels_fall_back`): once it has waited
+    /// as long as its project lets it, any runner takes it. Runners that
+    /// are busy, drain, are low on disk or whose driver isn't ready may
+    /// take it later, so it waits for them.
+    pub fn rules_out(&self, labels_fall_back: bool) -> bool {
+        match self {
+            Self::NoRunner
+            | Self::Workspace
+            | Self::Reviews
+            | Self::Image { .. }
+            | Self::Build { .. }
+            | Self::TooBig { .. }
+            | Self::NoneGivesBoth { .. } => true,
+            Self::Labels { .. } => !labels_fall_back,
+            Self::Busy
+            | Self::Home { .. }
+            | Self::Draining
+            | Self::LowDisk { .. }
+            | Self::Driver { .. } => false,
         }
     }
 
@@ -478,6 +506,99 @@ pub fn driver_problem<'a>(driver: &str, drivers: &'a [DriverInfo]) -> Option<&'a
 /// as `own_runners`.
 pub fn only_theirs(own_runners: bool, on_runners: bool) -> bool {
     own_runners || on_runners
+}
+
+/// A runner that couldn't start a session: it declined it, or took it and
+/// couldn't make or start its sandbox (an image it can't pull, a sandbox
+/// that doesn't start) and handed it back. Until the session starts, it
+/// goes to the runners it hasn't tried, and it fails once none of those
+/// could run it ([`Wait::rules_out`]), saying why each couldn't
+/// ([`couldnt_start`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub runner_id: String,
+    /// What people call it.
+    pub name: String,
+    /// Why it couldn't, as its host said.
+    pub reason: String,
+}
+
+/// The most of a runner's reason a session says, of each runner it tried.
+const SAID_MAX: usize = 1000;
+
+/// The runners a session tried, with `runner` last: each once, with what
+/// it said last.
+pub fn tried_on(mut tried: Vec<Tried>, runner: Tried) -> Vec<Tried> {
+    tried.retain(|t| t.runner_id != runner.runner_id);
+    tried.push(runner);
+    tried
+}
+
+/// What a session says as it goes back to the queue to start on another
+/// runner, after `runner` couldn't start it.
+pub fn tries_another(runner: &Tried) -> String {
+    format!(
+        "It couldn't start on {}, so it tries another runner: {}",
+        runner.name,
+        said(&runner.reason)
+    )
+}
+
+/// Why a session that couldn't start on the runners it `tried` waits: why
+/// it waits now (`waits`, [`Wait::reason`]), and where it couldn't start.
+pub fn waits_after(waits: &str, tried: &[Tried]) -> String {
+    if tried.is_empty() {
+        return waits.to_owned();
+    }
+    format!(
+        "{}. It couldn't start on {}",
+        waits.trim().trim_end_matches('.'),
+        names(tried)
+    )
+}
+
+/// Why a session fails that couldn't start on the runners it `tried`, and
+/// that no other runner could run: each one's reason, under its name, or
+/// the reason they all gave.
+pub fn couldnt_start(tried: &[Tried]) -> String {
+    match tried {
+        [] => "Couldn't start on a runner".into(),
+        [one, ..] if tried.iter().all(|t| said(&t.reason) == said(&one.reason)) => {
+            format!("Couldn't start on {}: {}", names(tried), said(&one.reason))
+        }
+        all => {
+            let each: Vec<String> = all
+                .iter()
+                .map(|t| format!("On {}: {}", t.name, said(&t.reason)))
+                .collect();
+            format!("Couldn't start on {}. {}", names(all), each.join(". "))
+        }
+    }
+}
+
+/// A runner's reason as a session says it, in a sentence of its own.
+fn said(reason: &str) -> String {
+    let reason = reason.trim().trim_end_matches('.').trim_end();
+    if reason.is_empty() {
+        return "it declined the session".into();
+    }
+    crate::hooks::clip(reason, SAID_MAX)
+}
+
+/// `studio`, `studio or laptop`, `studio, laptop or mini`.
+fn names(tried: &[Tried]) -> String {
+    match tried {
+        [] => String::new(),
+        [one] => one.name.clone(),
+        [rest @ .., last] => format!(
+            "{} or {}",
+            rest.iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            last.name
+        ),
+    }
 }
 
 /// A runner that may run someone's Claude sign-in, as
@@ -1746,6 +1867,124 @@ mod tests {
             closed[1].clone(),
         ];
         assert_eq!(resume(&ready, true), Ok("studio".into()));
+    }
+
+    fn tried(id: &str, reason: &str) -> Tried {
+        Tried {
+            runner_id: format!("rnr_{id}"),
+            name: id.into(),
+            reason: reason.into(),
+        }
+    }
+
+    #[test]
+    fn a_session_that_a_runner_couldnt_start_tries_the_others() {
+        let none: Vec<String> = Vec::new();
+        let any = Want::default();
+        let pull = "ghcr.io/acme/agent:1 is not on this host and can't be pulled: `docker pull ghcr.io/acme/agent:1` failed: unauthorized.";
+        // studio couldn't start it: with studio left out, laptop takes it,
+        // busy or not.
+        let laptop = [slot("laptop", 2, 0, &none)];
+        let picked = pick(&laptop, &none, any, &ImageWant::Default, None, false);
+        assert_eq!(picked.map(|s| s.id), Ok("laptop"));
+        let busy = [slot("laptop", 2, 2, &none)];
+        let waits = pick(&busy, &none, any, &ImageWant::Default, None, false);
+        assert_eq!(waits.as_ref().map(|s| s.id), Err(&Wait::Busy));
+        assert!(!waits.is_err_and(|w| w.rules_out(false)));
+        // With no runner left that could run it, it fails.
+        let nothing: [Slot; 0] = [];
+        let gone = pick(&nothing, &none, any, &ImageWant::Default, None, false);
+        assert!(gone.is_err_and(|w| w.rules_out(false)));
+        // Runners that drain, are low on disk or whose driver isn't ready
+        // may take it later: it waits for them.
+        for later in [
+            Wait::Busy,
+            Wait::Home {
+                name: "laptop".into(),
+            },
+            Wait::Draining,
+            Wait::LowDisk { draining: true },
+            Wait::Driver {
+                runners: Vec::new(),
+            },
+        ] {
+            assert!(!later.rules_out(false), "{later:?}");
+        }
+        // Labels rule the others out, unless it starts without them once it
+        // has waited long enough.
+        let gpu = Wait::Labels {
+            labels: vec!["gpu".into()],
+        };
+        assert!(gpu.rules_out(false));
+        assert!(!gpu.rules_out(true));
+        for never in [
+            Wait::NoRunner,
+            Wait::Workspace,
+            Wait::Reviews,
+            Wait::Image {
+                image: "ghcr.io/acme/agent:1".into(),
+            },
+            Wait::Build {
+                repo: "acme/web".into(),
+            },
+            Wait::NoneGivesBoth {
+                cpus: 64,
+                memory_mb: 1 << 20,
+            },
+        ] {
+            assert!(never.rules_out(false), "{never:?}");
+        }
+        // What it says meanwhile, and as it fails.
+        let studio = tried("studio", pull);
+        assert_eq!(
+            tries_another(&studio),
+            "It couldn't start on studio, so it tries another runner: ghcr.io/acme/agent:1 is not on this host and can't be pulled: `docker pull ghcr.io/acme/agent:1` failed: unauthorized"
+        );
+        assert_eq!(
+            waits_after(&Wait::Busy.reason(), std::slice::from_ref(&studio)),
+            "Waiting for a runner. It couldn't start on studio"
+        );
+        assert_eq!(
+            waits_after("Waiting for a runner: this workspace has none yet.", &[]),
+            "Waiting for a runner: this workspace has none yet."
+        );
+        assert_eq!(
+            couldnt_start(std::slice::from_ref(&studio)),
+            "Couldn't start on studio: ghcr.io/acme/agent:1 is not on this host and can't be pulled: `docker pull ghcr.io/acme/agent:1` failed: unauthorized"
+        );
+        let guard = "Couldn't keep the sandbox off the cloud's metadata service: `docker start -a fctl-ses-01-guard` did not finish within 60 seconds, so the host stopped it";
+        let all = tried_on(
+            tried_on(vec![studio.clone()], tried("laptop", guard)),
+            tried("mini", ""),
+        );
+        assert_eq!(
+            couldnt_start(&all),
+            format!(
+                "Couldn't start on studio, laptop or mini. On studio: {}. On laptop: {guard}. On mini: it declined the session",
+                pull.trim_end_matches('.')
+            )
+        );
+        assert_eq!(
+            waits_after("Waiting for a runner", &all[..2]),
+            "Waiting for a runner. It couldn't start on studio or laptop"
+        );
+        // The same reason from each is said once.
+        let same = [tried("studio", pull), tried("laptop", pull)];
+        assert_eq!(
+            couldnt_start(&same),
+            format!(
+                "Couldn't start on studio or laptop: {}",
+                pull.trim_end_matches('.')
+            )
+        );
+        // A runner tried again keeps one place, with what it said last.
+        let again = tried_on(all, tried("studio", "no room"));
+        let names: Vec<&str> = again.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["laptop", "mini", "studio"]);
+        assert_eq!(again.last().map(|t| t.reason.as_str()), Some("no room"));
+        // A long reason is cut.
+        let long = tried("studio", &"x".repeat(5000));
+        assert!(couldnt_start(&[long]).chars().count() < 1100);
     }
 
     #[test]

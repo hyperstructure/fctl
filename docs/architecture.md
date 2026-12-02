@@ -1479,7 +1479,11 @@ queued → provisioning → preparing → running ⇄ idle → stopped
 3. The host creates a sandbox with its driver (building the project's image
    first when it builds one from its repository and the files changed),
    injects `fctl-agent`, starts it detached, attaches to it, and opens the
-   session uplink to SessionDO.
+   session uplink to SessionDO. A host that can't make or start the
+   sandbox (an image it can't pull, a sandbox that doesn't start, one it
+   can't keep off the cloud's metadata service) hands the session back,
+   and FleetDO starts it on another runner of its workspace that would run
+   it ([Sessions a runner can't start](#sessions-a-runner-cant-start)).
 4. fctl-agent clones the primary repository, creates the branch, runs the
    project's setup script, checks that Claude Code is 2.1.101 or later,
    writes Claude's configuration over the image's, and starts
@@ -1699,6 +1703,47 @@ pod_deletion_cost` in `host.toml`, on by default), patching its own pod
 with its service account's token, so that a Deployment that scales down
 removes the pods that run none first
 ([Hosts in Kubernetes](self-hosting.md#hosts-in-kubernetes)).
+
+### Sessions a runner can't start
+
+A runner that takes a session but can't make or start its sandbox fails
+no session it could run elsewhere: a registry that refuses its
+credentials, a disk that is full or a Docker that hangs there keeps no
+other runner from it
+([ADR 0107](adr/0107-sessions-a-runner-cant-start-move-to-another.md)).
+
+1. **The host hands it back.** When the host can't make the sandbox
+   (pulling or building its image, creating or starting it, putting
+   fctl-agent in, keeping it off the cloud's metadata service, starting
+   fctl-agent), it stops what it made, says why in the transcript, and
+   declines the session in a second `StartResult` with that reason and no
+   `SessionEnded`, as for a driver that stopped being ready, without
+   `unready` ([Sandboxes and drivers](#sandboxes-and-drivers)). A session
+   someone stopped meanwhile fails as before. Hosts of 0.40.0 and earlier
+   fail it.
+2. **FleetDO tries the others.** A decline that isn't for the driver,
+   as the host answers `StartSession` (it retires, or doesn't run the
+   session's image or size) or hands the session back, adds the runner
+   and its reason to the session's tries (`schedule::Tried`, in
+   `queue.tried` and `assignments.tried`), and the session goes back to
+   the queue at once, saying so ("It couldn't start on studio, so it tries
+   another runner: …"). Dispatch passes over the runners it tried until it
+   starts, which a new start (a message, a resume) forgets. Each try counts
+   towards the five attempts a session gets, so a session that every runner
+   of a large pool would fail fails after five.
+3. **It fails once no other runner could run it.** When none of the
+   runners online but those it tried could take it however long it waited
+   (none runs its workspace's sessions for its person, has its labels
+   without a fallback, runs its image or gives its size:
+   `Wait::rules_out`), it fails, naming each runner and its reason
+   (`schedule::couldnt_start`: "Couldn't start on studio: …", or "Couldn't
+   start on studio or laptop. On studio: … On laptop: …"), as it does at
+   once in a workspace with one runner. While the others are busy,
+   draining, low on disk or their driver isn't ready, it waits for them,
+   and says where it couldn't start ("Waiting for a runner. It couldn't
+   start on studio"). A resume that the runner with its sandbox can't
+   start there goes to another runner too, from its snapshot when it has
+   one ([Session snapshots](#session-snapshots)).
 
 ### A runner that goes away
 
@@ -5743,8 +5788,10 @@ session until it is
   can't make a new sandbox, it probes the driver again, since it may have
   stopped since the last probe: if that is why, it hands the session back,
   declining it in a second `StartResult` with no `SessionEnded`, and
-  FleetDO queues it again rather than fail it. Each decline counts towards
-  the five attempts a session gets. Declines for the driver say so
+  FleetDO queues it again rather than fail it. (It hands back one it can't
+  make a sandbox for otherwise too, for another runner:
+  [Sessions a runner can't start](#sessions-a-runner-cant-start).) Each
+  decline counts towards the five attempts a session gets. Declines for the driver say so
   (`StartResult.unready`), and unlike after other declines, a resume
   still goes back to the sandbox it has there once the driver is ready;
   a session that had no sandbox there keeps the home it had before

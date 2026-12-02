@@ -726,8 +726,12 @@ pub enum HostToFleet {
     /// Answer to `StartSession`. A host that announces [`FEATURE_DRIVERS`]
     /// may send it again, declining, for a session it accepted but whose
     /// sandbox its driver couldn't make because the driver stopped being
-    /// ready: FleetDO queues the session again, and sends no
-    /// `SessionEnded` for that run.
+    /// ready (`unready`), and, hosts after 0.40.0, for one whose sandbox it
+    /// couldn't make or start for another reason (an image it can't pull, a
+    /// sandbox that doesn't start), `error` saying why: FleetDO queues the session
+    /// again, and sends no `SessionEnded` for that run. Declined for
+    /// anything but the driver, the session goes to another runner, and
+    /// fails once no other could run it.
     StartResult {
         session_id: SessionId,
         accepted: bool,
