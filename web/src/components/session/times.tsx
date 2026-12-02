@@ -8,7 +8,14 @@
 // draws them all in, as Messages does; letting go slides them away. The looks are app.css's
 // (`.row-time`).
 
-import { type RefObject, useEffect, useLayoutEffect } from "react";
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
 import { cn } from "@/lib/cn";
 import { clockParts, day, exact } from "@/lib/format";
 
@@ -22,10 +29,11 @@ export type FirstLine = "rail" | "text";
  */
 export function RowTime({
   ts,
-  lead,
-  day: dayLabel,
+  lead: leadOf,
+  day: dayOf,
   at,
   step,
+  after,
 }: {
   ts: number;
   /** Its minute differs from the line's before it: it shows without a pointer on its line. */
@@ -34,8 +42,19 @@ export function RowTime({
   day?: string;
   at?: FirstLine;
   step?: "nested" | "step";
+  /**
+   * The run its line follows, by its first step's key: `lead` and `day` go by that step, and
+   * where the run shows steps of its own (`RunEnds`), by the last of them instead.
+   */
+  after?: string;
 }) {
-  const { before, period, after } = clockParts(ts);
+  const ends = useContext(RunEndsContext);
+  const end = useSyncExternalStore(ends?.subscribe ?? noSubscribe, () =>
+    after ? ends?.get(after) : undefined,
+  );
+  const lead = end === undefined ? leadOf : newMinute(ts, end);
+  const dayLabel = end === undefined || newDay(ts, end) ? dayOf : undefined;
+  const { before, period, after: rest } = clockParts(ts);
   return (
     <time
       dateTime={new Date(ts).toISOString()}
@@ -48,7 +67,7 @@ export function RowTime({
       {dayLabel && <span className="row-day">{dayLabel}</span>}
       {before}
       {period && <span className="row-period">{period}</span>}
-      {after}
+      {rest}
     </time>
   );
 }
@@ -62,29 +81,72 @@ export function RowTime({
 export class Leads {
   private minute?: number;
   private day?: string;
+  private run?: string;
   constructor(private readonly today = new Date().toDateString()) {}
 
-  /** What a row that came at `ts` shows: whether its time leads, and the day it starts. */
-  next(ts: number): { lead: boolean; day?: string } {
+  /**
+   * What a row that came at `ts` shows: whether its time leads, the day it starts, and the run it
+   * follows (`RowTime`'s `after`). A run's row (`run`, its first step's key) goes by its first step.
+   */
+  next(ts: number, run?: string): { lead: boolean; day?: string; after?: string } {
     const minute = Math.floor(ts / 60_000);
     const d = new Date(ts).toDateString();
     const lead = minute !== this.minute;
     const starts = d !== (this.day ?? this.today);
+    const after = this.run;
     this.minute = minute;
     this.day = d;
-    return { lead, day: starts ? day(ts) : undefined };
+    this.run = run;
+    return { lead, day: starts ? day(ts) : undefined, after };
   }
 
   /** A row that says when it came itself. */
   saw(ts: number) {
     this.minute = Math.floor(ts / 60_000);
     this.day = new Date(ts).toDateString();
+    this.run = undefined;
   }
 }
 
 /** Whether the line at `ts` comes in another minute than the line at `before`. */
 export const newMinute = (ts: number, before: number | undefined) =>
   before === undefined || Math.floor(ts / 60_000) !== Math.floor(before / 60_000);
+
+/** Whether the line at `ts` comes on another day than the line at `before`. */
+export const newDay = (ts: number, before: number | undefined) =>
+  before === undefined || new Date(ts).toDateString() !== new Date(before).toDateString();
+
+/**
+ * When the last step each run of a transcript shows came, by its first step's key: a run that
+ * opens, or shows steps as they come or as find gets to them, has their times, and the line after
+ * it goes on from the last. A run that shows none has none here: the line after it goes on from
+ * the run's own line. Each run says what it shows as it changes (`Run` in tool.tsx).
+ */
+export class RunEnds {
+  private ends = new Map<string, number>();
+  private subs = new Set<() => void>();
+
+  set(run: string, ts: number | undefined) {
+    if (this.ends.get(run) === ts) return;
+    if (ts === undefined) this.ends.delete(run);
+    else this.ends.set(run, ts);
+    for (const f of this.subs) f();
+  }
+
+  get = (run: string) => this.ends.get(run);
+
+  subscribe = (f: () => void) => {
+    this.subs.add(f);
+    return () => {
+      this.subs.delete(f);
+    };
+  };
+}
+
+/** The transcript's runs' ends (turns.tsx gives them): none for runs outside one. */
+export const RunEndsContext = createContext<RunEnds | null>(null);
+
+const noSubscribe = () => () => {};
 
 /**
  * Puts the rows' times that came since the last render at the middle of their row's first line:

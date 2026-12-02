@@ -61,7 +61,15 @@ import { AutopilotAuthorLine, WakeCard } from "./autopilot";
 import type { DiffGroup, DiffTarget } from "./diff-files";
 import { Chevron, Milestone, RailIcon, Unreadable } from "./lines";
 import { PathText } from "./path";
-import { type FirstLine, Leads, RowTime, useTimeSwipe, useTimesInPlace } from "./times";
+import {
+  type FirstLine,
+  Leads,
+  RowTime,
+  RunEnds,
+  RunEndsContext,
+  useTimeSwipe,
+  useTimesInPlace,
+} from "./times";
 import { CallTasks, SessionImages, WorkDir } from "./tool";
 import {
   EarlierActivity,
@@ -215,9 +223,11 @@ export const TurnTranscript = memo(function TurnTranscript({
   // swiped in from the right.
   useTimesInPlace(list);
   useTimeSwipe(list);
+  const [runEnds] = useState(() => new RunEnds());
   const leads = new Leads();
-  const timeOf = (ts: number | undefined, at: FirstLine) =>
-    ts ? <RowTime ts={ts} at={at} {...leads.next(ts)} /> : null;
+  /** A row's time; a run's row says which run it is (its first step's key), for the row after it. */
+  const timeOf = (ts: number | undefined, at: FirstLine, run?: string) =>
+    ts ? <RowTime ts={ts} at={at} {...leads.next(ts, run)} /> : null;
   useLayoutEffect(() => {
     if (loadingOlder) keepPlace();
   }, [loadingOlder, keepPlace]);
@@ -267,7 +277,7 @@ export const TurnTranscript = memo(function TurnTranscript({
         )}
         style={sweep}
       >
-        {timeOf(ts, beside ? "text" : "rail")}
+        {timeOf(ts, beside ? "text" : "rail", p.kind === "run" ? p.steps[0]?.key : undefined)}
         <Unreadable>
           {beside ? (
             <div className="pl-[34px]">
@@ -419,7 +429,9 @@ export const TurnTranscript = memo(function TurnTranscript({
           )}
           <WorkDir value={t.cwd}>
             <SessionImages value={sessionId}>
-              <CallTasks.Provider value={byCall}>{rows}</CallTasks.Provider>
+              <CallTasks.Provider value={byCall}>
+                <RunEndsContext value={runEnds}>{rows}</RunEndsContext>
+              </CallTasks.Provider>
             </SessionImages>
           </WorkDir>
         </div>

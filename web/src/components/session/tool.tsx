@@ -41,7 +41,7 @@ import type * as G from "@/gen";
 import type { Json } from "@/lib/claude-types";
 import { cn } from "@/lib/cn";
 import { counts, firstLine, fromStrings, fromStructured, type Hunk } from "@/lib/diff";
-import { bytes, duration } from "@/lib/format";
+import { bytes, day, duration } from "@/lib/format";
 import { langOf } from "@/lib/highlight";
 import { formatOf, imageName, KEPT_DAYS, keptImageUrl, keptNow, type ToolImage } from "@/lib/kept-images";
 import { languageOf } from "@/lib/languages";
@@ -71,7 +71,7 @@ import { useRevealed, useWanted } from "./find";
 import { Busy, OpenLine, RailIcon, Thread, Tile, Unreadable } from "./lines";
 import { PathText } from "./path";
 import { Thinking } from "./thinking";
-import { newMinute, RowTime } from "./times";
+import { newDay, newMinute, RowTime, RunEndsContext } from "./times";
 
 const ICONS: Record<string, ReactNode> = {
   Bash: <Terminal />,
@@ -770,9 +770,28 @@ export const Run = memo(
     const time = (s: Work, i: number, shown: Work[], line: "nested" | "step") => {
       const before = i > 0 ? shown[i - 1] : steps[0];
       return timed && s !== steps[0] ? (
-        <RowTime ts={s.ts} lead={newMinute(s.ts, before?.ts)} step={line} />
+        <RowTime
+          ts={s.ts}
+          lead={newMinute(s.ts, before?.ts)}
+          day={newDay(s.ts, before?.ts) ? day(s.ts) : undefined}
+          step={line}
+        />
       ) : null;
     };
+    // Folded, a run that goes on shows what it does now: its calls in
+    // progress, or else its newest step.
+    const pending = running ? calls.filter((t) => !t.result) : [];
+    const now = active ? (pending.length ? pending : steps.slice(-1)) : [];
+    const newest = new Set(now.map((s) => s.key));
+    const visible = open ? steps : steps.filter((s) => shown.has(s.key) || newest.has(s.key));
+    // The line after the run goes on from the last step it shows (times.tsx).
+    const ends = useContext(RunEndsContext);
+    const first = steps[0]?.key;
+    const end = timed ? (calls.length < 2 ? steps : visible).at(-1)?.ts : undefined;
+    useLayoutEffect(() => {
+      if (ends && first) ends.set(first, end);
+    }, [ends, first, end]);
+    useLayoutEffect(() => () => void (ends && first && ends.set(first, undefined)), [ends, first]);
     // A call on its own is a line of its own.
     if (calls.length < 2)
       return steps.map((s, i) =>
@@ -785,14 +804,8 @@ export const Run = memo(
           step(s, false)
         ),
       );
-    // Folded, a run that goes on shows what it does now: its calls in
-    // progress, or else its newest step.
-    const pending = running ? calls.filter((t) => !t.result) : [];
-    const now = active ? (pending.length ? pending : steps.slice(-1)) : [];
     // Its line says what its calls did, and only while none has, what they do.
     const done = pending.length ? calls.filter((t) => !pending.includes(t)) : calls;
-    const newest = new Set(now.map((s) => s.key));
-    const visible = open ? steps : steps.filter((s) => shown.has(s.key) || newest.has(s.key));
     const failed = calls.filter((t) => t.result?.isError).length;
     const left = calls.filter((t) => {
       const task = tasks?.get(t.key);

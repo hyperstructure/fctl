@@ -506,15 +506,37 @@ describe("when each line came", () => {
     expect(times(c)).toEqual(["09:00 (under the pointer)", "09:00 (under the pointer)", "09:01"]);
     const run = [...c.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Ran 3 commands"));
     act(() => run?.click());
-    // Its first step's time is the run's own.
+    // Its first step's time is the run's own, and the line after it goes on from its last.
     expect(times(c)).toEqual([
       "09:00 (under the pointer)",
       "09:00 (under the pointer)",
       "09:00 (under the pointer)",
       "09:01",
-      "09:01",
+      "09:01 (under the pointer)",
     ]);
     expect(c.querySelectorAll("time.row-time.nested")).toHaveLength(2);
+    // Folded again, from the run's own line.
+    act(() => run?.click());
+    expect(times(c)).toEqual(["09:00 (under the pointer)", "09:00 (under the pointer)", "09:01"]);
+  });
+
+  it("puts the day beside a step of a run that opens where a new one starts, and not again after it", () => {
+    const c = transcript(
+      [
+        said("Late.", at(23, 58, 0, 1)),
+        ran("List the files", at(23, 59, 0, 1)),
+        ran("Run the tests", at(0, 2, 0, 2)),
+        said("Done.", at(0, 2, 30, 2)),
+      ],
+      "idle",
+    );
+    const days = () => [...c.querySelectorAll(".row-day")].map((d) => d.textContent);
+    expect(days()).toEqual(["Mar 1", "Mar 2"]);
+    const run = [...c.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Ran 2 commands"));
+    act(() => run?.click());
+    expect(days()).toEqual(["Mar 1", "Mar 2"]);
+    expect(c.querySelector("time.row-time.nested .row-day")?.textContent).toBe("Mar 2");
+    expect(times(c).at(-1)).toBe("00:02 (under the pointer)");
   });
 
   it("gives a message from fctl that opens a turn its time, which a person's card says itself", () => {
