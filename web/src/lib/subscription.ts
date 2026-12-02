@@ -37,9 +37,10 @@ export function takeOverOf(
   const runsOn = session.claude ?? session.created_by;
   if (runsOn.id !== me.user.id) return { whose: runsOn.name, waits: session.status === "paused" };
   // Yours: only to move it to the connection its workspace's sessions use now, as the server
-  // picks it, when that's another one.
+  // picks it, when that's another one: one of two that work, or one that works where the session's
+  // stopped working (Claude refused it, or it was removed).
   const now = workspaceConnection(active, connections.chosen);
-  if (active.length < 2 || !now || !connections.mine || connections.mine === now) return undefined;
+  if (!now || !connections.mine || connections.mine === now) return undefined;
   return { waits: session.status === "paused" };
 }
 

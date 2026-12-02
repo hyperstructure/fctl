@@ -47,6 +47,67 @@ fn results_count_the_turns_still_waiting() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_refused_credential_stays_refused_and_login_is_unavailable() -> Result<(), Box<dyn Error>> {
+    let mut claude = Command::new(env!("CARGO_BIN_EXE_fake-claude"))
+        .env("FAKE_CLAUDE_DELAY_MS", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (Some(mut stdin), Some(stdout)) = (claude.stdin.take(), claude.stdout.take()) else {
+        return Err("fake-claude's stdin and stdout aren't piped".into());
+    };
+    // Claude refuses the token, then every turn after, as Claude Code's
+    // are; a sign-in command gets its own answer.
+    let turns: String = ["refused", "try again", "/login"]
+        .iter()
+        .map(|text| {
+            format!(
+                "{}\n",
+                json!({"type": "user", "message": {"role": "user", "content": text}})
+            )
+        })
+        .collect();
+    stdin.write_all(turns.as_bytes())?;
+    let mut said = Vec::new();
+    let mut results = 0;
+    for line in BufReader::new(stdout).lines() {
+        let v: Value = serde_json::from_str(&line?)?;
+        match v["type"].as_str() {
+            Some("assistant") => said.push((
+                v["message"]["content"][0]["text"].clone(),
+                v["error"].clone(),
+                v["local_command_outcome"]["kind"].clone(),
+            )),
+            Some("result") => results += 1,
+            _ => {}
+        }
+        if results == 3 {
+            break;
+        }
+    }
+    drop(stdin);
+    claude.wait()?;
+    let refused = (
+        json!("Failed to authenticate. API Error: 401 OAuth access token is invalid."),
+        json!("authentication_failed"),
+        Value::Null,
+    );
+    assert_eq!(
+        said,
+        [
+            refused.clone(),
+            refused,
+            (
+                json!("/login isn't available in this environment."),
+                Value::Null,
+                json!("unavailable_headless")
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn warns_about_the_week_as_claude_code_does() -> Result<(), Box<dyn Error>> {
     let mut claude = Command::new(env!("CARGO_BIN_EXE_fake-claude"))
         .env("FAKE_CLAUDE_DELAY_MS", "1")

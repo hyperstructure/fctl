@@ -334,6 +334,20 @@ function item(out: Out, part: string, it: Item, outer: readonly Reveal[], cwd?: 
     case "status":
       if (it.reason) push(out, `status:${it.key}`, part, it.seq, it.reason, []);
       return;
+    // What Claude Code said, under what the page says of it: open where it folds (a settled refusal).
+    case "refused":
+      push(
+        out,
+        `refused:${it.key}`,
+        part,
+        it.seq,
+        it.text,
+        it.settled ? [[`refused:${it.key}`, "open"]] : [],
+      );
+      return;
+    case "sign_in":
+      push(out, `sign_in:${it.key}`, part, it.seq, it.text, []);
+      return;
     default:
       return;
   }

@@ -112,7 +112,8 @@ function besideThread(it: Item): boolean {
 
 /**
  * What the conversation alone keeps (`quiet`): people's messages, what the agent said and asked,
- * its retrospectives, the screenshots it published and reviews it posted, and failures.
+ * its retrospectives, the screenshots it published and reviews it posted, and failures, Claude
+ * refusing the session's connection among them.
  */
 function inConversation(p: Part<Item>): boolean {
   if (p.kind === "run") return false;
@@ -120,6 +121,8 @@ function inConversation(p: Part<Item>): boolean {
   switch (it.kind) {
     case "user":
     case "prose":
+    case "refused":
+    case "sign_in":
       return true;
     case "status":
       return it.status === "failed";

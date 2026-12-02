@@ -9,6 +9,7 @@ import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { Spinner, Textarea, TextareaControls, toast } from "@/components/ui";
 import type * as G from "@/gen";
 import { filesFromPaste } from "@/lib/attachments";
+import { isSignInCommand } from "@/lib/claude-refused";
 import { cn } from "@/lib/cn";
 import { useShortcut } from "@/lib/shortcuts";
 import {
@@ -19,6 +20,7 @@ import {
   useAttachments,
   useFileDrop,
 } from "./attachments";
+import { SignInHint } from "./claude-refused";
 import { type MovedOn, MovedOnCard, MovedOnLine } from "./moved-on";
 
 export function Composer({
@@ -36,6 +38,8 @@ export function Composer({
   limitOf,
   movedOn,
   suspended,
+  refused,
+  onConnectClaude,
 }: {
   status?: G.SessionStatus;
   role?: G.SessionRole;
@@ -59,6 +63,13 @@ export function Composer({
   movedOn?: MovedOn;
   /** Its microVM is suspended: a message resumes it first. */
   suspended?: boolean;
+  /**
+   * While Claude refuses the connection it runs on: the line that says so over the box, where a
+   * message would fail the same way (claude-refused.tsx).
+   */
+  refused?: ReactNode;
+  /** Connects Claude, for someone who types /login, which the session's Claude Code can't run. */
+  onConnectClaude?: () => void;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState<"here" | "there">();
@@ -82,6 +93,8 @@ export function Composer({
     ref.current?.focus();
   }, canSend);
   const ready = !!text.trim() || files.drafts.length > 0;
+  // /login or /logout, about to go to a Claude Code that can't run it.
+  const signIn = isSignInCommand(text) ? text.trim().split(/\s/)[0] : undefined;
   useShortcut("reply", () => ref.current?.focus());
   // The card closes with the message (once it's emptied, unless on its way) and with the session:
   // a message typed afresh asks afresh. Sent here anyway, it asks no more until the reader leaves.
@@ -169,6 +182,10 @@ export function Composer({
           </span>
         ) : movedOn && !askOpen ? (
           <MovedOnLine to={movedOn} />
+        ) : signIn ? (
+          <SignInHint command={signIn} onConnect={onConnectClaude} />
+        ) : refused ? (
+          refused
         ) : (
           onTakeOver && (
             <span className="animate-fade flex min-w-0 items-center gap-1.5">

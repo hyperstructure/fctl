@@ -5,6 +5,7 @@
 // only when their own content moves.
 
 import type * as G from "@/gen";
+import { answered, type Refusal, refusalOf, signInCommandOf } from "./claude-refused";
 import {
   type ClaudeMessage,
   isAssistant,
@@ -87,7 +88,19 @@ export type Item =
   | (Base & { kind: "interrupt"; by?: G.UserRef })
   /** Claude Code started, in `cwd`. */
   | (Base & { kind: "init"; model: string; version?: string; cwd?: string })
-  | (Base & { kind: "limit"; status: string; resetsAt?: number; limit?: string });
+  | (Base & { kind: "limit"; status: string; resetsAt?: number; limit?: string })
+  /**
+   * Claude refused the Claude connection the session runs on, or Claude Code had none it could use,
+   * in Claude Code's words (`text`, lib/claude-refused.ts). Once Claude answers again, the session
+   * starts again (a resume, a take-over), or Claude refuses again later, it no longer asks for
+   * anything (`settled`).
+   */
+  | (Base & { kind: "refused"; why: Refusal; text: string; settled?: Settled })
+  /** Claude Code answered a sign-in command typed into the session (`/login`) that it can't run one. */
+  | (Base & { kind: "sign_in"; command: string; text: string });
+
+/** What became of a refusal: Claude answered since, the session started again, or Claude refused again. */
+export type Settled = "answered" | "restarted" | "again";
 
 export type Tool = Extract<Item, { kind: "tool" }>;
 
@@ -211,6 +224,8 @@ export class TranscriptBuilder {
   /** Each retrospective as its last notice had it. */
   private retros = new Map<string, G.Retrospective>();
   private setupOpen = true;
+  /** Where the newest refusal of the session's Claude connection is, while nothing settled it. */
+  private refusal?: number;
 
   /** Appends events (in seq order); returns the new items array. */
   add(events: G.SessionEvent[]): Item[] {
@@ -367,7 +382,11 @@ export class TranscriptBuilder {
           return;
         }
         if (SHOWN_STATUSES.has(st)) {
-          if (st === "queued") this.setupOpen = true; // a resume sets up again
+          if (st === "queued") {
+            this.setupOpen = true; // a resume sets up again
+            // On the connection it was moved to, or the one it ran on: what it says then is new.
+            this.settle(items, "restarted");
+          }
           items.push({
             ...base,
             kind: "status",
@@ -455,8 +474,23 @@ export class TranscriptBuilder {
     if (isAssistant(m)) {
       // A subagent's work goes under the call that started it, when that is loaded.
       const parent = m.parent_tool_use_id;
+      if (answered(m)) this.settle(items, "answered");
       if (parent && !this.tools.has(parent)) return;
       if (!parent) this.closeSetup(items, ev.ts);
+      // Claude Code's own words for a connection Claude refused, and for a sign-in it can't run,
+      // become what the page says of them instead (lib/claude-refused.ts).
+      const refusal = parent ? undefined : refusalOf(m);
+      if (refusal) {
+        this.settle(items, "again");
+        this.refusal = items.length;
+        items.push({ ...base, kind: "refused", key: `ref-${ev.seq}`, ...refusal });
+        return;
+      }
+      const command = parent ? undefined : signInCommandOf(m);
+      if (command) {
+        items.push({ ...base, kind: "sign_in", key: `si-${ev.seq}`, ...command });
+        return;
+      }
       m.message.content.forEach((b, n) => {
         const key = `${m.message.id}-${ev.seq}-${n}`;
         if (b.type === "text" && "text" in b && b.text.trim()) {
@@ -544,6 +578,15 @@ export class TranscriptBuilder {
         });
       }
     }
+  }
+
+  /** The newest refusal, unless something settled it already, is settled now, as `how` says. */
+  private settle(items: Item[], how: Settled) {
+    const i = this.refusal;
+    if (i === undefined) return;
+    this.refusal = undefined;
+    const it = items[i];
+    if (it?.kind === "refused" && !it.settled) this.replace(items, i, { ...it, settled: how });
   }
 
   /**
