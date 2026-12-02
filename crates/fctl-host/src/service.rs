@@ -1,4 +1,5 @@
-//! Running the host as a service: launchd on macOS, systemd (user) on Linux.
+//! Running the host as a service: launchd on macOS, systemd (user) on Linux;
+//! and, on Linux, finding a host that runs outside it ([`outside`]).
 
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,13 @@ pub fn log_location() -> String {
 /// that this user can read.
 pub fn log_tail(lines: usize) -> Result<Option<Vec<String>>> {
     if !cfg!(target_os = "macos") {
-        return journal_tail("journalctl", lines);
+        // The unit of your own that runs the host, where the host service
+        // doesn't.
+        let unit = (!status().1)
+            .then(outside)
+            .flatten()
+            .and_then(|o| o.journal());
+        return journal_tail("journalctl", unit.as_deref().unwrap_or(USER_UNIT), lines);
     }
     let path = log_path();
     match std::fs::read_to_string(&path) {
@@ -48,7 +55,21 @@ pub fn log_tail(lines: usize) -> Result<Option<Vec<String>>> {
 
 /// Why a host has no log, when [`log_tail`] finds none.
 pub fn why_no_log() -> String {
-    if !status().0 {
+    let (installed, running) = status();
+    if !running && let Some(o) = outside() {
+        match &o.unit {
+            Some(Unit { name, system: true }) => format!(
+                "The journal has nothing from {name} that you can read: `sudo journalctl -u {name}` shows the host's log"
+            ),
+            Some(Unit { name, .. }) => format!(
+                "The journal has nothing from {name} that you can read: where journald keeps no persistent journal, `sudo journalctl _SYSTEMD_USER_UNIT={name}` shows the host's log"
+            ),
+            None => format!(
+                "The host runs {}, and prints its log where it was started",
+                o.how()
+            ),
+        }
+    } else if !installed {
         "The host service isn't installed, so there's no log: `fctl host run` prints the host's log as it runs".into()
     } else if cfg!(target_os = "macos") {
         format!("No log at {}", log_path().display())
@@ -57,19 +78,14 @@ pub fn why_no_log() -> String {
     }
 }
 
-fn journal_tail(journalctl: &str, lines: usize) -> Result<Option<Vec<String>>> {
+/// The last `lines` lines of the journal's log of the unit that `unit`
+/// (`--user-unit=…` or `--unit=…`) picks out.
+fn journal_tail(journalctl: &str, unit: &str, lines: usize) -> Result<Option<Vec<String>>> {
     if lines == 0 {
         return Ok(Some(Vec::new()));
     }
     let n = lines.to_string();
-    let args = [
-        USER_UNIT,
-        "--output=cat",
-        "--lines",
-        &n,
-        "--quiet",
-        "--no-pager",
-    ];
+    let args = [unit, "--output=cat", "--lines", &n, "--quiet", "--no-pager"];
     match sh(journalctl, &args) {
         Ok(text) => {
             let tail: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -363,6 +379,204 @@ pub fn status() -> (bool, bool) {
     }
 }
 
+/// A host that runs on this machine outside the host service, with this
+/// configuration: `fctl host run` that a systemd unit of your own runs (a
+/// system unit, under a user of its own, say), or that someone started in
+/// a terminal. `fctl host install --no-service` leaves running it to you.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Outside {
+    pub pid: u32,
+    /// Its user's name, or its uid where the system has no name for it.
+    pub user: String,
+    /// The systemd unit that runs it, if one does.
+    pub unit: Option<Unit>,
+}
+
+/// A systemd unit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Unit {
+    /// `fctl-host.service`.
+    pub name: String,
+    /// The system's manager runs it, rather than its user's.
+    pub system: bool,
+}
+
+impl Outside {
+    /// Where it runs, after "the host runs": `in the systemd system unit
+    /// fctl-host.service, as fctl (pid 4242)`.
+    pub fn how(&self) -> String {
+        let (pid, user) = (self.pid, &self.user);
+        match &self.unit {
+            Some(Unit { name, system: true }) => {
+                format!("in the systemd system unit {name}, as {user} (pid {pid})")
+            }
+            Some(Unit { name, .. }) => format!("in {user}'s systemd user unit {name} (pid {pid})"),
+            None => format!("as {user} (pid {pid}), outside any service"),
+        }
+    }
+
+    /// The command that restarts it, when a unit runs it.
+    pub fn restart(&self) -> Option<String> {
+        self.unit.as_ref().map(|u| match u.system {
+            true => format!("sudo systemctl restart {}", u.name),
+            false => format!("systemctl --user restart {}", u.name),
+        })
+    }
+
+    /// How `journalctl` picks out its log, when a unit runs it.
+    fn journal(&self) -> Option<String> {
+        self.unit.as_ref().map(|u| match u.system {
+            true => format!("--unit={}", u.name),
+            false => format!("--user-unit={}", u.name),
+        })
+    }
+}
+
+/// The host that runs here outside the host service, with this process's
+/// configuration directory, if one does; the one with the lowest pid, if
+/// several do. Another user's counts only where its environment says its
+/// configuration directory is this one, as it does to root. Ask only where the host service doesn't run (`status`): this
+/// would find its host too. On Linux only, from `/proc`, which shows every
+/// user's processes unless it is mounted with `hidepid`.
+pub fn outside() -> Option<Outside> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::outside()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{Outside, args, config_dir_in, runs_host, status_uid, unit_of};
+    use nix::unistd::{Uid, User, getuid};
+    use std::path::{Path, PathBuf};
+
+    /// `path` with its links resolved, where it exists.
+    fn resolved(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    pub fn outside() -> Option<Outside> {
+        let ours = resolved(&crate::config::config_dir());
+        let me = std::process::id();
+        let mut pids: Vec<u32> = std::fs::read_dir("/proc")
+            .ok()?
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+            .filter(|&pid| pid != me)
+            .collect();
+        pids.sort_unstable();
+        pids.into_iter().find_map(|pid| {
+            let proc = PathBuf::from(format!("/proc/{pid}"));
+            if !runs_host(&args(&std::fs::read(proc.join("cmdline")).ok()?)) {
+                return None;
+            }
+            let uid = status_uid(&std::fs::read_to_string(proc.join("status")).ok()?)?;
+            // Its environment says whether it is another host's, such as a
+            // development stack's. Only root and its user in its group may
+            // read it: a host `sg` started in Docker's group hides it from
+            // its own user too, while another user's is someone else's.
+            match std::fs::read(proc.join("environ")) {
+                Ok(environ) => {
+                    if let Some(theirs) = config_dir_in(&environ)
+                        && resolved(&theirs) != ours
+                    {
+                        return None;
+                    }
+                }
+                Err(_) if uid != getuid().as_raw() => return None,
+                Err(_) => {}
+            }
+            let user = User::from_uid(Uid::from_raw(uid))
+                .ok()
+                .flatten()
+                .map_or_else(|| uid.to_string(), |u| u.name);
+            let unit = std::fs::read_to_string(proc.join("cgroup"))
+                .ok()
+                .and_then(|c| unit_of(&c));
+            Some(Outside { pid, user, unit })
+        })
+    }
+}
+
+/// A process's arguments, from its `/proc/<pid>/cmdline`.
+#[cfg(any(target_os = "linux", test))]
+fn args(cmdline: &[u8]) -> Vec<&[u8]> {
+    cmdline
+        .split(|&b| b == 0)
+        .filter(|a| !a.is_empty())
+        .collect()
+}
+
+/// Whether a process with these arguments is a host: `fctl host run`, with
+/// fctl at any path and global options anywhere.
+#[cfg(any(target_os = "linux", test))]
+fn runs_host(args: &[&[u8]]) -> bool {
+    let Some((exe, rest)) = args.split_first() else {
+        return false;
+    };
+    exe.rsplit(|&b| b == b'/').next() == Some(b"fctl".as_slice())
+        && rest.windows(2).any(|w| w == [b"host".as_slice(), b"run"])
+}
+
+/// The configuration directory of a process with the environment `environ`
+/// (its `/proc/<pid>/environ`), as [`crate::config::config_dir`] finds
+/// this one's; `None` when it depends on the directory it runs in.
+#[cfg(any(target_os = "linux", test))]
+fn config_dir_in(environ: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let var = |name: &str| {
+        environ.split(|&b| b == 0).find_map(|v| {
+            let value = v.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+            Some(std::ffi::OsStr::from_bytes(value).to_os_string())
+        })
+    };
+    let dir = crate::config::config_dir_of(var);
+    dir.is_absolute().then_some(dir)
+}
+
+/// A process's real user id, from its `/proc/<pid>/status`.
+#[cfg(any(target_os = "linux", test))]
+fn status_uid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The systemd unit a process runs in, from its `/proc/<pid>/cgroup`: the
+/// last service on its path in the unified hierarchy (`0::/system.slice/
+/// fctl-host.service`), or in cgroup v1's `name=systemd`. A service under
+/// a user's manager (`user@1000.service/app.slice/…`) is a user unit; a
+/// scope (a login, a terminal's tab, a container) is no unit.
+#[cfg(any(target_os = "linux", test))]
+fn unit_of(cgroup: &str) -> Option<Unit> {
+    let path = cgroup.lines().find_map(|l| {
+        let (_, rest) = l.split_once(':')?;
+        let (controllers, path) = rest.split_once(':')?;
+        (controllers.is_empty() || controllers == "name=systemd").then_some(path)
+    })?;
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let manager = parts
+        .iter()
+        .position(|p| p.starts_with("user@") && p.ends_with(".service"));
+    let within = match manager {
+        Some(at) => parts.get(at + 1..).unwrap_or_default(),
+        None => &parts,
+    };
+    let name = within.iter().rev().find(|p| p.ends_with(".service"))?;
+    Some(Unit {
+        name: (*name).to_owned(),
+        system: manager.is_none(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,7 +615,7 @@ mod tests {
         use crate::driver::fake::write_script;
         let dir = tempfile::tempdir()?;
         let journalctl = dir.path().join("journalctl");
-        let run = |lines| journal_tail(&journalctl.display().to_string(), lines);
+        let run = |lines| journal_tail(&journalctl.display().to_string(), USER_UNIT, lines);
         // A stand-in that notes what it was asked, and has two lines.
         write_script(
             &journalctl,
@@ -431,6 +645,157 @@ mod tests {
         let error = run(100).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(error.ends_with(": Failed to open journal"), "{error}");
         Ok(())
+    }
+
+    #[test]
+    fn finds_hosts_by_their_arguments() {
+        let host = |cmdline: &[u8]| runs_host(&args(cmdline));
+        assert!(host(b"/usr/local/bin/fctl\0host\0run\0"));
+        assert!(host(b"fctl\0host\0run\0"));
+        assert!(host(
+            b"/home/fctl/.local/bin/fctl\0--server\0https://fctl.example\0host\0run\0"
+        ));
+        // Other commands, other programs, and `sg`, which starts a host in
+        // Docker's group with its command in one argument.
+        assert!(!host(b"/usr/local/bin/fctl\0host\0doctor\0"));
+        assert!(!host(b"/usr/local/bin/fctl\0run\0host\0"));
+        assert!(!host(b"/opt/fctl/bin/fctl-agent\0host\0run\0"));
+        assert!(!host(
+            b"sg\0docker\0-c\0exec '/usr/local/bin/fctl' 'host' 'run'\0"
+        ));
+        assert!(!host(b"vim\0fctl\0host\0run\0"));
+        assert!(!host(b""));
+    }
+
+    #[test]
+    fn finds_the_configuration_of_another_process() {
+        let dir = |environ: &[u8]| config_dir_in(environ);
+        assert_eq!(
+            dir(b"LANG=C.UTF-8\0HOME=/home/fctl\0USER=fctl\0"),
+            Some(PathBuf::from("/home/fctl/.config/fctl"))
+        );
+        assert_eq!(
+            dir(b"HOME=/home/fctl\0XDG_CONFIG_HOME=/srv/config\0"),
+            Some(PathBuf::from("/srv/config/fctl"))
+        );
+        assert_eq!(
+            dir(b"HOME=/home/fctl\0FCTL_CONFIG_DIR=/etc/fctl\0"),
+            Some(PathBuf::from("/etc/fctl"))
+        );
+        // A variable that only starts with the name is another one.
+        assert_eq!(
+            dir(b"HOMEDIR=/nowhere\0HOME=/var/lib/fctl\0"),
+            Some(PathBuf::from("/var/lib/fctl/.config/fctl"))
+        );
+        // Without a home, it is relative to where the process runs.
+        assert_eq!(dir(b"PATH=/usr/bin\0"), None);
+    }
+
+    #[test]
+    fn reads_a_process_s_user() {
+        let status = "Name:\tfctl\nUmask:\t0022\nState:\tS (sleeping)\nUid:\t998\t998\t998\t998\nGid:\t998\t998\t998\t998\n";
+        assert_eq!(status_uid(status), Some(998));
+        assert_eq!(status_uid("Name:\tfctl\n"), None);
+    }
+
+    #[test]
+    fn finds_the_unit_that_runs_a_process() {
+        let system = |name: &str| {
+            Some(Unit {
+                name: name.into(),
+                system: true,
+            })
+        };
+        let user = |name: &str| {
+            Some(Unit {
+                name: name.into(),
+                system: false,
+            })
+        };
+        // cgroup v2.
+        assert_eq!(
+            unit_of("0::/system.slice/fctl-host.service\n"),
+            system("fctl-host.service")
+        );
+        assert_eq!(
+            unit_of("0::/system.slice/system-fctl.slice/fctl@runner.service\n"),
+            system("fctl@runner.service")
+        );
+        assert_eq!(
+            unit_of(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/fctl-host.service\n"
+            ),
+            user("fctl-host.service")
+        );
+        // cgroup v1, and both, which agree.
+        let v1 = "12:pids:/system.slice/fctl-host.service\n11:memory:/system.slice/fctl-host.service\n1:name=systemd:/system.slice/fctl-host.service\n";
+        assert_eq!(unit_of(v1), system("fctl-host.service"));
+        assert_eq!(
+            unit_of(
+                "1:name=systemd:/system.slice/fctl-host.service\n0::/system.slice/fctl-host.service\n"
+            ),
+            system("fctl-host.service")
+        );
+        // A login over SSH, a terminal's tab, the user manager itself, a
+        // container, and a cgroup namespace's root: no unit.
+        assert_eq!(
+            unit_of("0::/user.slice/user-1000.slice/session-4.scope\n"),
+            None
+        );
+        assert_eq!(
+            unit_of(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-1f2e.scope\n"
+            ),
+            None
+        );
+        assert_eq!(
+            unit_of("0::/user.slice/user-1000.slice/user@1000.service/init.scope\n"),
+            None
+        );
+        assert_eq!(unit_of("0::/system.slice/docker-0a1b2c.scope\n"), None);
+        assert_eq!(unit_of("0::/\n"), None);
+        assert_eq!(unit_of(""), None);
+    }
+
+    #[test]
+    fn says_where_a_host_outside_the_service_runs() {
+        let at = |unit: Option<(&str, bool)>| Outside {
+            pid: 4242,
+            user: "fctl".into(),
+            unit: unit.map(|(name, system)| Unit {
+                name: name.into(),
+                system,
+            }),
+        };
+        let system = at(Some(("fctl-host.service", true)));
+        assert_eq!(
+            system.how(),
+            "in the systemd system unit fctl-host.service, as fctl (pid 4242)"
+        );
+        assert_eq!(
+            system.restart().as_deref(),
+            Some("sudo systemctl restart fctl-host.service")
+        );
+        assert_eq!(
+            system.journal().as_deref(),
+            Some("--unit=fctl-host.service")
+        );
+        let user = at(Some(("runner.service", false)));
+        assert_eq!(
+            user.how(),
+            "in fctl's systemd user unit runner.service (pid 4242)"
+        );
+        assert_eq!(
+            user.restart().as_deref(),
+            Some("systemctl --user restart runner.service")
+        );
+        assert_eq!(
+            user.journal().as_deref(),
+            Some("--user-unit=runner.service")
+        );
+        let terminal = at(None);
+        assert_eq!(terminal.how(), "as fctl (pid 4242), outside any service");
+        assert_eq!((terminal.restart(), terminal.journal()), (None, None));
     }
 
     #[test]

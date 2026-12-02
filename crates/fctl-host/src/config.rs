@@ -388,13 +388,19 @@ pub const NOT_A_RUNNER: &str = "This machine isn't a runner yet: `fctl host inst
 
 /// `~/.config/fctl` (or `$FCTL_CONFIG_DIR`).
 pub fn config_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("FCTL_CONFIG_DIR") {
+    config_dir_of(|name| std::env::var_os(name))
+}
+
+/// The configuration directory of a process whose environment variables
+/// `var` reads, as [`config_dir`] finds this one's.
+pub fn config_dir_of(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(d) = var("FCTL_CONFIG_DIR") {
         return PathBuf::from(d);
     }
-    let home = std::env::var_os("HOME")
+    let home = var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    match std::env::var_os("XDG_CONFIG_HOME") {
+    match var("XDG_CONFIG_HOME") {
         Some(x) => PathBuf::from(x).join("fctl"),
         None => home.join(".config/fctl"),
     }
