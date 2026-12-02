@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type * as G from "@/gen";
-import { takeOverOf, workspaceConnection } from "./subscription";
+import { connectionOf, takeOverOf, workspaceConnection } from "./subscription";
 
 const ada: G.UserRef = { id: "usr_ada", name: "Ada" };
 const bo: G.UserRef = { id: "usr_bo", name: "Bo" };
@@ -56,6 +56,15 @@ describe("takeOverOf", () => {
         chosen: "cred_2",
       }),
     ).toBeUndefined();
+  });
+
+  it("reads which of your connections a session runs on from its own request", () => {
+    expect(connectionOf(undefined)).toBeUndefined();
+    expect(connectionOf(session({ claude: ada, claude_connection: "cred_1" }))).toBe("cred_1");
+    // Someone else's: which one is theirs to know.
+    expect(connectionOf(session({ claude: bo }))).toBeUndefined();
+    // Neither the connection nor whose it is: it runs on none that still exists.
+    expect(connectionOf(session())).toBeNull();
   });
 
   it("picks the workspace's connection as the server does", () => {

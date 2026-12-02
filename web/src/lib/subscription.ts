@@ -46,6 +46,19 @@ export function takeOverOf(
 }
 
 /**
+ * Which of your connections a session runs on, from its own request (`GET /sessions/{id}`), for
+ * `takeOverOf`'s `mine`: its id; `null` when the session runs on no connection that still exists,
+ * as when the one it ran on was removed (the request names neither its connection nor whose it
+ * is, which come from the same row); unknown without the request, or when it runs on someone
+ * else's.
+ */
+export function connectionOf(own: G.Session | undefined): string | null | undefined {
+  if (!own) return undefined;
+  if (own.claude_connection) return own.claude_connection;
+  return own.claude ? undefined : null;
+}
+
+/**
  * The connection your sessions in a workspace run on, as the server picks it: the one you chose
  * for it, else your default one, else your newest.
  */

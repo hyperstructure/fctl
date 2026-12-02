@@ -138,7 +138,7 @@ import { ariaShortcut, useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type DiskShort, diskOf, diskText, type Stall, stallText, useStall } from "@/lib/stall";
 import { besidePill, type StatusNote, statusNotes, suspendedTitle, waitsForYou } from "@/lib/status";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
-import { takeOverOf } from "@/lib/subscription";
+import { connectionOf, takeOverOf } from "@/lib/subscription";
 import type { Item } from "@/lib/transcript";
 import { factsOf, type Turn, type TurnFacts, turnOfSeq, turnSeq, turnsOf, turnTitle } from "@/lib/turns";
 import { cameAfter, newestSeq } from "@/lib/unseen";
@@ -414,10 +414,9 @@ export function SessionPage() {
   const claudeUrl = session && remoteControlUrl(session.remote_control, session.created_by, me?.user.id);
   const role = s.role ?? session?.role;
   const isOwner = role === "owner";
-  // Which of your connections it runs on: only the session's own request says, and without one
-  // there it runs on none that's still yours (the one it ran on was removed).
+  // Which of your connections it runs on: only the session's own request says.
   const connections = {
-    mine: initial.data ? (initial.data.claude_connection ?? null) : undefined,
+    mine: connectionOf(initial.data),
     chosen: workspace?.id ? workspaceIndex.get(workspace.id)?.claude : undefined,
   };
   // Whether you may move it to your Claude subscription now.
