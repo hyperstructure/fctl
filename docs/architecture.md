@@ -3363,7 +3363,13 @@ sessions to do it, and sets up what the work needs, as far as they let it
    attach to their answer (uploaded to that session) go to it in a
    message from them, with the answer as its text; the autopilot hears
    which went (`autopilot_asks.files`). A message that can't go (the
-   session failed, they can't message it) leaves the ask open.
+   session failed, they can't message it) leaves the ask open. Files
+   attached to the answer to a question about no session go to its own
+   session that asked (uploaded there), claimed for it without a message,
+   whatever it does now: a message would resume one that rests while it
+   is paused, or one a fresh session replaced. The autopilot hears of them
+   with the answer, with the `fctl files get <ref> <name>` that downloads
+   them.
 7. **Steering.** Notes (`POST …/autopilot/notes`, at most 30 kept) stay
    with it until someone removes them; a newer one wins over an older one
    and over the direction, which people change too. Each reaches it at

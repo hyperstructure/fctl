@@ -463,15 +463,22 @@ pub struct AutopilotAsk {
     pub secret: Option<AskedSecret>,
     /// The session it asks about, for a question: people open it from the
     /// ask, and files they attach to their answer go to it. Control planes
-    /// before it leave it out.
+    /// before it leave it out. Without it, files go to `session`.
     pub about: Option<AskedSession>,
+    /// It asked about a session that is gone since: files have nowhere to
+    /// go, so the answer takes words alone. Control planes before it leave
+    /// it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub about_gone: bool,
     pub status: AutopilotAskStatus,
     /// The answer, for a question someone answered, or why someone
     /// declined. Never a secret's value. Absent for an answer of files
     /// alone.
     pub answer: Option<String>,
     /// The files the answer sent to the session it asks about (`about`), in
-    /// a message from whoever answered.
+    /// a message from whoever answered; for a question about none, those
+    /// its session that asked (`session`) keeps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(
         feature = "ts",
@@ -903,7 +910,8 @@ pub struct CreateAutopilotAskRequest {
     /// The session a question is about (its id), in the autopilot's
     /// projects: one it started that needs files only people have, say.
     /// People open it from the ask, and the files they attach to their
-    /// answer go to it.
+    /// answer go to it. Absent, the autopilot's session that asks keeps
+    /// them.
     pub about: Option<SessionId>,
 }
 
@@ -920,7 +928,10 @@ pub struct AnswerAutopilotAskRequest {
     /// Files for the session the question is about (`AutopilotAsk.about`):
     /// ids from `POST /api/v1/sessions/{about}/attachments`. They go to it
     /// in a message from the caller, with the answer as its text, and the
-    /// autopilot hears which files went.
+    /// autopilot hears which files went. For a question about none, ids
+    /// from the autopilot's session that asked (`AutopilotAsk.session`),
+    /// which keeps them, without a message: the autopilot hears of them
+    /// with the answer, and downloads them from there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<crate::AttachmentId>>", optional))]
     pub attachments: Vec<crate::AttachmentId>,

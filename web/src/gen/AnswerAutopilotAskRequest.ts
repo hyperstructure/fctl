@@ -15,6 +15,9 @@ answer?: string, secret?: string,
  * Files for the session the question is about (`AutopilotAsk.about`):
  * ids from `POST /api/v1/sessions/{about}/attachments`. They go to it
  * in a message from the caller, with the answer as its text, and the
- * autopilot hears which files went.
+ * autopilot hears which files went. For a question about none, ids
+ * from the autopilot's session that asked (`AutopilotAsk.session`),
+ * which keeps them, without a message: the autopilot hears of them
+ * with the answer, and downloads them from there.
  */
 attachments?: Array<AttachmentId>, };

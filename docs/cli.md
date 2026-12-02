@@ -918,7 +918,7 @@ fctl autopilot -p crm                          # where it stands: what it asks, 
 fctl autopilot steer -p crm "Focus on the pipeline board this week."
 fctl autopilot asks --all                      # what autopilots ask you, across your workspaces
 fctl autopilot answer -p crm apa_01JC… "Stripe"
-fctl autopilot answer -p crm apa_01JC… --attach logo.svg "The dark one"   # files go to the session it asks about
+fctl autopilot answer -p crm apa_01JC… --attach logo.svg "The dark one"   # files go to the session it asks about, else to it
 fctl autopilot secret -p crm apa_01JC…         # the value it asked for, without showing it (or from stdin)
 fctl autopilot decline -p crm apa_01JC… --reason "Not yet: after launch"
 fctl autopilot log -p crm --limit 100
