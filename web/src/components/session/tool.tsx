@@ -41,7 +41,7 @@ import type * as G from "@/gen";
 import type { Json } from "@/lib/claude-types";
 import { cn } from "@/lib/cn";
 import { counts, firstLine, fromStrings, fromStructured, type Hunk } from "@/lib/diff";
-import { bytes, duration } from "@/lib/format";
+import { bytes, day, duration } from "@/lib/format";
 import { langOf } from "@/lib/highlight";
 import { formatOf, imageName, KEPT_DAYS, keptImageUrl, keptNow, type ToolImage } from "@/lib/kept-images";
 import { languageOf } from "@/lib/languages";
@@ -71,6 +71,7 @@ import { useRevealed, useWanted } from "./find";
 import { Busy, OpenLine, RailIcon, Thread, Tile, Unreadable } from "./lines";
 import { PathText } from "./path";
 import { Thinking } from "./thinking";
+import { newDay, newMinute, RowTime, RunEndsContext } from "./times";
 
 const ICONS: Record<string, ReactNode> = {
   Bash: <Terminal />,
@@ -698,6 +699,7 @@ export const Run = memo(
     active,
     up = false,
     progress,
+    timed = false,
   }: {
     steps: Work[];
     /** Whether the agent works on the turn the run is in, as far as the page knows. */
@@ -708,6 +710,11 @@ export const Run = memo(
     up?: boolean;
     /** How long its call in progress has run, as Claude Code reports it. */
     progress?: { id: string; seconds: number };
+    /**
+     * A run of the transcript's own, whose row has its first step's time (times.tsx): each step
+     * after the first shows its own, beside its line.
+     */
+    timed?: boolean;
   }) {
     const [open, setOpen] = useState(false);
     const [shown, setShown] = useState(none);
@@ -759,16 +766,46 @@ export const Run = memo(
         )}
       </Unreadable>
     );
-    // A call on its own is a line of its own.
-    if (calls.length < 2) return steps.map((s) => step(s, false));
+    // When each step came, after the run's first, whose time the row has.
+    const time = (s: Work, i: number, shown: Work[], line: "nested" | "step") => {
+      const before = i > 0 ? shown[i - 1] : steps[0];
+      return timed && s !== steps[0] ? (
+        <RowTime
+          ts={s.ts}
+          lead={newMinute(s.ts, before?.ts)}
+          day={newDay(s.ts, before?.ts) ? day(s.ts) : undefined}
+          step={line}
+        />
+      ) : null;
+    };
     // Folded, a run that goes on shows what it does now: its calls in
     // progress, or else its newest step.
     const pending = running ? calls.filter((t) => !t.result) : [];
     const now = active ? (pending.length ? pending : steps.slice(-1)) : [];
-    // Its line says what its calls did, and only while none has, what they do.
-    const done = pending.length ? calls.filter((t) => !pending.includes(t)) : calls;
     const newest = new Set(now.map((s) => s.key));
     const visible = open ? steps : steps.filter((s) => shown.has(s.key) || newest.has(s.key));
+    // The line after the run goes on from the last step it shows (times.tsx).
+    const ends = useContext(RunEndsContext);
+    const first = steps[0]?.key;
+    const end = timed ? (calls.length < 2 ? steps : visible).at(-1)?.ts : undefined;
+    useLayoutEffect(() => {
+      if (ends && first) ends.set(first, end);
+    }, [ends, first, end]);
+    useLayoutEffect(() => () => void (ends && first && ends.set(first, undefined)), [ends, first]);
+    // A call on its own is a line of its own.
+    if (calls.length < 2)
+      return steps.map((s, i) =>
+        timed && i > 0 ? (
+          <div key={s.key} className="time-scope relative">
+            {time(s, i, steps, "step")}
+            {step(s, false)}
+          </div>
+        ) : (
+          step(s, false)
+        ),
+      );
+    // Its line says what its calls did, and only while none has, what they do.
+    const done = pending.length ? calls.filter((t) => !pending.includes(t)) : calls;
     const failed = calls.filter((t) => t.result?.isError).length;
     const left = calls.filter((t) => {
       const task = tasks?.get(t.key);
@@ -816,7 +853,12 @@ export const Run = memo(
         {visible.length > 0 && (
           <Thread id={id} className="mb-1">
             {visible.map((s, i) => (
-              <div key={s.key} className="step-in" style={{ "--i": i } as CSSProperties}>
+              <div
+                key={s.key}
+                className={cn("step-in", timed && "time-scope relative")}
+                style={{ "--i": i } as CSSProperties}
+              >
+                {time(s, i, visible, "nested")}
                 {step(s, true)}
               </div>
             ))}
@@ -828,6 +870,7 @@ export const Run = memo(
   (a, b) =>
     a.running === b.running &&
     a.active === b.active &&
+    a.timed === b.timed &&
     a.up === b.up &&
     a.progress?.id === b.progress?.id &&
     a.progress?.seconds === b.progress?.seconds &&

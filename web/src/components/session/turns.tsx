@@ -61,6 +61,15 @@ import { AutopilotAuthorLine, WakeCard } from "./autopilot";
 import type { DiffGroup, DiffTarget } from "./diff-files";
 import { Chevron, Milestone, RailIcon, Unreadable } from "./lines";
 import { PathText } from "./path";
+import {
+  type FirstLine,
+  Leads,
+  RowTime,
+  RunEnds,
+  RunEndsContext,
+  useTimeSwipe,
+  useTimesInPlace,
+} from "./times";
 import { CallTasks, SessionImages, WorkDir } from "./tool";
 import {
   EarlierActivity,
@@ -210,6 +219,15 @@ export const TurnTranscript = memo(function TurnTranscript({
   const list = useRef<HTMLDivElement>(null);
   // Earlier activity goes in above the reader, who stays where they are.
   const keepPlace = useKeepPlace(list, loadingOlder);
+  // When each row came, in the margin (times.tsx): placed beside its first line, and on a phone
+  // swiped in from the right.
+  useTimesInPlace(list);
+  useTimeSwipe(list);
+  const [runEnds] = useState(() => new RunEnds());
+  const leads = new Leads();
+  /** A row's time; a run's row says which run it is (its first step's key), for the row after it. */
+  const timeOf = (ts: number | undefined, at: FirstLine, run?: string) =>
+    ts ? <RowTime ts={ts} at={at} {...leads.next(ts, run)} /> : null;
   useLayoutEffect(() => {
     if (loadingOlder) keepPlace();
   }, [loadingOlder, keepPlace]);
@@ -245,14 +263,21 @@ export const TurnTranscript = memo(function TurnTranscript({
     lineBefore(thread);
     const beside = p.kind === "item" && besideThread(p.item);
     const seq = p.kind === "run" ? p.steps[0]?.seq : p.item.seq;
+    const ts = p.kind === "run" ? p.steps[0]?.ts : p.item.ts;
     rows.push(
       <div
         key={p.key}
         data-item
         data-part={p.key}
-        className={cn(thread && "thread", thread && arrived(seq) && "arrive", sweep && "sweep")}
+        className={cn(
+          "time-scope relative",
+          thread && "thread",
+          thread && arrived(seq) && "arrive",
+          sweep && "sweep",
+        )}
         style={sweep}
       >
+        {timeOf(ts, beside ? "text" : "rail", p.kind === "run" ? p.steps[0]?.key : undefined)}
         <Unreadable>
           {beside ? (
             <div className="pl-[34px]">
@@ -281,9 +306,19 @@ export const TurnTranscript = memo(function TurnTranscript({
     if (turn.ask && turn.askPart) {
       // What came while the reader was away starts with this turn: the line says so above its card.
       reached(turn.askPart.key);
+      // A person's card says when it came, and the times after it go on from there; fctl's
+      // messages, which keep the transcript's look, have their time in the margin.
+      let time: ReactNode = null;
+      if (fromFctl(turn.ask)) time = timeOf(turn.ask.ts, "rail");
+      else leads.saw(turn.ask.ts);
       const isNew = lineDue;
       lineDue = false;
       if (isNew) lined = true;
+      const card = (
+        <Unreadable>
+          <AskCard item={turn.ask} sessionId={sessionId} />
+        </Unreadable>
+      );
       rows.push(
         <div
           key={turn.askPart.key}
@@ -294,9 +329,16 @@ export const TurnTranscript = memo(function TurnTranscript({
         >
           {gap}
           {isNew && <NewLine thread={false} className="-mt-2 mb-3" />}
-          <Unreadable>
-            <AskCard item={turn.ask} sessionId={sessionId} />
-          </Unreadable>
+          {/* The time is placed once, so it goes beside the card alone: what is above the card
+              comes and goes as earlier turns load and the reader reads. */}
+          {time ? (
+            <div className="time-scope relative">
+              {time}
+              {card}
+            </div>
+          ) : (
+            card
+          )}
         </div>,
       );
     } else if (first && hasMoreBefore) {
@@ -307,7 +349,8 @@ export const TurnTranscript = memo(function TurnTranscript({
       rows.push(
         <div key={`start-${turn.key}`} data-turn={turn.key} className={cn(!first && "pt-10")}>
           {gap}
-          <div className="thread thread-start">
+          <div className="thread thread-start time-scope">
+            {timeOf(start, "rail")}
             <Milestone icon={<Sparkle />}>The agent went on without a message</Milestone>
           </div>
         </div>,
@@ -338,9 +381,14 @@ export const TurnTranscript = memo(function TurnTranscript({
       rows.push(
         <div
           key={`end-${turn.end.key}`}
-          className={cn("thread thread-end", arrived(turn.end.seq) && "arrive", sweeping && "sweep")}
+          className={cn(
+            "thread thread-end time-scope",
+            arrived(turn.end.seq) && "arrive",
+            sweeping && "sweep",
+          )}
           style={sweepOf(0)}
         >
+          {timeOf(turn.end.ts, "rail")}
           <Outcome
             turn={turn}
             facts={factsOf(turn, t.cwd)}
@@ -381,7 +429,9 @@ export const TurnTranscript = memo(function TurnTranscript({
           )}
           <WorkDir value={t.cwd}>
             <SessionImages value={sessionId}>
-              <CallTasks.Provider value={byCall}>{rows}</CallTasks.Provider>
+              <CallTasks.Provider value={byCall}>
+                <RunEndsContext value={runEnds}>{rows}</RunEndsContext>
+              </CallTasks.Provider>
             </SessionImages>
           </WorkDir>
         </div>
@@ -418,14 +468,16 @@ function NewLine({ thread, className }: { thread: boolean; className?: string })
   );
 }
 
+/** A message from fctl about a pull request, a review, a ticket or Slack, which keeps its own look. */
+const fromFctl = (item: Ask) => !!(item.followUp || item.ticket || item.slack || item.review);
+
 /**
  * What someone asked, as the card that opens a turn: who, when and from where, and what they
  * wrote, with what they attached. Messages from fctl about a pull request, a review, a ticket or
  * Slack keep the look of the messages that come during a turn, which shows what happened there.
  */
 export function AskCard({ item, sessionId }: { item: Ask; sessionId: string }) {
-  if (item.followUp || item.ticket || item.slack || item.review)
-    return <UserMessage item={item} sessionId={sessionId} />;
+  if (fromFctl(item)) return <UserMessage item={item} sessionId={sessionId} />;
   // fctl woke an autopilot: what for, in a card of its own.
   if (item.wake) return <WakeCard item={item} />;
   const author = item.author;

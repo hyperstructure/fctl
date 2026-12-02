@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ComponentProps, type ReactNode, useContext } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as G from "@/gen";
+import { setHourCycle } from "@/lib/hour-cycle";
 import type { Stall } from "@/lib/stall";
 import { emptyLive, type Item, type Step, type Subagent } from "@/lib/transcript";
 import { TurnTranscript } from "./turns";
@@ -411,6 +412,158 @@ describe("a run of work", () => {
     expect(line(container, "List the files")?.getAttribute("aria-expanded")).toBe("true");
     expect(container.textContent).toContain("notes.md");
     expect(line(container, "Check the branch")).toBeDefined();
+  });
+});
+
+describe("when each line came", () => {
+  beforeEach(() => setHourCycle(24));
+  /** A moment in March 2026, which is never today. */
+  const at = (h: number, m: number, s = 0, d = 10) => new Date(2026, 2, d, h, m, s).getTime();
+  const today = new Date().setHours(9, 0, 0, 0);
+  const ask = (ts: number): Item => ({
+    kind: "user",
+    key: `u-${++seq}`,
+    seq,
+    ts,
+    author: ada,
+    text: "Fix the flaky test",
+    source: "web",
+  });
+  const said = (text: string, ts: number): Item => ({ ...prose(text), ts });
+  const ran = (description: string, ts: number): Item => ({
+    ...(tool("ok") as Extract<Item, { kind: "tool" }>),
+    ts,
+    input: { command: "true", description },
+  });
+  /** The times in the margin, in order: what each says, and whether it shows without a pointer. */
+  const times = (c: HTMLElement) =>
+    [...c.querySelectorAll<HTMLElement>("time.row-time")].map(
+      (t) => `${t.textContent}${t.classList.contains("lead") ? "" : " (under the pointer)"}`,
+    );
+
+  it("shows a line's time where its minute differs from the line's before it", () => {
+    const c = transcript(
+      [
+        ask(at(14, 30, 2)),
+        said("Looking.", at(14, 30, 9)),
+        ran("List the files", at(14, 31, 4)),
+        said("Found it.", at(14, 31, 40)),
+        said("Fixed.", at(14, 35, 0)),
+      ],
+      "idle",
+    );
+    // The message's card says when it came, its day too: the times go on from there.
+    expect(times(c)).toEqual(["14:30 (under the pointer)", "14:31", "14:31 (under the pointer)", "14:35"]);
+    expect(c.querySelector(".row-day")).toBeNull();
+  });
+
+  it("says the moment in full where the pointer rests, and leaves repeats out of what screen readers hear", () => {
+    const c = transcript(
+      [ask(today), said("Looking.", today + 20_000), said("Found it.", today + 65_000)],
+      "idle",
+    );
+    const [repeat, lead] = c.querySelectorAll<HTMLElement>("time.row-time");
+    expect(repeat?.getAttribute("title")).toMatch(/09:00:20/);
+    expect(repeat?.getAttribute("dateTime")).toBe(new Date(today + 20_000).toISOString());
+    expect(repeat?.getAttribute("aria-hidden")).toBe("true");
+    expect(lead?.getAttribute("title")).toMatch(/09:01:05/);
+    expect(lead?.getAttribute("aria-hidden")).toBeNull();
+  });
+
+  it("puts the day above the first time of each day, the transcript's first too when that isn't today", () => {
+    const c = transcript(
+      [
+        said("Late.", at(23, 58, 0, 1)),
+        said("Past midnight.", at(0, 3, 0, 2)),
+        said("Later.", at(0, 9, 0, 2)),
+      ],
+      "idle",
+    );
+    expect([...c.querySelectorAll(".row-day")].map((d) => d.textContent)).toEqual(["Mar 1", "Mar 2"]);
+    const now = transcript([said("Looking.", today), said("Found it.", today + 65_000)], "idle");
+    expect(now.querySelector(".row-day")).toBeNull();
+  });
+
+  it("sets the time of day apart on a 12-hour clock", () => {
+    setHourCycle(12);
+    const c = transcript([ask(today), said("Looking.", today + 5 * 3_600_000)], "idle");
+    expect(c.querySelector(".row-period")?.textContent).toBe("PM");
+    expect(c.querySelector("time.row-time")?.textContent?.replace(/\s/g, " ")).toBe("2:00 PM");
+  });
+
+  it("gives the steps of a run that opens their own times", () => {
+    const c = transcript(
+      [
+        ask(today),
+        said("Looking.", today + 500),
+        ran("List the files", today + 1_000),
+        ran("Read the test", today + 2_000),
+        ran("Run the tests", today + 70_000),
+        said("Done.", today + 90_000),
+      ],
+      "idle",
+    );
+    expect(times(c)).toEqual(["09:00 (under the pointer)", "09:00 (under the pointer)", "09:01"]);
+    const run = [...c.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Ran 3 commands"));
+    act(() => run?.click());
+    // Its first step's time is the run's own, and the line after it goes on from its last.
+    expect(times(c)).toEqual([
+      "09:00 (under the pointer)",
+      "09:00 (under the pointer)",
+      "09:00 (under the pointer)",
+      "09:01",
+      "09:01 (under the pointer)",
+    ]);
+    expect(c.querySelectorAll("time.row-time.nested")).toHaveLength(2);
+    // Folded again, from the run's own line.
+    act(() => run?.click());
+    expect(times(c)).toEqual(["09:00 (under the pointer)", "09:00 (under the pointer)", "09:01"]);
+  });
+
+  it("puts the day beside a step of a run that opens where a new one starts, and not again after it", () => {
+    const c = transcript(
+      [
+        said("Late.", at(23, 58, 0, 1)),
+        ran("List the files", at(23, 59, 0, 1)),
+        ran("Run the tests", at(0, 2, 0, 2)),
+        said("Done.", at(0, 2, 30, 2)),
+      ],
+      "idle",
+    );
+    const days = () => [...c.querySelectorAll(".row-day")].map((d) => d.textContent);
+    expect(days()).toEqual(["Mar 1", "Mar 2"]);
+    const run = [...c.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Ran 2 commands"));
+    act(() => run?.click());
+    expect(days()).toEqual(["Mar 1", "Mar 2"]);
+    expect(c.querySelector("time.row-time.nested .row-day")?.textContent).toBe("Mar 2");
+    expect(times(c).at(-1)).toBe("00:02 (under the pointer)");
+  });
+
+  it("gives a message from fctl that opens a turn its time, which a person's card says itself", () => {
+    const review: G.PassedOnReview = {
+      repo: { owner: "acme", name: "web" },
+      number: 12,
+      url: "https://github.com/acme/web/pull/12",
+      sha: "3f2a1c9d",
+      session: "ses_review",
+      findings: [{ severity: "medium", title: "A finding", path: "src/a.rs", line: 1 }],
+    };
+    const text = "fctl's review agent reviewed commit 3f2a1c9 …:\n\n1. A finding\n   Why.";
+    const told: Item = {
+      kind: "user",
+      key: "u-review",
+      seq: ++seq,
+      ts: today,
+      text,
+      source: "system",
+      review,
+    };
+    const c = transcript([told, said("Fixing.", today + 20_000), said("Done.", today + 120_000)], "idle");
+    expect(times(c)).toEqual(["09:00", "09:00 (under the pointer)", "09:02"]);
+    // Beside the card alone, which keeps its place there as what is above it comes and goes.
+    const time = c.querySelector("time.row-time");
+    expect(time?.parentElement?.hasAttribute("data-part")).toBe(false);
+    expect(time?.closest("[data-part]")?.textContent).toContain("found 1 issue");
   });
 });
 

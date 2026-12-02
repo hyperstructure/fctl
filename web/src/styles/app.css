@@ -805,6 +805,143 @@
   }
 }
 
+/* When each line of the new session page's transcript came (components/session/times.tsx). A
+   time sits at the middle of its line's first line (--time-y, which times.tsx measures), as wide
+   as the widest time on the clock times show on (--time-w) and right-aligned, so that minutes line
+   up; one wider than that grows to the left, away from the line. On a computer it hangs in the
+   margin left of the rail, and shows where its minute differs from the line's before it (`lead`),
+   the others where the pointer rests on their line or the keyboard is in it. On a phone it waits
+   past the right edge, and a finger that swipes the transcript left (--reveal, from 0 to 1) draws
+   in every time, the repeated ones fainter; letting go slides them away. */
+@property --reveal {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+:root {
+  --time-w: 2.125rem;
+}
+[data-clock="12"] {
+  --time-w: 3.125rem;
+}
+/* Quieter than the quietest ink, which stands out more on the dark page than on the light one: the
+   times are there to look up, not to read along. */
+:root,
+:root[data-theme="dark"] {
+  --time-ink: color-mix(in srgb, var(--c-ink-4) 75%, var(--c-canvas));
+}
+:root[data-theme="light"] {
+  --time-ink: color-mix(in srgb, var(--c-ink-4) 85%, var(--c-canvas));
+}
+.row-time {
+  position: absolute;
+  top: var(--time-y, 1rem);
+  width: max-content;
+  min-width: var(--time-w);
+  translate: 0 -50%;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--time-ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* "PM", "午後": smaller, beside the digits. */
+.row-period {
+  font-size: 9.5px;
+}
+/* The first time of a day, and of the transcript when that isn't today, has the day above it. */
+.row-day {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+/* A step of a run that opened: its line is set in beside the run's thread, or follows another
+   line of the run, at the middle of its icon. */
+.row-time.nested {
+  --time-indent: 34px;
+  --time-y: 0.875rem;
+}
+.row-time.step {
+  --time-y: 1rem;
+}
+@media (pointer: coarse) {
+  .row-time.nested {
+    --time-y: 1rem;
+  }
+  .row-time.step {
+    --time-y: 1.125rem;
+  }
+}
+@media (width >= 48rem) {
+  .row-time {
+    right: calc(100% + var(--time-indent, 0px) + 0.75rem);
+    opacity: 0;
+    transition:
+      opacity 150ms var(--ease-out),
+      color 150ms var(--ease-out);
+  }
+  .row-time.lead {
+    opacity: 1;
+  }
+  @media (hover: hover) {
+    .time-scope:hover > .row-time {
+      opacity: 1;
+      color: var(--c-ink-3);
+    }
+  }
+  /* And where the keyboard is on the line. */
+  .time-scope:has(:focus-visible) > .row-time {
+    opacity: 1;
+    color: var(--c-ink-3);
+  }
+  /* A line that comes while the reader watches: its time fades in as its thread draws to it. */
+  @media (prefers-reduced-motion: no-preference) {
+    .thread.arrive > .row-time.lead {
+      animation: fade 300ms var(--ease-out) 200ms both;
+    }
+  }
+}
+@media (width < 48rem) {
+  .turns {
+    touch-action: pan-y pinch-zoom;
+  }
+  .row-time {
+    right: calc(-0.75rem - var(--time-w));
+    opacity: calc(var(--reveal) * 0.6);
+  }
+  .row-time.lead {
+    opacity: var(--reveal);
+  }
+  .turns[data-swipe="back"] {
+    transition:
+      translate 380ms var(--ease-out),
+      --reveal 260ms var(--ease-out);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turns[data-swipe="back"] {
+    transition: none;
+  }
+}
+
+/* The session page's column (routes/session.tsx): the transcript, and the find bar and the message
+   box that line up with it, at most 760 px wide, in the middle. On a computer the transcript's
+   times need room in the margin on its left: where the margin is narrower, the column moves over
+   by as much as it falls short, and no more. */
+@media (width >= 48rem) {
+  .session-column {
+    padding-left: max(1.5rem, calc(var(--time-w) + 1.5rem - max(0px, (100% - 760px) / 2)));
+  }
+}
+
 /* The turn the agent works on, in the cover's ribbon of turns (components/session/glance.tsx): a
    light runs along it. */
 @media (prefers-reduced-motion: no-preference) {

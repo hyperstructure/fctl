@@ -38,6 +38,19 @@ const followUp = (events: G.FollowUpEvent[]): G.FollowUp => ({
 });
 
 describe("follow-ups in the transcript", () => {
+  it("say a comment's own time on a computer only where its minute isn't the message's", () => {
+    const ts = new Date(2026, 2, 10, 14, 30, 20).getTime();
+    const f = followUp([
+      said({ id: 1, body: "Same minute.", at: ts - 10_000 }),
+      said({ id: 2, body: "Earlier.", at: ts - 5 * 60_000 }),
+      said({ id: 3, body: "Unknown." }),
+    ]);
+    const c = render(<FollowUpMessage followUp={f} text="" ts={ts} />);
+    // The margin says the message's time on a computer (times.tsx).
+    const times = [...c.querySelectorAll("time")].map((t) => t.className.includes("md:hidden"));
+    expect(times).toEqual([true, false, true]);
+  });
+
   it("show a review as GitHub has it, with what fctl told the agent a click away", () => {
     const f = followUp([
       said({

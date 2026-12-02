@@ -116,6 +116,30 @@ export function clock(ms: number): string {
 }
 
 /**
+ * [`clock`] around its time of day ("PM", "午後"), which a narrow column sets smaller, in the
+ * locale's order: "7:40 " and "PM", "午後" and "7:40", or "19:40" alone.
+ */
+export function clockParts(ms: number): { before: string; period?: string; after: string } {
+  const parts = dateTimeFormat(timeOptions()).formatToParts(ms);
+  const at = parts.findIndex((p) => p.type === "dayPeriod");
+  const text = (ps: Intl.DateTimeFormatPart[]) => ps.map((p) => p.value).join("");
+  if (at < 0) return { before: text(parts), after: "" };
+  return { before: text(parts.slice(0, at)), period: parts[at]?.value, after: text(parts.slice(at + 1)) };
+}
+
+/** A moment in full, to the second, for a time's tooltip: "Wed, Dec 2, 2026, 2:32:07 PM", "Wed 2 Dec 2026, 14:32:07". */
+export function exact(ms: number): string {
+  return dateTimeFormat({
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    ...timeOptions(),
+    second: "2-digit",
+  }).format(ms);
+}
+
+/**
  * When something happened, as the new session page says it of a message: the time today
  * ("08:52"), "Yesterday at 22:40", the day this year ("27 Oct at 09:12"), else in full.
  */
