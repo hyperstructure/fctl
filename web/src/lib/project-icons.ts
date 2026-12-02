@@ -299,7 +299,11 @@ const WORDS: [RegExp, string[]][] = [
   [/\b(analytics|metrics|dashboards?|data)\b/, ["bar-chart", "pie-chart", "line-chart"]],
   [/\b(tests?|testing|ci)\b/, ["test-pass", "ci-pipeline"]],
   [/\b(games?|gaming)\b/, ["gamepad", "dice-pair"]],
-  [/\b(retro|arcade|emulators?|consoles?)\b/, ["gamepad-retro", "handheld-console"]],
+  // Retro and console alone are sprint retros and web consoles.
+  [
+    /\b(arcade|emulators?|retro[- ](games?|gaming)|(game|video[- ]game) ?consoles?)\b/,
+    ["gamepad-retro", "handheld-console"],
+  ],
   [/\b(chess)\b/, ["chess-knight", "chessboard"]],
   [/\b(dragons?|fantasy|rpgs?)\b/, ["dragon"]],
   [/\b(aliens?|ufos?|extraterrestrial)\b/, ["alien-life"]],
@@ -320,7 +324,8 @@ const WORDS: [RegExp, string[]][] = [
   [/\b(launch|rocket|startup)\b/, ["rocket"]],
   [/\b(ideas?|experiments?)\b/, ["lightbulb", "flask"]],
   [/\b(travel|trips?|flights?)\b/, ["plane", "earth"]],
-  [/\b(aviation|airlines?|airports?|pilots?|aircraft)\b/, ["airliner", "pilot-wings", "plane"]],
+  // Not pilots: pilot programs and co-pilots fly nothing.
+  [/\b(aviation|airlines?|airports?|aircraft|flight schools?)\b/, ["airliner", "pilot-wings", "plane"]],
   [/\b(food|meals?|restaurants?|dinner|lunch)\b/, ["utensils", "ramen", "pizza"]],
   [/\b(farms?|vegetables?|produce)\b/, ["wheat", "sprout", "carrot"]],
   [/\b(bot|bots|automation)\b/, ["robot", "bot", "automation-bolt"]],

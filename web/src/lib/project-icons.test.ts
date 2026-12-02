@@ -153,6 +153,16 @@ describe("project icons", () => {
     const dash = suggestIcons({ name: "Dash", description: "Workspaces and autopilots for a moonshot" }, 12);
     expect(dash).not.toContain("space-capsule");
     expect(dash).not.toContain("airliner");
+    // Retros, consoles and pilots that aren't games or planes.
+    const work = suggestIcons(
+      {
+        name: "Ops",
+        description: "Retro board for sprint retros, a web console and a co-pilot pilot program",
+      },
+      12,
+    );
+    for (const icon of ["gamepad-retro", "handheld-console", "airliner"]) expect(work).not.toContain(icon);
+    expect(suggestIcons({ name: "Pixels", description: "An arcade emulator" })[0]).toBe("gamepad-retro");
   });
 
   it("falls back on a generic icon that stays the same for a project", () => {
