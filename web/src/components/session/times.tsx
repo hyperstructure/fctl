@@ -189,14 +189,22 @@ export function useTimeSwipe(list: RefObject<HTMLElement | null>) {
       el.dataset.swipe = "back";
       el.style.removeProperty("translate");
       el.style.removeProperty("--reveal");
-      // The finger that swiped clicks nothing as it lets go.
+      // The finger that swiped clicks nothing as it lets go. A swipe mostly brings no click at
+      // all: the next touch's click is that touch's own.
       if (clicked) {
+        const done = () => {
+          clearTimeout(timer);
+          window.removeEventListener("click", swallow, { capture: true });
+          window.removeEventListener("pointerdown", done, { capture: true });
+        };
         const swallow = (e: MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
+          done();
         };
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
+        window.addEventListener("click", swallow, { capture: true });
+        window.addEventListener("pointerdown", done, { capture: true });
+        const timer = setTimeout(done, 400);
       }
     };
 
@@ -255,11 +263,12 @@ export function useTimeSwipe(list: RefObject<HTMLElement | null>) {
       },
       on,
     );
-    // Once it has slid back, it is the transcript as it was.
+    // Once it has slid back, it is the transcript as it was: the times fade before it is back.
     el.addEventListener(
       "transitionend",
       (e) => {
-        if (e.target === el && el.dataset.swipe === "back") delete el.dataset.swipe;
+        if (e.target === el && e.propertyName === "translate" && el.dataset.swipe === "back")
+          delete el.dataset.swipe;
       },
       on,
     );

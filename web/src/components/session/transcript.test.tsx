@@ -516,6 +516,31 @@ describe("when each line came", () => {
     ]);
     expect(c.querySelectorAll("time.row-time.nested")).toHaveLength(2);
   });
+
+  it("gives a message from fctl that opens a turn its time, which a person's card says itself", () => {
+    const review: G.PassedOnReview = {
+      repo: { owner: "acme", name: "web" },
+      number: 12,
+      url: "https://github.com/acme/web/pull/12",
+      sha: "3f2a1c9d",
+      session: "ses_review",
+      findings: [{ severity: "medium", title: "A finding", path: "src/a.rs", line: 1 }],
+    };
+    const text = "fctl's review agent reviewed commit 3f2a1c9 …:\n\n1. A finding\n   Why.";
+    const told: Item = {
+      kind: "user",
+      key: "u-review",
+      seq: ++seq,
+      ts: today,
+      text,
+      source: "system",
+      review,
+    };
+    const c = transcript([told, said("Fixing.", today + 20_000), said("Done.", today + 120_000)], "idle");
+    expect(times(c)).toEqual(["09:00", "09:00 (under the pointer)", "09:02"]);
+    const row = c.querySelector("[data-part] > time.row-time")?.closest("[data-part]");
+    expect(row?.textContent).toContain("found 1 issue");
+  });
 });
 
 describe("earlier activity", () => {

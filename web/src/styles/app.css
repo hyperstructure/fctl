@@ -809,10 +809,10 @@
    time sits at the middle of its line's first line (--time-y, which times.tsx measures), as wide
    as the widest time on the clock times show on (--time-w) and right-aligned, so that minutes line
    up; one wider than that grows to the left, away from the line. On a computer it hangs in the
-   margin left of the rail, and shows where its minute differs
-   from the line's before it (`lead`), the others where the pointer rests on their line. On a phone
-   it waits past the right edge, and a finger that swipes the transcript left (--reveal, from 0 to
-   1) draws in every time, the repeated ones fainter; letting go slides them away. */
+   margin left of the rail, and shows where its minute differs from the line's before it (`lead`),
+   the others where the pointer rests on their line or the keyboard is in it. On a phone it waits
+   past the right edge, and a finger that swipes the transcript left (--reveal, from 0 to 1) draws
+   in every time, the repeated ones fainter; letting go slides them away. */
 @property --reveal {
   syntax: "<number>";
   inherits: true;
@@ -887,6 +887,11 @@
       opacity: 1;
       color: var(--c-ink-3);
     }
+  }
+  /* And where the keyboard is on the line. */
+  .time-scope:has(:focus-visible) > .row-time {
+    opacity: 1;
+    color: var(--c-ink-3);
   }
   /* A line that comes while the reader watches: its time fades in as its thread draws to it. */
   @media (prefers-reduced-motion: no-preference) {

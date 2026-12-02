@@ -296,8 +296,11 @@ export const TurnTranscript = memo(function TurnTranscript({
     if (turn.ask && turn.askPart) {
       // What came while the reader was away starts with this turn: the line says so above its card.
       reached(turn.askPart.key);
-      // Its card says when it came: the times after it go on from there.
-      leads.saw(turn.ask.ts);
+      // A person's card says when it came, and the times after it go on from there; fctl's
+      // messages, which keep the transcript's look, have their time in the margin.
+      let time: ReactNode = null;
+      if (fromFctl(turn.ask)) time = timeOf(turn.ask.ts, "rail");
+      else leads.saw(turn.ask.ts);
       const isNew = lineDue;
       lineDue = false;
       if (isNew) lined = true;
@@ -307,8 +310,12 @@ export const TurnTranscript = memo(function TurnTranscript({
           data-item
           data-part={turn.askPart.key}
           data-turn={turn.key}
-          className={cn(first ? (cover ? "pt-2" : "pt-1") : gap || isNew ? "pt-10" : "pt-12")}
+          className={cn(
+            first ? (cover ? "pt-2" : "pt-1") : gap || isNew ? "pt-10" : "pt-12",
+            time && "time-scope relative",
+          )}
         >
+          {time}
           {gap}
           {isNew && <NewLine thread={false} className="-mt-2 mb-3" />}
           <Unreadable>
@@ -441,14 +448,16 @@ function NewLine({ thread, className }: { thread: boolean; className?: string })
   );
 }
 
+/** A message from fctl about a pull request, a review, a ticket or Slack, which keeps its own look. */
+const fromFctl = (item: Ask) => !!(item.followUp || item.ticket || item.slack || item.review);
+
 /**
  * What someone asked, as the card that opens a turn: who, when and from where, and what they
  * wrote, with what they attached. Messages from fctl about a pull request, a review, a ticket or
  * Slack keep the look of the messages that come during a turn, which shows what happened there.
  */
 export function AskCard({ item, sessionId }: { item: Ask; sessionId: string }) {
-  if (item.followUp || item.ticket || item.slack || item.review)
-    return <UserMessage item={item} sessionId={sessionId} />;
+  if (fromFctl(item)) return <UserMessage item={item} sessionId={sessionId} />;
   // fctl woke an autopilot: what for, in a card of its own.
   if (item.wake) return <WakeCard item={item} />;
   const author = item.author;

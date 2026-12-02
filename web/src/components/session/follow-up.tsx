@@ -76,13 +76,14 @@ export function PullLink({ f, href }: { f: Pick<G.FollowUp, "repo" | "number" | 
 
 /**
  * When it happened, which shows as the pointer rests on the message: not on phones, where nothing
- * rests on it, and where it would take a line of its own.
+ * rests on it, and where it would take a line of its own, nor on a computer, where the margin says
+ * it (times.tsx).
  */
 export function When({ at }: { at: number }) {
   return (
     <time
       dateTime={new Date(at).toISOString()}
-      className="text-ink-4 opacity-0 transition-opacity group-hover/msg:opacity-100 max-sm:hidden"
+      className="text-ink-4 opacity-0 transition-opacity group-hover/msg:opacity-100 max-sm:hidden md:hidden"
     >
       {clock(at)}
     </time>
