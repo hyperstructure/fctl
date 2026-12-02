@@ -474,7 +474,9 @@ export class TranscriptBuilder {
     if (isAssistant(m)) {
       // A subagent's work goes under the call that started it, when that is loaded.
       const parent = m.parent_tool_use_id;
-      if (answered(m)) this.settle(items, "answered");
+      // Only the session's own thread answering settles a refusal: a subagent's reply may be one
+      // from before it.
+      if (!parent && answered(m)) this.settle(items, "answered");
       if (parent && !this.tools.has(parent)) return;
       if (!parent) this.closeSetup(items, ev.ts);
       // Claude Code's own words for a connection Claude refused, and for a sign-in it can't run,

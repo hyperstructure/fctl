@@ -602,6 +602,18 @@ describe("TranscriptBuilder", () => {
       expect(kinds(items)).toEqual(["refused", "prose"]);
     });
 
+    it("leaves a refusal standing when only a subagent answers", () => {
+      const b = new TranscriptBuilder();
+      b.add([...delegate("t-sub")]);
+      const items = b.add([
+        refused(),
+        assistant("m-sub", [{ type: "text", text: "Counted 12 lines." }], "t-sub"),
+      ]);
+      const refusal = items.find((it) => it.kind === "refused");
+      expect(refusal).toBeDefined();
+      expect(refusal).not.toHaveProperty("settled");
+    });
+
     it("leaves a settled refusal as it was", () => {
       const b = new TranscriptBuilder();
       const first = b.add([refused(), assistant("m-ok", [{ type: "text", text: "Done." }])])[0];

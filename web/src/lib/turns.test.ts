@@ -259,6 +259,17 @@ describe("a turn as Markdown", () => {
     );
     expect(turnSeq(t)).toBe(t.ask?.seq);
   });
+
+  it("quotes every line of what Claude Code said of a refused connection", () => {
+    const [t] = turns([
+      ask("Go on"),
+      { ...base(), kind: "refused", why: "refused", text: "Failed to authenticate.\n\nAPI Error: 401" },
+      result(10, false),
+    ]);
+    if (!t) throw new Error("no turn");
+    const md = turnMarkdown(t, factsOf(t, "/w"), { title: "Go on", when: () => "08:52", took: "0s" });
+    expect(md).toContain("> Failed to authenticate.\n>\n> API Error: 401");
+  });
 });
 
 describe("turnOfSeq", () => {

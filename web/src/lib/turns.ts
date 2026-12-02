@@ -333,7 +333,14 @@ export function turnMarkdown(
     const it = p.item;
     if (it.kind === "prose") out.push(it.text.trim());
     // What Claude Code said of a connection Claude refused, or a sign-in it can't run.
-    else if (it.kind === "refused" || it.kind === "sign_in") out.push(`> ${it.text.trim()}`);
+    else if (it.kind === "refused" || it.kind === "sign_in")
+      out.push(
+        it.text
+          .trim()
+          .split("\n")
+          .map((l) => `> ${l}`.trimEnd())
+          .join("\n"),
+      );
   }
   const end = turn.end;
   const how =
