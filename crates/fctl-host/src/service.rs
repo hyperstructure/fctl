@@ -39,7 +39,7 @@ pub fn log_tail(lines: usize) -> Result<Option<Vec<String>>> {
     if !cfg!(target_os = "macos") {
         // The unit of your own that runs the host, where the host service
         // doesn't.
-        let unit = (!status().0)
+        let unit = (!status().1)
             .then(outside)
             .flatten()
             .and_then(|o| o.journal());
@@ -55,8 +55,8 @@ pub fn log_tail(lines: usize) -> Result<Option<Vec<String>>> {
 
 /// Why a host has no log, when [`log_tail`] finds none.
 pub fn why_no_log() -> String {
-    let installed = status().0;
-    if !installed && let Some(o) = outside() {
+    let (installed, running) = status();
+    if !running && let Some(o) = outside() {
         match &o.unit {
             Some(Unit { name, system: true }) => format!(
                 "The journal has nothing from {name} that you can read: `sudo journalctl -u {name}` shows the host's log"
@@ -434,7 +434,8 @@ impl Outside {
 
 /// The host that runs here outside the host service, with this process's
 /// configuration directory, if one does; the one with the lowest pid, if
-/// several do. Ask only where the host service doesn't run (`status`): this
+/// several do. Another user's counts only where its environment says its
+/// configuration directory is this one, as it does to root. Ask only where the host service doesn't run (`status`): this
 /// would find its host too. On Linux only, from `/proc`, which shows every
 /// user's processes unless it is mounted with `hidepid`.
 pub fn outside() -> Option<Outside> {
@@ -451,7 +452,7 @@ pub fn outside() -> Option<Outside> {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{Outside, args, config_dir_in, runs_host, status_uid, unit_of};
-    use nix::unistd::{Uid, User};
+    use nix::unistd::{Uid, User, getuid};
     use std::path::{Path, PathBuf};
 
     /// `path` with its links resolved, where it exists.
@@ -473,15 +474,22 @@ mod linux {
             if !runs_host(&args(&std::fs::read(proc.join("cmdline")).ok()?)) {
                 return None;
             }
-            // Only its user and root may read its environment, which says
-            // whether it is another host's, such as a development stack's.
-            if let Ok(environ) = std::fs::read(proc.join("environ"))
-                && let Some(theirs) = config_dir_in(&environ)
-                && resolved(&theirs) != ours
-            {
-                return None;
-            }
             let uid = status_uid(&std::fs::read_to_string(proc.join("status")).ok()?)?;
+            // Its environment says whether it is another host's, such as a
+            // development stack's. Only root and its user in its group may
+            // read it: a host `sg` started in Docker's group hides it from
+            // its own user too, while another user's is someone else's.
+            match std::fs::read(proc.join("environ")) {
+                Ok(environ) => {
+                    if let Some(theirs) = config_dir_in(&environ)
+                        && resolved(&theirs) != ours
+                    {
+                        return None;
+                    }
+                }
+                Err(_) if uid != getuid().as_raw() => return None,
+                Err(_) => {}
+            }
             let user = User::from_uid(Uid::from_raw(uid))
                 .ok()
                 .flatten()

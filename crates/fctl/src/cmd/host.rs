@@ -825,7 +825,7 @@ pub async fn run(server: Option<&str>, cmd: HostCmd, json: bool) -> Result<()> {
             if !HostConfig::path().exists() {
                 bail!(NOT_A_RUNNER);
             }
-            if !service::status().0
+            if !service::status().1
                 && let Some(o) = service::outside()
             {
                 match o.restart() {
