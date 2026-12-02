@@ -131,6 +131,30 @@ describe("project icons", () => {
     );
   });
 
+  it("suggests money, data, security, game and travel icons", () => {
+    expect(suggestIcons({ name: "Ledger", description: "Banking for freelancers" })[0]).toBe("poi-bank");
+    expect(suggestIcons({ name: "Vault", description: "💰 Savings goals" })).toEqual(
+      expect.arrayContaining(["money-bag", "piggy-bank"]),
+    );
+    expect(suggestIcons({ name: "schema", description: "Postgres migrations and backups" }, 4)).toEqual(
+      expect.arrayContaining(["database", "db-migration", "database-backup"]),
+    );
+    expect(suggestIcons({ name: "fn", description: "Serverless functions on Lambda" })[0]).toBe("serverless");
+    expect(suggestIcons({ name: "Pager", description: "On-call and incidents" })[0]).toBe("incident");
+    expect(suggestIcons({ name: "Gambit", description: "Online chess" })[0]).toBe("chess-knight");
+    expect(suggestIcons({ name: "Lair", description: "🐉 A fantasy RPG" })[0]).toBe("dragon");
+    expect(suggestIcons({ name: "Tower", description: "Airline crew rosters" })[0]).toBe("airliner");
+    // A project about language models gets the LLM before AI's sparkle.
+    expect(suggestIcons({ name: "evals", description: "LLM evaluations" }).slice(0, 2)).toEqual([
+      "llm",
+      "ai-sparkle",
+    ]);
+    // Words that only contain these don't suggest them: workspaces aren't space, autopilots aren't pilots.
+    const dash = suggestIcons({ name: "Dash", description: "Workspaces and autopilots for a moonshot" }, 12);
+    expect(dash).not.toContain("space-capsule");
+    expect(dash).not.toContain("airliner");
+  });
+
   it("falls back on a generic icon that stays the same for a project", () => {
     const one = fittingIcon({ id: "prj_1", name: "Zxq" });
     expect(fittingIcon({ id: "prj_1", name: "Zxq" })).toEqual(one);
