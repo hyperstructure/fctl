@@ -817,12 +817,17 @@ impl ContainerDriver {
     }
 
     /// Whether a fresh sandbox of Apple's `container` reaches the network
-    /// ([`Self::reach_fresh`]), for `fctl host doctor`; `None` with Docker.
-    pub async fn fresh_reaches(&self, agent: Option<&Path>, images: &[String]) -> Option<Reach> {
+    /// ([`Self::reach_fresh`]), for `fctl host doctor`, or why it can't
+    /// tell; `None` with Docker.
+    pub async fn fresh_reaches(
+        &self,
+        agent: Option<&Path>,
+        images: &[String],
+    ) -> Option<Result<Reach, String>> {
         if self.flavor != Flavor::Apple {
             return None;
         }
-        self.reach_fresh(agent, images).await
+        Some(self.ask_fresh(agent, images).await)
     }
 
     /// Whether the sandbox `sb` reaches the network, as its fctl-agent says
@@ -882,22 +887,33 @@ impl ContainerDriver {
     /// from a directory of the host's that holds only a copy of it, mounted
     /// read-only ([`network::agent_copy`]). Nothing of a session's has run
     /// in it, so it says what Apple's `container` gives every sandbox.
-    /// `None` when it can't tell.
+    /// `None` when it can't tell ([`Self::ask_fresh`] says why).
     async fn reach_fresh(&self, agent: Option<&Path>, images: &[String]) -> Option<Reach> {
-        let (agent, dir) = (agent?, self.reach_dir.as_deref()?);
-        let copy = match network::agent_copy(agent, dir) {
-            Ok(copy) => copy,
-            Err(e) => {
-                tracing::warn!(
-                    "copying fctl-agent into {} for a fresh sandbox: {e}",
-                    dir.display()
-                );
-                return None;
-            }
-        };
-        let source = dir.to_str().filter(|d| !d.contains(','))?;
+        self.ask_fresh(agent, images).await.ok()
+    }
+
+    /// [`Self::reach_fresh`], with why it can't tell.
+    async fn ask_fresh(&self, agent: Option<&Path>, images: &[String]) -> Result<Reach, String> {
+        let agent = agent.ok_or("there is no fctl-agent for sandboxes on this Mac yet")?;
+        let dir = self
+            .reach_dir
+            .as_deref()
+            .ok_or("the host has no directory to share fctl-agent from")?;
+        let copy = network::agent_copy(agent, dir).map_err(|e| {
+            let why = format!("copying fctl-agent into {}: {e}", dir.display());
+            tracing::warn!("{why}, for a fresh sandbox");
+            why
+        })?;
+        let source = dir
+            .to_str()
+            .filter(|d| !d.contains(','))
+            .ok_or_else(|| format!("`--mount` can't take {}, with a comma", dir.display()))?;
         let mount = format!("type=bind,source={source},target={REACH_DIR},readonly");
-        let entrypoint = format!("{REACH_DIR}/{}", copy.file_name()?.to_str()?);
+        let file = copy
+            .file_name()
+            .and_then(|f| f.to_str())
+            .ok_or_else(|| format!("{} has no name", copy.display()))?;
+        let entrypoint = format!("{REACH_DIR}/{file}");
         let name = format!(
             "{REACH_PREFIX}{}",
             hex::encode(fctl_domain::random_bytes::<4>())
@@ -928,7 +944,7 @@ impl ContainerDriver {
             ];
             let limit = self.pace.command + network::REACH_WITHIN;
             return match run_cmd_within(&self.bin, &args, limit).await {
-                Ok(out) => Reach::parse(&out),
+                Ok(out) => Reach::parse(&out).ok_or_else(|| "its fctl-agent didn't say".into()),
                 Err(e) => {
                     tracing::warn!("asking a fresh sandbox whether it reaches the network: {e:#}");
                     // `--rm` removes it once it ends: one that ran out of
@@ -937,11 +953,21 @@ impl ContainerDriver {
                     if let Err(e) = run_cmd_within(&self.bin, &delete, self.pace.command).await {
                         tracing::debug!("removing {name}: {e:#}");
                     }
-                    None
+                    Err(match e.downcast_ref::<TimedOut>() {
+                        Some(t) => format!(
+                            "it didn't answer within {} seconds, so the host stopped it",
+                            t.after.as_secs()
+                        ),
+                        None => format!("{e:#}"),
+                    })
                 }
             };
         }
-        None
+        Err(match images {
+            [] => "no image to start one from".to_owned(),
+            [one] => format!("{one} isn't here"),
+            many => format!("none of {} is here", many.join(", ")),
+        })
     }
 
     /// Whether fresh sandboxes reach the network, a moment after the first
@@ -5202,6 +5228,41 @@ esac
             "{calls:?}"
         );
         assert_eq!(count(&calls, "system stop"), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn doctor_hears_why_no_fresh_sandbox_can_tell() -> Result<()> {
+        let (_github, at) = github()?;
+        let apple = StuckApple::new(&[], &[])?;
+        let driver = apple.networked(&at, Duration::ZERO, network::RESTART_EVERY);
+        let images = IMAGES.map(str::to_owned);
+        let agent = apple.agent()?;
+        assert_eq!(
+            driver.fresh_reaches(Some(&agent), &images).await,
+            Some(Ok(Reach::Reached))
+        );
+        assert_eq!(
+            driver.fresh_reaches(None, &images).await,
+            Some(Err(
+                "there is no fctl-agent for sandboxes on this Mac yet".into()
+            ))
+        );
+        apple.no_images()?;
+        assert_eq!(
+            driver.fresh_reaches(Some(&agent), &images).await,
+            Some(Err(format!("{VERSION_IMAGE} isn't here")))
+        );
+        apple.images_back()?;
+        apple.fail_fresh()?;
+        let said = driver.fresh_reaches(Some(&agent), &images).await;
+        assert!(
+            matches!(&said, Some(Err(why)) if why.ends_with("Error: failed to bootstrap container")),
+            "{said:?}"
+        );
+        // Docker's sandboxes don't lose the network so.
+        let docker = ContainerDriver::with_bin(Flavor::Docker, "docker".into());
+        assert_eq!(docker.fresh_reaches(Some(&agent), &images).await, None);
         Ok(())
     }
 
