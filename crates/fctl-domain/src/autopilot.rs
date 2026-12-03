@@ -728,6 +728,46 @@ pub struct Sandbox<'a> {
     /// (it is offline, its driver isn't ready, or it no longer runs the
     /// session) and another runner online would run it.
     pub elsewhere: bool,
+    /// That runner is offline, and was last heard from a minute ago or
+    /// more: a laptop gone to sleep, a machine that went away, rather than
+    /// a host that restarts. What runs there doesn't go on until it's back.
+    pub away: bool,
+}
+
+/// How long fctl may hear nothing from a runner, four of its heartbeats,
+/// before it counts it offline, whatever its connection says: a laptop
+/// gone to sleep can leave that open for a long time.
+pub const RUNNER_SILENT_MS: i64 = 60_000;
+
+/// When a runner last heard from at `seen` went away, as of `now`: `seen`,
+/// once that was [`RUNNER_SILENT_MS`] ago or more.
+pub fn away_since(seen: Option<i64>, now: i64) -> Option<i64> {
+    seen.filter(|&t| now - t >= RUNNER_SILENT_MS)
+}
+
+/// Whether its own session is stranded on a runner that went away
+/// ([`Sandbox::away`]) while another runner online would run it: its
+/// sandbox is there, at work, waiting for a message or for a usage limit
+/// to reset, or about to start, and nothing a wake says reaches it until
+/// that runner comes back, which it may never do. A wake moves it then
+/// ([`moves`]), at work or not: a fresh session takes over on a runner
+/// that can be reached, rather than wait for this one.
+pub fn stranded(status: SessionStatus, sandbox: Sandbox<'_>) -> bool {
+    on_runner(status) && sandbox.away && sandbox.elsewhere
+}
+
+/// Whether a session in `status` runs on a runner, about to start there,
+/// at work, waiting for a message or for a usage limit to reset: what it
+/// does goes on only while that runner is there.
+pub fn on_runner(status: SessionStatus) -> bool {
+    matches!(
+        status,
+        SessionStatus::Provisioning
+            | SessionStatus::Preparing
+            | SessionStatus::Running
+            | SessionStatus::Idle
+            | SessionStatus::Paused
+    )
 }
 
 /// Whether its own session rests between turns in its sandbox: it waits
@@ -742,17 +782,21 @@ pub fn between_turns(status: SessionStatus) -> bool {
 
 /// Whether a wake that would carry on in its own session as it is
 /// ([`fresh`] said so) goes to a fresh session instead, for where that
-/// session's sandbox is. Only one between its turns ([`between_turns`])
-/// moves: off a runner that drains ([`Fresh::Drains`]), so that the
-/// runner empties, as the session there stops; and out of a sandbox its
-/// runner can't take it back to, when another runner would resume it
-/// without its conversation ([`Fresh::Away`]), as a fresh session starts
-/// from its briefing, plan and log instead. One waiting for a message is
-/// still up in its sandbox and takes the wake there, unless its runner
-/// drains. One at work, or paused on a usage limit, stays where it is: its
-/// runner may come back with it, and should it not, fctl stops it ten
-/// minutes later, and the next wake moves.
+/// session's sandbox is. One [`stranded`] on a runner that went away
+/// moves, whatever it does there ([`Fresh::Away`]). Otherwise only one
+/// between its turns ([`between_turns`]) moves: off a runner that drains
+/// ([`Fresh::Drains`]), so that the runner empties, as the session there
+/// stops; and out of a sandbox its runner can't take it back to, when
+/// another runner would resume it without its conversation
+/// ([`Fresh::Away`]), as a fresh session starts from its briefing, plan
+/// and log instead. One waiting for a message is still up in its sandbox
+/// and takes the wake there, unless its runner drains or went away. One
+/// at work, or paused on a usage limit, stays where it is while its runner
+/// is there, or gone for less than a minute, as a host that restarts is.
 pub fn moves(status: SessionStatus, sandbox: Sandbox<'_>) -> Option<Fresh> {
+    if stranded(status, sandbox) {
+        return Some(Fresh::Away);
+    }
     if !between_turns(status) {
         return None;
     }
@@ -798,9 +842,16 @@ pub fn wakes_in_own(
 /// reach it now: people asked for a fresh session to take over from it
 /// (`reasons` has [`AutopilotWakeReason::Fresh`]) while it works. All it
 /// woke for then goes to the fresh session, which the turn's end wakes at
-/// once, rather than to the one about to leave.
-pub fn holds(reasons: &[AutopilotWakeReason], status: Option<SessionStatus>) -> bool {
-    reasons.contains(&AutopilotWakeReason::Fresh) && status.is_some_and(at_work)
+/// once, rather than to the one about to leave. Not while it is
+/// [`stranded`] where its sandbox is: that turn may never end, and the
+/// fresh session takes over now.
+pub fn holds(
+    reasons: &[AutopilotWakeReason],
+    status: Option<SessionStatus>,
+    sandbox: Sandbox<'_>,
+) -> bool {
+    reasons.contains(&AutopilotWakeReason::Fresh)
+        && status.is_some_and(|st| at_work(st) && !stranded(st, sandbox))
 }
 
 /// How near its own session is to handing off, for the wake message that
@@ -853,7 +904,7 @@ pub fn takes_over_from(why: Fresh, from: &str, handoff_at: Option<u32>) -> Optio
             "You take over from your last session, {from}: the runner that kept its sandbox drains, to be emptied for maintenance or shut down, so fctl stopped it there and started you rather than wake it there again."
         ),
         Fresh::Away => format!(
-            "You take over from your last session, {from}: the runner that kept its sandbox can't take it back (it is offline or gone, or can't run it now), so fctl started you rather than resume it on another runner without its conversation. Its runner may have gone in the middle of its work: `fctl logs {from} --last-turn` shows what it was doing."
+            "You take over from your last session, {from}: the runner that kept its sandbox can't take it back (it is offline or gone, or can't run it now), so fctl started you rather than resume it on another runner without its conversation. Its runner may have gone in the middle of its work, or before it took up a message people sent it: `fctl logs {from} --last-turn` shows which."
         ),
     };
     Some(format!(
@@ -3024,6 +3075,9 @@ pub fn wake_message(news: &News<'_>) -> String {
                 "the checks on the base branch ended after your sessions' pull requests merged"
             }
             AutopilotWakeReason::Others => "people's sessions you manage moved on",
+            AutopilotWakeReason::Away => {
+                "your last session's runner went away before it finished its turn"
+            }
             AutopilotWakeReason::Other => "something needs you",
         })
         .collect();
@@ -3099,6 +3153,18 @@ pub fn wake_message(news: &News<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runner_is_away_once_unheard_for_a_minute() {
+        let now = 10 * 60_000;
+        assert_eq!(away_since(None, now), None);
+        assert_eq!(away_since(Some(now - 59_999), now), None);
+        assert_eq!(away_since(Some(now - 60_000), now), Some(now - 60_000));
+        assert_eq!(
+            away_since(Some(now - 11 * 60_000), now),
+            Some(now - 11 * 60_000)
+        );
+    }
 
     #[test]
     fn changes_by_others_take_it_over_unless_its_owner_keeps_it() {
@@ -3727,7 +3793,8 @@ mod tests {
         };
         assert_eq!(moves(SessionStatus::Stopped, only_one), None);
         // Waiting for a message, it is still up in its sandbox, which
-        // takes the wake should its runner come back.
+        // takes the wake should its runner come back within the minute a
+        // host takes to restart.
         assert_eq!(moves(SessionStatus::Idle, offline), None);
         // At work, paused mid-turn or failed, it stays where it is.
         for status in [
@@ -3742,6 +3809,80 @@ mod tests {
             assert_eq!(moves(status, draining), None, "{status:?}");
             assert_eq!(moves(status, offline), None, "{status:?}");
         }
+    }
+
+    #[test]
+    fn a_wake_moves_off_a_runner_that_went_away_whatever_its_session_does() {
+        // Not heard from for a minute or more, a laptop asleep, say, while
+        // another runner would run it.
+        let away = Sandbox {
+            runner: Some("laptop"),
+            online: false,
+            elsewhere: true,
+            away: true,
+            ..Sandbox::default()
+        };
+        for status in [
+            SessionStatus::Provisioning,
+            SessionStatus::Preparing,
+            SessionStatus::Running,
+            SessionStatus::Idle,
+            SessionStatus::Paused,
+        ] {
+            assert!(stranded(status, away), "{status:?}");
+            assert_eq!(moves(status, away), Some(Fresh::Away), "{status:?}");
+        }
+        // Stopping or stopped, it moved already; queued, it starts on
+        // another runner by itself; failed, `fresh` says so.
+        for status in [SessionStatus::Stopping, SessionStatus::Stopped] {
+            assert!(!stranded(status, away), "{status:?}");
+            assert_eq!(moves(status, away), Some(Fresh::Away), "{status:?}");
+        }
+        for status in [SessionStatus::Queued, SessionStatus::Failed] {
+            assert!(!stranded(status, away), "{status:?}");
+            assert_eq!(moves(status, away), None, "{status:?}");
+        }
+        // No other runner would run it: it waits for that one.
+        let only_one = Sandbox {
+            elsewhere: false,
+            ..away
+        };
+        assert!(!stranded(SessionStatus::Running, only_one));
+        assert_eq!(moves(SessionStatus::Idle, only_one), None);
+        // Offline for seconds, as a host that restarts is: it stays.
+        let restarting = Sandbox {
+            away: false,
+            ..away
+        };
+        assert!(!stranded(SessionStatus::Running, restarting));
+        assert_eq!(moves(SessionStatus::Running, restarting), None);
+    }
+
+    #[test]
+    fn a_fresh_session_people_ask_for_waits_for_a_turn_only_where_it_can_end() {
+        let fresh = [AutopilotWakeReason::Fresh];
+        let here = Sandbox {
+            runner: Some("studio-mac"),
+            online: true,
+            ..Sandbox::default()
+        };
+        let away = Sandbox {
+            online: false,
+            elsewhere: true,
+            away: true,
+            ..here
+        };
+        assert!(holds(&fresh, Some(SessionStatus::Running), here));
+        assert!(!holds(&fresh, Some(SessionStatus::Running), away));
+        assert!(!holds(&fresh, Some(SessionStatus::Idle), here));
+        assert!(!holds(
+            &[AutopilotWakeReason::CheckIn],
+            Some(SessionStatus::Running),
+            here
+        ));
+        // Still stopping where it can't: the stop finishes it within a
+        // minute of its runner going away, which wakes it then.
+        assert!(holds(&fresh, Some(SessionStatus::Stopping), away));
     }
 
     #[test]
@@ -3849,13 +3990,15 @@ mod tests {
         // At work, the wake waits for its turn's end, all it woke for with it.
         assert_eq!(fresh(own(SessionStatus::Running), None, true, now), None);
         let asked = [AutopilotWakeReason::Crew, AutopilotWakeReason::Fresh];
-        assert!(holds(&asked, Some(SessionStatus::Running)));
-        assert!(holds(&asked, Some(SessionStatus::Queued)));
-        assert!(!holds(&asked, Some(SessionStatus::Idle)));
-        assert!(!holds(&asked, None));
+        let here = Sandbox::default();
+        assert!(holds(&asked, Some(SessionStatus::Running), here));
+        assert!(holds(&asked, Some(SessionStatus::Queued), here));
+        assert!(!holds(&asked, Some(SessionStatus::Idle), here));
+        assert!(!holds(&asked, None, here));
         assert!(!holds(
             &[AutopilotWakeReason::Crew],
-            Some(SessionStatus::Running)
+            Some(SessionStatus::Running),
+            here
         ));
     }
 
@@ -3957,7 +4100,7 @@ mod tests {
         )));
         let away = takes_over_from(Fresh::Away, "shop#12", None);
         assert!(away.as_deref().is_some_and(|t| t.starts_with(
-            "You take over from your last session, shop#12: the runner that kept its sandbox can't take it back (it is offline or gone, or can't run it now), so fctl started you rather than resume it on another runner without its conversation. Its runner may have gone in the middle of its work: `fctl logs shop#12 --last-turn` shows what it was doing. Go on from your plan"
+            "You take over from your last session, shop#12: the runner that kept its sandbox can't take it back (it is offline or gone, or can't run it now), so fctl started you rather than resume it on another runner without its conversation. Its runner may have gone in the middle of its work, or before it took up a message people sent it: `fctl logs shop#12 --last-turn` shows which. Go on from your plan"
         )));
         for t in [drains, away] {
             assert!(t.is_some_and(|t| t.contains(

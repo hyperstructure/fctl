@@ -123,6 +123,7 @@ fctl files get my-app#12 model.3mf      # writes ./model.3mf (the newest of that
 fctl files get my-app#12 --all --dir in/   # every file, the newest of each name
 fctl interrupt my-app#12         # stop the current turn
 fctl stop my-app#12              # end the session (its sandbox is kept for resuming)
+fctl move my-app#12              # off its runner, to another that would run it (a laptop asleep, say)
 fctl resume my-app#12 "Now add tests"   # also a failed one, on your Claude subscription
 fctl take-over my-app#12         # one that waits for someone else's limit (or rests) continues on your subscription
 fctl follow my-app#12            # get its notifications (see Notifications)
@@ -928,7 +929,7 @@ fctl autopilot set -p crm --check-in 2h --direction-file direction.md   # how it
 fctl autopilot set -p crm --handoff-at 250k    # a fresh session takes over once its own holds 250K tokens of context (never: only after 12 hours)
 fctl autopilot set -p crm --powers merge,settings,others   # it manages the sessions people start in crm too
 fctl autopilot wake -p crm                     # now, with what's new
-fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works)
+fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works, unless its runner went away)
 fctl autopilot pause -p crm --reason "Launch week"
 fctl autopilot resume -p crm                   # on your subscription, if it ran on someone else's (unless they keep it)
 fctl send crm#20 --wake "The keys are set"     # resume it with a message to the session it works in

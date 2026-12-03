@@ -5,6 +5,7 @@
 import type * as G from "@/gen";
 import { ago, clock, day, num } from "./format";
 import { splitRunNote } from "./schedules";
+import { since } from "./stall";
 
 /** How long it goes without waking, at most, as people choose it (the control plane's CHECK_INS). */
 export const CHECK_INS: { minutes: number; label: string }[] = [
@@ -112,6 +113,14 @@ export function atWork(a: Pick<G.Autopilot, "state" | "session">): boolean {
   );
 }
 
+/**
+ * Since when its own session's runner hasn't been heard from, while the session runs there and the autopilot is
+ * on: fctl doesn't wait for that runner.
+ */
+export function runnerAway(a: Pick<G.Autopilot, "state" | "session">): number | undefined {
+  return a.state === "on" ? a.session?.runner_away_since : undefined;
+}
+
 /** How far its plan's checklist is ticked off ("9 of 15"); none for a plan without one. */
 export function planDone(plan?: string): { checked: number; of: number } | undefined {
   const items = plan?.match(/^\s*[-*+] \[( |x|X)\]/gm) ?? [];
@@ -146,6 +155,21 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
       tone: "pink",
       word: "Paused",
       line: `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : "."} It wakes again once someone resumes it.`,
+    };
+  }
+  // Its own session's runner went away: the next wake moves it rather than wait (autopilot::stranded).
+  const away = runnerAway(a);
+  if (away) {
+    const inIt = !!here && a.session?.id === here;
+    const where = inIt ? "This session" : `Its session #${a.session?.number}`;
+    const runner = a.session?.runner?.name ? `runner ${a.session.runner.name}` : "a runner";
+    const next = a.fresh_asked
+      ? "A fresh session takes over on another runner as soon as one online would run it."
+      : "It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner, where one online would run it.";
+    return {
+      tone: "blue",
+      word: "Runner away",
+      line: `${where} is on ${runner}, which hasn't been heard from ${since(away, now)}. ${next}${waiting}`,
     };
   }
   if (atWork(a)) {
@@ -361,6 +385,8 @@ export function wakeWords(
       return `Its last session failed: it tries again ${when}.`;
     case "fresh":
       return `A fresh session takes over ${when}.`;
+    case "away":
+      return `Its session's runner went away: it wakes ${when} to carry on.`;
     default:
       return `It wakes ${when} for what's new.`;
   }
@@ -374,6 +400,7 @@ export function wokeLine(w: G.AutopilotWake): string {
   if (!more && only === "woken") return "Woke as someone woke it";
   if (!more && only === "moved") return "Woke as it was moved to another Claude subscription";
   if (!more && only === "fresh") return "Woke as someone asked for a fresh session";
+  if (!more && only === "away") return "Woke as its session's runner went away";
   return `Woke for ${wakeText(w)}`;
 }
 
@@ -438,6 +465,9 @@ export function wakeText(w: G.AutopilotWake): string {
         );
         break;
       }
+      case "away":
+        parts.push("its session's runner going away");
+        break;
       case "others": {
         const others = w.others ?? [];
         parts.push(

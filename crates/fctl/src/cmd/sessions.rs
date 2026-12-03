@@ -1535,6 +1535,26 @@ pub async fn stop(server: Option<&str>, reference: &str, json: bool) -> Result<(
     Ok(())
 }
 
+pub async fn move_off(server: Option<&str>, reference: &str, json: bool) -> Result<()> {
+    let api = config::api(server)?;
+    let s = resolve(&api, reference).await?;
+    let from = s
+        .runner
+        .as_ref()
+        .map_or_else(|| "its runner".to_owned(), |r| format!("runner {}", r.name));
+    let s = api.move_off(&s.id.0).await?;
+    if json {
+        return style::print_json(&s);
+    }
+    println!(
+        "{} Moving {}#{} off {from}, to another runner",
+        style::accent("✓"),
+        s.project_slug,
+        s.number
+    );
+    Ok(())
+}
+
 pub async fn resume(
     server: Option<&str>,
     reference: &str,

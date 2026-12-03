@@ -141,8 +141,9 @@ pub enum AutopilotCmd {
         after: Option<String>,
         /// In a fresh session of its own, which takes over from the one it
         /// works in, starting from its plan and log, and stops that one: at
-        /// once between its turns, else once its turn ends. Its briefing
-        /// and sandbox are fctl's as they are now.
+        /// once between its turns, or while that one's runner has gone
+        /// away, else once its turn ends. Its briefing and sandbox are
+        /// fctl's as they are now.
         #[arg(long)]
         fresh: bool,
     },
@@ -489,20 +490,26 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                         "The control plane is older than --fresh: it woke the autopilot in the session it works in, and no fresh session takes over"
                     );
                 }
-                // Its session at work finishes its turn first.
-                let working = serde_json::from_value::<Autopilot>(answer)
-                    .ok()
-                    .and_then(|a| {
-                        let s = a.session?;
-                        fctl_domain::autopilot::at_work(s.status)
-                            .then(|| format!("{}#{}", a.project_slug, s.number))
-                    });
-                match working {
-                    Some(s) => println!(
-                        "{} A fresh session takes over from {s} once its turn ends",
-                        style::accent("✓")
-                    ),
-                    None => println!("{} A fresh session takes over now", style::accent("✓")),
+                let a = serde_json::from_value::<Autopilot>(answer).ok();
+                let s = a.as_ref().and_then(|a| {
+                    let s = a.session.as_ref()?;
+                    Some((format!("{}#{}", a.project_slug, s.number), s))
+                });
+                let ok = style::accent("✓");
+                match s {
+                    // It doesn't wait for a runner that went away.
+                    Some((name, s)) if let Some(since) = s.runner_away_since => {
+                        let runner = s.runner.as_ref().map_or("its runner", |r| r.name.as_str());
+                        println!(
+                            "{ok} A fresh session takes over from {name} on another runner, as soon as one online would run it: {runner} was last heard from {}",
+                            style::ago(since)
+                        );
+                    }
+                    // Its session at work finishes its turn first.
+                    Some((name, s)) if fctl_domain::autopilot::at_work(s.status) => {
+                        println!("{ok} A fresh session takes over from {name} once its turn ends");
+                    }
+                    _ => println!("{ok} A fresh session takes over now"),
                 }
                 return Ok(());
             }
@@ -1209,6 +1216,27 @@ fn block(text: &str) -> String {
 
 fn state_line(a: &Autopilot) -> String {
     match a.state {
+        // Its session's runner went away: fctl doesn't wait for it.
+        AutopilotState::On
+            if let Some(s) = a.session.as_ref()
+                && let Some(since) = s.runner_away_since =>
+        {
+            let runner = s
+                .runner
+                .as_ref()
+                .map_or_else(|| "its runner".to_owned(), |r| format!("runner {}", r.name));
+            let next = if a.fresh_asked {
+                "a fresh session takes over on another runner as soon as one online would run it"
+            } else {
+                "as something next wakes it, a fresh session takes over on another runner, where one online would run it"
+            };
+            style::blue(&format!(
+                "○ Runner away · {}#{} is on {runner}, last heard from {}: {next}",
+                a.project_slug,
+                s.number,
+                style::ago(since)
+            ))
+        }
         AutopilotState::On => {
             let at_work = a.session.as_ref().is_some_and(|s| {
                 matches!(

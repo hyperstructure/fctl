@@ -35,6 +35,7 @@ import {
   Power,
   RefreshCw,
   Repeat,
+  Route,
   Send,
   Settings2,
   ShieldCheck,
@@ -52,6 +53,7 @@ import { Markdown } from "@/components/markdown";
 import { ProjectMark } from "@/components/project/project-icon";
 import { AttachButton, DraftTray, DropHint, useAttachments } from "@/components/session/attachments";
 import { ScheduleNamed } from "@/components/session/autopilot";
+import { ON_RUNNER, useMoveOff } from "@/components/session/move-off";
 import {
   AutopilotIcon,
   Avatar,
@@ -96,6 +98,7 @@ import {
   POWERS,
   phase,
   planDone,
+  runnerAway,
   wakeWords,
 } from "@/lib/autopilot";
 import { connectionIn } from "@/lib/claude";
@@ -972,6 +975,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
   const me = useMe().data;
   const mine = !!me && a.owner?.id === me.user.id;
   const { fresh } = useMoves(a);
+  const moveOff = useMoveOff(a.session?.id ?? "");
   return (
     <section
       aria-label="Where it stands"
@@ -1083,6 +1087,17 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
                       Hand off to a fresh session
                     </MenuItem>
                   )}
+                  {a.session?.runner && ON_RUNNER.has(a.session.status) && (
+                    <MenuItem
+                      icon={<Route />}
+                      onClick={() => {
+                        close();
+                        moveOff.mutate();
+                      }}
+                    >
+                      Move its session to another runner
+                    </MenuItem>
+                  )}
                   <MenuSeparator />
                   <MenuItem
                     danger
@@ -1133,7 +1148,13 @@ export function useMoves(a: G.Autopilot) {
     mutationFn: () => api.wakeAutopilot(a.project_id, { fresh: true }),
     onSuccess: (x) => {
       patched(x);
-      toast(atWork(x) ? "A fresh session takes over once this turn ends" : "A fresh session takes over now");
+      toast(
+        runnerAway(x)
+          ? "A fresh session takes over on another runner as soon as one would run it"
+          : atWork(x)
+            ? "A fresh session takes over once this turn ends"
+            : "A fresh session takes over now",
+      );
     },
     onError: (e) => failed(e, "No fresh session took over"),
   });

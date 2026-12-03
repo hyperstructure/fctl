@@ -369,6 +369,20 @@ Examples:
         /// A session: its id (ses_…), its URL, or project#number.
         session: String,
     },
+    /// Move a session off its runner, to another that would run it: for a
+    /// runner that went quiet, or sleeps but for a moment now and then.
+    #[command(
+        name = "move",
+        after_help = "It doesn't wait for that runner: one online stops the session first, for a minute at most.
+It carries on as a resume on another runner does: from its snapshot, if it has one, else from its branch with a new conversation.
+
+Examples:
+  fctl move my-app#12"
+    )]
+    Move {
+        /// A session: its id (ses_…), its URL, or project#number.
+        session: String,
+    },
     /// Resume a stopped or failed session on your Claude subscription,
     /// optionally with a new message.
     Resume {
@@ -648,6 +662,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Interrupt { session } => cmd::sessions::interrupt(server, &session).await,
         Command::Stop { session } => cmd::sessions::stop(server, &session, json).await,
+        Command::Move { session } => cmd::sessions::move_off(server, &session, json).await,
         Command::Resume {
             session,
             message,

@@ -373,7 +373,13 @@ export const TurnTranscript = memo(function TurnTranscript({
       rows.push(
         // The thread trails off under the newest step, where the next comes.
         <div key="live" className="thread thread-live min-h-8">
-          <LiveTurnView live={live} stall={stall} disk={disk} textClassName="pl-[34px]" />
+          <LiveTurnView
+            live={live}
+            stall={stall}
+            disk={disk}
+            moves={canManage ? sessionId : undefined}
+            textClassName="pl-[34px]"
+          />
         </div>,
       );
     }
@@ -409,7 +415,7 @@ export const TurnTranscript = memo(function TurnTranscript({
     // The agent went on after the last turn ended, without a message yet: what streams in.
     rows.push(
       <div key="live">
-        <LiveTurnView live={live} stall={stall} disk={disk} />
+        <LiveTurnView live={live} stall={stall} disk={disk} moves={canManage ? sessionId : undefined} />
       </div>,
     );
   }

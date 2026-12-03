@@ -19,7 +19,7 @@
 
 use crate::Millis;
 use crate::ids::{ProjectId, SessionId};
-use crate::session::{SessionRef, SessionSchedule, SessionStatus, UserRef};
+use crate::session::{RunnerRef, SessionRef, SessionSchedule, SessionStatus, UserRef};
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
@@ -252,7 +252,8 @@ pub struct Autopilot {
     pub handoff_at: Option<u32>,
     /// Someone asked for a fresh session to take over from its own
     /// (`WakeAutopilotRequest.fresh`), and none has yet: it does as fctl
-    /// next wakes it, once that one's turn ends while it works. Control
+    /// next wakes it, once that one's turn ends while it works, unless its
+    /// runner went away (`AutopilotSession.runner_away_since`). Control
     /// planes before it leave it out.
     #[serde(default)]
     pub fresh_asked: bool,
@@ -324,6 +325,16 @@ pub struct AutopilotSession {
     /// hands off at `Autopilot.handoff_at`. Absent until it has, and from
     /// control planes before it.
     pub context_tokens: Option<u64>,
+    /// The runner it runs on, while it has one. Control planes before it
+    /// leave it out.
+    pub runner: Option<RunnerRef>,
+    /// When its runner was last heard from, once that was a minute ago or
+    /// more while it runs there: a laptop asleep, a machine gone. fctl
+    /// doesn't wait for it: as something next wakes the autopilot, or
+    /// people ask for a fresh session, a fresh one takes over on another
+    /// runner, where one online would run it. Absent while its runner is
+    /// heard from, and from control planes before it.
+    pub runner_away_since: Option<Millis>,
 }
 
 /// Why fctl wakes an autopilot.
@@ -354,7 +365,8 @@ pub enum AutopilotWakeReason {
     Moved,
     /// Someone asked for a fresh session of its own to take over from the
     /// one it works in (`fctl autopilot wake --fresh`): the wake starts
-    /// one, once that one's turn ends.
+    /// one, once that one's turn ends, or at once while its runner is
+    /// away.
     Fresh,
     /// The checks of a commit on the base branch that holds a pull request
     /// of its sessions' that merged all ended, passed or not.
@@ -363,6 +375,10 @@ pub enum AutopilotWakeReason {
     /// ([`AutopilotPower::Others`]) finished a turn, asks something or
     /// failed.
     Others,
+    /// Its own session's runner went away in the middle of its turn, or
+    /// before it took up a message, and fctl stopped that session: it
+    /// carries on in a fresh one, on a runner that can be reached.
+    Away,
     /// A reason a newer control plane gives.
     #[serde(other)]
     Other,
@@ -384,6 +400,7 @@ impl AutopilotWakeReason {
             Self::Fresh => "fresh",
             Self::MergeChecks => "merge_checks",
             Self::Others => "others",
+            Self::Away => "away",
             Self::Other => "other",
         }
     }
@@ -403,6 +420,7 @@ impl AutopilotWakeReason {
             Self::Fresh,
             Self::MergeChecks,
             Self::Others,
+            Self::Away,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -910,7 +928,8 @@ pub struct PauseAutopilotRequest {
 
 /// `POST …/autopilot/wake`: a person wakes it now, with `fresh` in a
 /// fresh session of its own, which takes over from the one it works in
-/// (once that one's turn ends, while it works); the autopilot says when it
+/// (once that one's turn ends, while it works, unless its runner went
+/// away); the autopilot says when it
 /// wakes next, unless something wakes it sooner: in `in_minutes` (5 to
 /// 1,440), or at `at`.
 #[skip_serializing_none]

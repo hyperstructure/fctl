@@ -528,6 +528,8 @@ export const api = {
   passOnReview: (id: string, review: string) =>
     request<G.SendMessageResponse>("POST", `/sessions/${enc(id)}/reviews/${enc(review)}/pass-on`, {}),
   stop: (id: string) => request<G.Session>("POST", `/sessions/${enc(id)}/stop`, {}),
+  /** Moves a session off its runner, to another that would run it. */
+  moveOff: (id: string) => request<G.Session>("POST", `/sessions/${enc(id)}/move`, {}),
   /** Moves a session to your Claude subscription: it starts again there, or resumes on it. */
   takeOver: (id: string) => request<G.Session>("POST", `/sessions/${enc(id)}/take-over`, {}),
   resume: (id: string, prompt?: string, attachments?: G.AttachmentId[]) =>

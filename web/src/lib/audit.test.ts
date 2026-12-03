@@ -47,6 +47,9 @@ describe("an audit log entry in words", () => {
       "stopped [shop#231](session)",
     );
     expect(said(describeAudit(entry("session.stopped", "ses_2")))).toBe("stopped [a session](session)");
+    expect(said(describeAudit(entry("session.moved", "ses_2", { from: "laptop" })))).toBe(
+      "moved [a session](session) off runner laptop",
+    );
   });
 
   it("says fctl started what a schedule or an autopilot's wake started, and whose autopilot started the rest", () => {

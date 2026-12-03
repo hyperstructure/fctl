@@ -102,6 +102,17 @@ pub struct ControlState {
     /// autopilot's wakes take its sessions that changed for news.
     #[serde(default)]
     pub keep_updated_at: bool,
+    /// FleetObject stopped the session as its runner went away (offline
+    /// for ten minutes, removed or uninstalled), not because anyone asked:
+    /// a message that waits for its agent resumes it on another runner,
+    /// and an autopilot's own one cut off wakes its autopilot.
+    #[serde(default)]
+    pub runner_gone: bool,
+    /// The session's runner has been away a minute, its sockets closed or
+    /// silent, and FleetObject tells it once: an autopilot's own session
+    /// with a message its agent didn't take wakes its autopilot.
+    #[serde(default)]
+    pub runner_away: bool,
 }
 
 /// The question a session's agent asks people now (`/ask`, from `fctl ask`
@@ -325,6 +336,22 @@ pub struct PoolChanged {
     pub token_id: String,
 }
 
+/// Asks FleetDO to move a session off the runner it runs on, to another
+/// that would run it (`POST /move`): it answers [`Moved`].
+#[derive(Serialize, Deserialize)]
+pub struct Move {
+    pub session_id: String,
+}
+
+/// A session FleetDO moves off a runner: the runner's name, and whether
+/// its host was asked to stop it first, which the session waits a minute
+/// for at most.
+#[derive(Serialize, Deserialize, Default)]
+pub struct Moved {
+    pub from: String,
+    pub stopping: bool,
+}
+
 /// Asks FleetDO where a session's sandbox is, and whether a resume now
 /// would leave it (`POST /sandbox`).
 #[derive(Serialize, Deserialize)]
@@ -343,7 +370,7 @@ pub struct SandboxAt {
     /// sandbox without its conversation: its runner can't take it back
     /// (offline, its driver not ready, or it no longer runs the session)
     /// and another runner online would run it. Unasked while its runner
-    /// drains.
+    /// drains, unless it went away too.
     #[serde(default)]
     pub elsewhere: bool,
 }
@@ -354,6 +381,10 @@ pub struct SandboxRunner {
     pub id: String,
     pub name: String,
     pub online: bool,
+    /// It is offline, and was last heard from a minute ago or more: no
+    /// host that restarts, but one that went away, or silent.
+    #[serde(default)]
+    pub away: bool,
     pub draining: bool,
 }
 

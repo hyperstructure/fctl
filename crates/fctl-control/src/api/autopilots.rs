@@ -196,7 +196,7 @@ async fn view(
         handoff_at: row.handoff_at(),
         fresh_asked: row.state() == AutopilotState::On
             && row.reasons().contains(&AutopilotWakeReason::Fresh),
-        session: row.session(),
+        session: row.session(ctx.now),
         wake_at: row.wake_at.filter(|_| row.state() == AutopilotState::On),
         wake_reason: row
             .wake_reason()

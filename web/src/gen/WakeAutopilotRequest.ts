@@ -3,7 +3,8 @@
 /**
  * `POST …/autopilot/wake`: a person wakes it now, with `fresh` in a
  * fresh session of its own, which takes over from the one it works in
- * (once that one's turn ends, while it works); the autopilot says when it
+ * (once that one's turn ends, while it works, unless its runner went
+ * away); the autopilot says when it
  * wakes next, unless something wakes it sooner: in `in_minutes` (5 to
  * 1,440), or at `at`.
  */

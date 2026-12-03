@@ -609,8 +609,10 @@ impl ProjectRow {
                         number: u32::try_from(number).unwrap_or(0),
                         status,
                         started_at,
-                        // The sidebar's summary doesn't show it.
+                        // The sidebar's summary doesn't show them.
                         context_tokens: None,
+                        runner: None,
+                        runner_away_since: None,
                     })
                 }
                 _ => None,

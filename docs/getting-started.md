@@ -602,6 +602,8 @@ the runner gets through, and messages you send wait for it. After ten
 minutes away the session shows as stopped, and a message resumes it on
 another runner. If the runner comes back with the agent still running
 before the session runs anywhere else, the session carries on there.
+Rather than wait, its owner can move it with *Move to another runner*
+(`fctl move`): it starts on another runner, from where its branch is.
 
 When the agent finishes a turn, the session waits for you. After the
 project's idle timeout (ten minutes unless its settings say otherwise) it
