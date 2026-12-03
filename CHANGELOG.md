@@ -2,6 +2,20 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.2 (2026-12-03)
+
+### Features
+
+- **web:** Say when Claude refuses a session's connection, and the fix ([#675](https://github.com/hyperstructure/fctl/pull/675))
+- **web:** Ask to wake a paused autopilot when you message its session ([#677](https://github.com/hyperstructure/fctl/pull/677))
+- Move sessions off runners that went quiet, at once or when asked ([#678](https://github.com/hyperstructure/fctl/pull/678))
+
+### Fixes
+
+- **cli:** Stop fctl host doctor failing a host your own unit runs ([#676](https://github.com/hyperstructure/fctl/pull/676))
+- **control:** Retry a session a full or low-disk runner declines ([#679](https://github.com/hyperstructure/fctl/pull/679))
+- **web:** Stop offering to move review sessions off a quiet runner ([#680](https://github.com/hyperstructure/fctl/pull/680))
+
 ## 0.40.1 (2026-12-02)
 
 ### Features
