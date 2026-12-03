@@ -534,6 +534,32 @@ pub fn tried_on(mut tried: Vec<Tried>, runner: Tried) -> Vec<Tried> {
     tried
 }
 
+/// What a host says as it declines a session because it runs as many
+/// sessions as it may ([`passes`]).
+pub const AT_CAPACITY: &str = "the host is at capacity";
+
+/// How what a host says ends as it declines a session for want of disk
+/// ([`low_on_disk`]).
+const FOR_DISK: &str = " (min_free_disk_gb in its host.toml)";
+
+/// What a host says as it declines a session that needs a new sandbox
+/// while it is low on disk: runner `runner` has `below`
+/// ([`crate::disk::below`]) ([`passes`]).
+pub fn low_on_disk(runner: &str, below: &str) -> String {
+    format!("{runner} has {below}{FOR_DISK}")
+}
+
+/// Whether a runner declined a session, as its host said (`reason`), for
+/// something that passes: it ran as many sessions as it may
+/// ([`AT_CAPACITY`]) or was low on disk ([`low_on_disk`]), which the
+/// control plane learns only from heartbeats, 15 s apart. Such a runner
+/// may take it later, as [`Wait::rules_out`] has it, so it isn't one that
+/// couldn't start the session ([`Tried`]): the session tries again in a
+/// while. Hosts of every version say these words.
+pub fn passes(reason: &str) -> bool {
+    reason == AT_CAPACITY || reason.ends_with(FOR_DISK)
+}
+
 /// What a session says as it goes back to the queue to start on another
 /// runner, after `runner` couldn't start it.
 pub fn tries_another(runner: &Tried) -> String {
@@ -1985,6 +2011,29 @@ mod tests {
         // A long reason is cut.
         let long = tried("studio", &"x".repeat(5000));
         assert!(couldnt_start(&[long]).chars().count() < 1100);
+    }
+
+    #[test]
+    fn a_runner_that_is_full_or_low_on_disk_may_take_the_session_later() {
+        let disk = low_on_disk("studio", &crate::disk::below(11 * 1024, 20 * 1024));
+        assert_eq!(
+            disk,
+            "studio has 11 GiB of disk free, below the 20 GiB it keeps free (min_free_disk_gb in its host.toml)"
+        );
+        assert!(passes(AT_CAPACITY));
+        assert!(passes(&disk));
+        // What it can't do however long the session waits rules it out.
+        for never in [
+            "studio gives a sandbox at most 4 CPUs and 8 GiB of memory",
+            "studio doesn't run ghcr.io/acme/agent:1 (allowed_images in its host.toml)",
+            "studio builds no images from acme/web (allowed_builds in its host.toml)",
+            "This runner's machine is retiring: it takes no new sessions",
+            "ghcr.io/acme/agent:1 is not on this host and can't be pulled: `docker pull ghcr.io/acme/agent:1` failed: unauthorized.",
+            "The runner declined the session",
+            "",
+        ] {
+            assert!(!passes(never), "{never}");
+        }
     }
 
     #[test]

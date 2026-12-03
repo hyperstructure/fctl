@@ -2069,10 +2069,9 @@ impl Daemon {
         // they need no new one. The control plane sends no others, but it
         // learns the free disk from heartbeats, which come every 15 s.
         if self.low_on_disk() && !self.has_stopped_sandbox(&id) {
-            return Err(format!(
-                "{} has {} (min_free_disk_gb in its host.toml)",
-                self.ctx.cfg.name,
-                self.below()
+            return Err(fctl_domain::schedule::low_on_disk(
+                &self.ctx.cfg.name,
+                &self.below(),
             ));
         }
         let waiting = self
@@ -2092,7 +2091,7 @@ impl Daemon {
             .collect();
         let running = self.sessions.len() - suspended.len();
         if (running + waiting) as u32 >= self.capacity() {
-            return Err("the host is at capacity".into());
+            return Err(fctl_domain::schedule::AT_CAPACITY.into());
         }
         // Only one whose snapshot was saved lets its microVM go (losing
         // nothing), and only once a suspension: one already asked holds no
@@ -3218,6 +3217,8 @@ mod tests {
             ),
             "{refused}"
         );
+        // Which passes: the control plane tries it here again in a while.
+        assert!(fctl_domain::schedule::passes(&refused));
         // One whose sandbox is here resumes in it (once a chore on it ends).
         let path = expiry::path(&d.ctx.cfg.data_dir());
         expiry::note_stopped(&path, "fctl-ses-01own", expiry::now_ms())?;
