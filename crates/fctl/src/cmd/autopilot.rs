@@ -501,7 +501,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                     Some((name, s)) if let Some(since) = s.runner_away_since => {
                         let runner = s.runner.as_ref().map_or("its runner", |r| r.name.as_str());
                         println!(
-                            "{ok} A fresh session takes over from {name} on another runner: {runner} was last heard from {}",
+                            "{ok} A fresh session takes over from {name} on another runner, as soon as one online would run it: {runner} was last heard from {}",
                             style::ago(since)
                         );
                     }
@@ -1226,9 +1226,9 @@ fn state_line(a: &Autopilot) -> String {
                 .as_ref()
                 .map_or_else(|| "its runner".to_owned(), |r| format!("runner {}", r.name));
             let next = if a.fresh_asked {
-                "a fresh session takes over on another runner now"
+                "a fresh session takes over on another runner as soon as one online would run it"
             } else {
-                "as something next wakes it, a fresh session takes over on another runner"
+                "as something next wakes it, a fresh session takes over on another runner, where one online would run it"
             };
             style::blue(&format!(
                 "○ Runner away · {}#{} is on {runner}, last heard from {}: {next}",

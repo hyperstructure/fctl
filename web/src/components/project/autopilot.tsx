@@ -1150,7 +1150,7 @@ export function useMoves(a: G.Autopilot) {
       patched(x);
       toast(
         runnerAway(x)
-          ? "A fresh session takes over on another runner now"
+          ? "A fresh session takes over on another runner as soon as one would run it"
           : atWork(x)
             ? "A fresh session takes over once this turn ends"
             : "A fresh session takes over now",

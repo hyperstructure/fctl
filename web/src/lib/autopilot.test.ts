@@ -105,11 +105,11 @@ describe("where an autopilot stands", () => {
     expect(phase(a, NOW)).toEqual({
       tone: "blue",
       word: "Runner away",
-      line: `Its session #7 is on runner laptop, which hasn't been heard from since ${clock(away)}. It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner.`,
+      line: `Its session #7 is on runner laptop, which hasn't been heard from since ${clock(away)}. It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner, where one online would run it.`,
     });
     // A fresh session people asked for doesn't wait for its turn to end.
     expect(phase(autopilot({ session, fresh_asked: true }), NOW, "ses_1").line).toBe(
-      `This session is on runner laptop, which hasn't been heard from since ${clock(away)}. A fresh session takes over on another runner now.`,
+      `This session is on runner laptop, which hasn't been heard from since ${clock(away)}. A fresh session takes over on another runner as soon as one online would run it.`,
     );
     // Paused, it wakes for nothing: that comes first.
     expect(runnerAway(autopilot({ session, state: "paused" }))).toBeUndefined();

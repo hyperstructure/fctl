@@ -164,8 +164,8 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
     const where = inIt ? "This session" : `Its session #${a.session?.number}`;
     const runner = a.session?.runner?.name ? `runner ${a.session.runner.name}` : "a runner";
     const next = a.fresh_asked
-      ? "A fresh session takes over on another runner now."
-      : "It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner.";
+      ? "A fresh session takes over on another runner as soon as one online would run it."
+      : "It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner, where one online would run it.";
     return {
       tone: "blue",
       word: "Runner away",

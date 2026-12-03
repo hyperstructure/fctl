@@ -2567,8 +2567,19 @@ impl FleetObject {
                     "DELETE FROM assignments WHERE session_id = ?",
                     Some(vec![sv(&a.session_id)]),
                 );
-                // Queued again meanwhile: it starts elsewhere.
+                // Queued again meanwhile (resumed, or moved off it): it starts
+                // elsewhere. Without this runner, which would otherwise take
+                // it back as its own as it reconnects with the run.
                 if self.queued(&a.session_id) {
+                    self.let_go(&a.session_id, &r.id).await;
+                    self.session_control_with(
+                        &SessionId(a.session_id),
+                        ControlState {
+                            clear_runner: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await;
                     continue;
                 }
                 if stopping {

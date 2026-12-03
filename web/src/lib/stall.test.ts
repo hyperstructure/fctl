@@ -55,7 +55,7 @@ describe("stalls", () => {
     expect(stallText(st, now)).toEqual({
       title: `Runner now hasn't been heard from since ${clock(now - 2 * minute)}.`,
       detail:
-        "The autopilot doesn't wait for it: the next time something wakes it, a message you send here included, it carries on in a fresh session on another runner.",
+        "The autopilot doesn't wait for it: the next time something wakes it, a message you send here included, it carries on in a fresh session on another runner, where one online would run it.",
     });
   });
 
