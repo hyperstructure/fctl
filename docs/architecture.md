@@ -1817,6 +1817,26 @@ The earlier session doesn't carry on should its runner come back with it
 Where no other runner would run it (the workspace has only that one,
 say), the wake goes to it as a message would, and waits for its runner.
 
+A runner that sleeps but for a moment now and then (a laptop with its
+lid closed, whose host wakes to say hello and sleeps again) is online
+for those moments, which keeps its sessions from stopping, but gets no
+further with them. People don't wait for it:
+
+- **Move to another runner** (`fctl move`, `POST /sessions/{id}/move`,
+  the session page's menu and its notice that the work isn't coming
+  through, the Autopilot tab's menu for its own session) moves a session
+  off its runner to another that would run it (FleetDO's
+  `move_session`). FleetDO keeps it off that runner (`moved_off`) until
+  it starts elsewhere, and queues it. A runner online is asked to stop it
+  first, so that its agent saves a snapshot to carry on from, but only
+  for a minute (`let_go_of_moves`); one offline, or whose stop is overdue
+  already, is let go at once, and the session starts from its branch
+  with a new conversation. Its host stops the run when it gets the word,
+  or as it reconnects and finds the session elsewhere.
+- **A second stop** a minute after the first, which its runner didn't
+  carry out, stops the session without waiting for that runner any
+  longer (`stop_overdue`).
+
 ### Session snapshots
 
 A session that resumes on another runner, or after its sandbox was

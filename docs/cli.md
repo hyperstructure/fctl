@@ -123,6 +123,7 @@ fctl files get my-app#12 model.3mf      # writes ./model.3mf (the newest of that
 fctl files get my-app#12 --all --dir in/   # every file, the newest of each name
 fctl interrupt my-app#12         # stop the current turn
 fctl stop my-app#12              # end the session (its sandbox is kept for resuming)
+fctl move my-app#12              # off its runner, to another that would run it (a laptop asleep, say)
 fctl resume my-app#12 "Now add tests"   # also a failed one, on your Claude subscription
 fctl take-over my-app#12         # one that waits for someone else's limit (or rests) continues on your subscription
 fctl follow my-app#12            # get its notifications (see Notifications)

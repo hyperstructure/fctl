@@ -50,6 +50,16 @@ autopilot carry on, seamlessly, on a runner that can be reached.
   sandbox on that runner, which may come back. Messages sent to them
   meanwhile now resume them on another runner once the ten minutes are
   up, rather than wait for one more message.
+- **People can move a session off its runner** (`fctl move`, *Move to
+  another runner*). A laptop with its lid closed wakes for a moment now
+  and then, says hello and sleeps again: it is online for those moments,
+  which keeps its sessions from stopping, but gets no further with them,
+  and a stop sent to it isn't carried out. The move doesn't wait for it:
+  FleetDO keeps the session off that runner until it has started on
+  another, asks a runner online to stop it first, for a minute at most,
+  so that its agent saves a snapshot, and lets one offline go at once.
+  A second stop, a minute after a first that wasn't carried out, lets go
+  of the runner too, rather than leave the session "Stopping".
 
 ## Consequences
 
@@ -66,3 +76,7 @@ autopilot carry on, seamlessly, on a runner that can be reached.
   meanwhile has moved on, and stops the one it left once the host is back.
 - FleetDO's alarm ticks every 30 seconds while any session runs, rather
   than only while one waits or a runner is offline.
+- A session moved off a runner whose agent saved no snapshot of its last
+  run starts again from its branch with a new conversation, as one does
+  after ten minutes away: what it hadn't pushed stays on that runner,
+  whose host removes it with its other stopped sandboxes.
