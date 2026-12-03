@@ -64,6 +64,9 @@ pub struct AutopilotRow {
     pub paused_by: Option<String>,
     #[serde(deserialize_with = "opt_int", default)]
     pub paused_at: Option<i64>,
+    /// It paused itself, rather than fctl pausing it.
+    #[serde(deserialize_with = "int_bool", default)]
+    pub paused_itself: bool,
     pub owner_id: Option<String>,
     #[serde(deserialize_with = "int_bool", default)]
     pub keep_owner: bool,
@@ -121,16 +124,23 @@ pub struct AutopilotRow {
     /// The tokens in its own session's context, as it last said.
     #[serde(deserialize_with = "opt_int", default)]
     pub session_context: Option<i64>,
+    /// When a person last messaged its own session, and when that session
+    /// last changed: a message since says it is about to work.
+    #[serde(deserialize_with = "opt_int", default)]
+    pub session_messaged_at: Option<i64>,
+    #[serde(deserialize_with = "opt_int", default)]
+    pub session_updated_at: Option<i64>,
 }
 
 pub const AUTOPILOT_SELECT: &str = "SELECT a.project_id, a.workspace_id, a.scope, a.state, a.paused_reason, \
-    a.paused_by, a.paused_at, a.owner_id, a.keep_owner, a.direction, a.direction_by, a.direction_at, a.direction_new, a.plan, \
+    a.paused_by, a.paused_at, a.paused_itself, a.owner_id, a.keep_owner, a.direction, a.direction_by, a.direction_at, a.direction_new, a.plan, \
     a.plan_at, a.powers, a.check_in_minutes, a.crew_max, a.model, a.effort, a.handoff_at, a.session_id, a.wake_at, a.wake_reasons, \
     a.asked_wake_at, a.woken_at, a.check_ins, a.failures, a.created_at, a.updated_at, \
     ou.name AS owner_name, ou.avatar_url AS owner_avatar, pu.name AS paused_by_name, pu.avatar_url AS paused_by_avatar, \
     du.name AS direction_by_name, du.avatar_url AS direction_by_avatar, \
     ps.number AS session_number, ps.status AS session_status, ps.created_at AS session_created_at, \
-    ps.credential_id AS session_credential_id, json_extract(ps.stats, '$.context_tokens') AS session_context \
+    ps.credential_id AS session_credential_id, json_extract(ps.stats, '$.context_tokens') AS session_context, \
+    ps.messaged_at AS session_messaged_at, ps.updated_at AS session_updated_at \
     FROM autopilots a \
     LEFT JOIN users ou ON ou.id = a.owner_id \
     LEFT JOIN users pu ON pu.id = a.paused_by \
@@ -221,6 +231,13 @@ impl AutopilotRow {
         self.session_status
             .as_deref()
             .and_then(SessionStatus::parse)
+    }
+
+    /// Its own session's status as a wake weighs it: at work once a
+    /// person's message is on its way to it ([`ap::own_status`]).
+    pub fn session_status_now(&self, now: i64) -> Option<SessionStatus> {
+        self.session_status()
+            .map(|st| ap::own_status(st, self.session_messaged_at, self.session_updated_at, now))
     }
 
     pub fn owner_ref(&self) -> Option<fctl_proto::session::UserRef> {
@@ -776,20 +793,41 @@ pub async fn run_due(env: &Env, now: i64) -> AppResult<usize> {
     Ok(woke)
 }
 
-/// Pauses an autopilot fctl can't run, or that paused itself, saying why;
-/// `by` the person who did.
+/// Who pauses an autopilot ([`pause`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PausedBy<'a> {
+    /// fctl, which can't run it.
+    Fctl,
+    /// The autopilot itself, done or waiting for people.
+    Itself,
+    /// A person, by id.
+    Person(&'a str),
+}
+
+/// Pauses an autopilot, saying why.
 pub async fn pause(
     db: &D1Database,
     project_id: &str,
     why: Option<&str>,
-    by: Option<&str>,
+    by: PausedBy<'_>,
     now: i64,
 ) -> AppResult<bool> {
+    let person = match by {
+        PausedBy::Person(id) => Some(id),
+        PausedBy::Fctl | PausedBy::Itself => None,
+    };
     let paused = q(
         db,
-        "UPDATE autopilots SET state = 'paused', paused_reason = ?, paused_by = ?, paused_at = ?, wake_at = NULL, \
-         wake_reasons = '', asked_wake_at = NULL, updated_at = ? WHERE project_id = ? AND state = 'on'",
-        &[os(why), os(by), n(now), n(now), s(project_id)],
+        "UPDATE autopilots SET state = 'paused', paused_reason = ?, paused_by = ?, paused_at = ?, paused_itself = ?, \
+         wake_at = NULL, wake_reasons = '', asked_wake_at = NULL, updated_at = ? WHERE project_id = ? AND state = 'on'",
+        &[
+            os(why),
+            os(person),
+            n(now),
+            crate::db::b(by == PausedBy::Itself),
+            n(now),
+            s(project_id),
+        ],
     )?
     .run()
     .await?;
@@ -817,7 +855,7 @@ pub async fn pause_workspace(
     .await?;
     let why = "Its workspace's admins turned autopilots off.";
     for a in on {
-        if pause(db, &a.project_id, Some(why), Some(by), now).await? {
+        if pause(db, &a.project_id, Some(why), PausedBy::Person(by), now).await? {
             log(
                 db,
                 &a.project_id,
@@ -913,7 +951,8 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
             .await?;
             return Ok(true);
         }
-        let status = row.session_status();
+        // One a person just messaged works already (`ap::own_status`).
+        let status = row.session_status_now(now);
         // People asked for a fresh session while its own works: the wake
         // waits for that one's turn to end, which wakes it again at once
         // (`session_moved`; here, should it have ended since it was read),
@@ -1404,7 +1443,7 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
 /// Pauses an autopilot fctl can no longer run, saying why, in its log and
 /// the workspace's audit log.
 async fn stop_for(db: &D1Database, row: &AutopilotRow, why: &str, now: i64) -> AppResult<()> {
-    if pause(db, &row.project_id, Some(why), None, now).await? {
+    if pause(db, &row.project_id, Some(why), PausedBy::Fctl, now).await? {
         log(
             db,
             &row.project_id,
@@ -2808,6 +2847,7 @@ pub async fn hold(
         return Ok(Some(SendMessageResponse {
             delivery_id: DeliveryId(h.delivery_id.clone()),
             held: Some(h.view(ahead)),
+            woke_autopilot: false,
         }));
     }
     let Some(row) = row(db, &caller.project_id).await? else {
@@ -2862,6 +2902,7 @@ pub async fn hold(
             return Ok(Some(SendMessageResponse {
                 delivery_id,
                 held: None,
+                woke_autopilot: false,
             }));
         }
         Ok(_) => {}
@@ -2877,7 +2918,11 @@ pub async fn hold(
         .enumerate()
         .find(|(_, h)| h.id == id)
         .map(|(ahead, h)| h.view(ahead));
-    Ok(Some(SendMessageResponse { delivery_id, held }))
+    Ok(Some(SendMessageResponse {
+        delivery_id,
+        held,
+        woke_autopilot: false,
+    }))
 }
 
 /// Whether a message of the autopilot `row`'s to its session `session_id`
@@ -4292,6 +4337,104 @@ mod tests {
         works_in(&db, None).await?;
         assert!(superseded(&db, "prj_web", "ses_2").await?);
         assert!(!superseded(&db, "prj_shop", "ses_1").await?);
+        Ok(())
+    }
+
+    /// Its own session a person just messaged, as it waited, is at work to
+    /// a wake, which then reaches it rather than a fresh session, however
+    /// long its shift: a message that resumed the autopilot goes first.
+    #[wasm_bindgen_test]
+    async fn a_wake_finds_its_session_about_to_take_a_message_up() -> AppResult<()> {
+        let db = testing::database();
+        autopilot(&db).await?;
+        q(
+            &db,
+            "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, credential_id, \
+             claude_session_id, created_at, updated_at, autopilot_id, autopilot_role) \
+             VALUES ('ses_1', 'prj_web', 1, 'Autopilot', 'You are…', 'idle', 'usr_ada', 'crd_old', 'ses_1', ?1, ?2, \
+             'prj_web', 'pilot')",
+            &[n(NOW - 20 * HOUR), n(NOW - 2 * HOUR)],
+        )?
+        .run()
+        .await?;
+        q(
+            &db,
+            "UPDATE autopilots SET session_id = 'ses_1' WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        let own = |r: &AutopilotRow| ap::OwnSession {
+            status: r.session_status_now(NOW).unwrap_or(SessionStatus::Failed),
+            started_at: r.session_created_at.unwrap_or(0),
+            context_tokens: None,
+        };
+        // Resting past its shift: a wake hands off.
+        let r = row_of(&db).await?;
+        assert_eq!(r.session_status_now(NOW), Some(SessionStatus::Idle));
+        assert_eq!(ap::fresh(own(&r), None, false, NOW), Some(ap::Fresh::Shift));
+        // A person's message, as SessionDO writes it through: the wake
+        // carries on in it.
+        q(
+            &db,
+            "UPDATE sessions SET messaged_at = ?1, updated_at = ?1 WHERE id = 'ses_1'",
+            &[n(NOW - 1_000)],
+        )?
+        .run()
+        .await?;
+        let r = row_of(&db).await?;
+        assert_eq!(r.session_status(), Some(SessionStatus::Idle));
+        assert_eq!(r.session_status_now(NOW), Some(SessionStatus::Running));
+        assert_eq!(ap::fresh(own(&r), None, false, NOW), None);
+        Ok(())
+    }
+
+    /// Whether it paused itself, as people read it: not when fctl or a
+    /// person did, and no more once it is on again.
+    #[wasm_bindgen_test]
+    async fn it_says_when_it_paused_itself() -> AppResult<()> {
+        let db = testing::database();
+        autopilot(&db).await?;
+        let on_again = |db: &D1Database| {
+            q(
+                db,
+                "UPDATE autopilots SET state = 'on' WHERE project_id = 'prj_web'",
+                &[],
+            )
+        };
+        assert!(
+            pause(
+                &db,
+                "prj_web",
+                Some("Waiting for the Stripe keys."),
+                PausedBy::Itself,
+                NOW
+            )
+            .await?
+        );
+        let r = row_of(&db).await?;
+        assert!(r.paused_itself);
+        assert_eq!(r.paused_by, None);
+        // Paused already: nothing changes.
+        assert!(!pause(&db, "prj_web", None, PausedBy::Fctl, NOW).await?);
+        assert!(row_of(&db).await?.paused_itself);
+        on_again(&db)?.run().await?;
+        assert!(
+            pause(
+                &db,
+                "prj_web",
+                Some("Its project is archived."),
+                PausedBy::Fctl,
+                NOW
+            )
+            .await?
+        );
+        assert!(!row_of(&db).await?.paused_itself);
+        on_again(&db)?.run().await?;
+        assert!(pause(&db, "prj_web", None, PausedBy::Person("usr_ada"), NOW).await?);
+        let r = row_of(&db).await?;
+        assert!(!r.paused_itself);
+        assert_eq!(r.paused_by.as_deref(), Some("usr_ada"));
         Ok(())
     }
 

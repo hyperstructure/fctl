@@ -371,6 +371,7 @@ export function NowLine({
   background,
   autopilot,
   movedTo,
+  pausedPilot,
 }: {
   now?: Now;
   /**
@@ -380,6 +381,11 @@ export function NowLine({
   autopilot?: G.SessionAutopilot;
   /** In an earlier session of its own: the number of the one it works in now, which fctl wakes. */
   movedTo?: number;
+  /**
+   * In the session a paused autopilot works in: fctl doesn't wake it, but a message from the reader
+   * can (`canWake`).
+   */
+  pausedPilot?: { canWake: boolean };
   /** The plan of the turn the agent works on. */
   plan?: Plan;
   /** It's the reader's turn while the agent does nothing: the line says so, and goes to their reply. */
@@ -507,6 +513,13 @@ export function NowLine({
     <>
       <span className="shrink-0 font-medium text-ink">Handed over</span>
       <span className="min-w-0 truncate text-ink-3 max-sm:hidden">The autopilot works in #{movedTo} now</span>
+    </>
+  ) : autopilot?.role === "pilot" && pausedPilot ? (
+    <>
+      <span className="shrink-0 font-medium text-ink">Paused</span>
+      <span className="min-w-0 truncate text-ink-3 max-sm:hidden">
+        {pausedPilot.canWake ? "A message from you can wake it" : "It wakes once someone resumes it"}
+      </span>
     </>
   ) : autopilot?.role === "pilot" ? (
     <>

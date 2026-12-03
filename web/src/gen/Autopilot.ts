@@ -31,6 +31,12 @@ paused_reason?: string,
  */
 paused_by?: UserRef, paused_at?: number, 
 /**
+ * It paused itself (`fctl autopilot pause`), done or waiting for
+ * people, rather than fctl pausing it: absent (false) when fctl or a
+ * person did, and from control planes before it.
+ */
+paused_itself: boolean, 
+/**
  * Whose Claude subscription it runs on, and as whom it acts: who put
  * the project on autopilot, or took it over since. Absent once their
  * account is gone.

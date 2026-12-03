@@ -2,7 +2,8 @@
 // the box for the page's keys, and r, on the page, comes back to it. Files come
 // along with the paperclip, a paste, or a drop anywhere on the page. In an
 // earlier session of an autopilot's own, a message asks first whether it goes
-// to the session the autopilot works in now (moved-on.tsx).
+// to the session the autopilot works in now (moved-on.tsx); in the session a
+// paused autopilot works in, whether it wakes the autopilot (paused-pilot.tsx).
 
 import { ArrowUp, Square } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
@@ -22,6 +23,10 @@ import {
 } from "./attachments";
 import { SignInHint } from "./claude-refused";
 import { type MovedOn, MovedOnCard, MovedOnLine } from "./moved-on";
+import { PausedCard, PausedLine, type PausedPilot } from "./paused-pilot";
+
+/** Where a message goes: here, to where the autopilot works now, or here waking the autopilot. */
+type Way = "here" | "there" | "wake";
 
 export function Composer({
   status,
@@ -37,6 +42,7 @@ export function Composer({
   onTakeOver,
   limitOf,
   movedOn,
+  paused,
   suspended,
   refused,
   onConnectClaude,
@@ -46,7 +52,8 @@ export function Composer({
   viewers: G.Presence[];
   meId?: string;
   sessionId: string;
-  onSend: (text: string, files: SentFiles) => Promise<void>;
+  /** Sends it here; with `wakeAutopilot`, resumes the paused autopilot whose session this is too. */
+  onSend: (text: string, files: SentFiles, opts?: { wakeAutopilot?: boolean }) => Promise<void>;
   onInterrupt: () => void;
   onTyping: () => void;
   onResume: (text: string, files: SentFiles) => Promise<void>;
@@ -61,6 +68,8 @@ export function Composer({
   limitOf?: string;
   /** An earlier session of an autopilot's own: where it works now, which a message goes to instead. */
   movedOn?: MovedOn;
+  /** The session a paused autopilot works in: a message asks first whether it wakes it. */
+  paused?: PausedPilot;
   /** Its microVM is suspended: a message resumes it first. */
   suspended?: boolean;
   /**
@@ -72,7 +81,7 @@ export function Composer({
   onConnectClaude?: () => void;
 }) {
   const [text, setText] = useState("");
-  const [sending, setSending] = useState<"here" | "there">();
+  const [sending, setSending] = useState<Way>();
   // The session whose earlier-session card is open, and the one sent to anyway: the page stays as
   // it goes to another session, and they are this one's.
   const [asking, setAsking] = useState<string>();
@@ -100,15 +109,18 @@ export function Composer({
   // a message typed afresh asks afresh. Sent here anyway, it asks no more until the reader leaves.
   if (asking !== undefined && ((!ready && !sending) || asking !== sessionId)) setAsking(undefined);
   if (anyway !== undefined && anyway !== sessionId) setAnyway(undefined);
-  const asks = !!movedOn && anyway !== sessionId;
+  const asks = (!!movedOn || !!paused) && anyway !== sessionId;
   const askOpen = asks && asking === sessionId;
   const keepEditing = () => {
     setAsking(undefined);
     ref.current?.focus();
   };
 
-  /** Sends it here, or, from an earlier session of the autopilot's, where it works now. */
-  const submit = async (to?: "here" | "there") => {
+  /**
+   * Sends it here; from an earlier session of the autopilot's, where it works now; or here, waking
+   * the paused autopilot whose session this is.
+   */
+  const submit = async (to?: Way) => {
     const t = text.trim();
     if (!ready || sending) return;
     if (asks && !to) {
@@ -125,9 +137,10 @@ export function Composer({
       restore = taken.restore;
       setText("");
       if (where === "there" && movedOn) await movedOn.send(t, taken.files);
+      else if (where === "wake" && paused) await onSend(t, taken.files, { wakeAutopilot: true });
       else if (failed) await onResume(t, taken.files);
       else await onSend(t, taken.files);
-      if (where === "here" && movedOn) setAnyway(sessionId);
+      if (where === "here" && (movedOn || paused)) setAnyway(sessionId);
       setAsking(undefined);
     } catch (e) {
       setText(t);
@@ -168,9 +181,20 @@ export function Composer({
         <MovedOnCard
           to={movedOn}
           nudge={asked}
-          sending={sending}
+          sending={sending === "wake" ? undefined : sending}
           resume={failed}
           onThere={() => void submit("there")}
+          onHere={() => void submit("here")}
+          onClose={keepEditing}
+        />
+      )}
+      {askOpen && paused && !movedOn && (
+        <PausedCard
+          to={paused}
+          nudge={asked}
+          sending={sending === "there" ? undefined : sending}
+          resume={failed}
+          onWake={() => void submit("wake")}
           onHere={() => void submit("here")}
           onClose={keepEditing}
         />
@@ -182,6 +206,8 @@ export function Composer({
           </span>
         ) : movedOn && !askOpen ? (
           <MovedOnLine to={movedOn} />
+        ) : paused && !askOpen && anyway !== sessionId ? (
+          <PausedLine to={paused} />
         ) : signIn ? (
           <SignInHint command={signIn} onConnect={onConnectClaude} />
         ) : refused ? (

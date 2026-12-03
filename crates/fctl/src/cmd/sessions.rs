@@ -1243,6 +1243,7 @@ pub async fn send(
     message: &str,
     attach: &[PathBuf],
     key: Option<&str>,
+    wake: bool,
     json: bool,
 ) -> Result<()> {
     let given = key.map(send_key).transpose()?;
@@ -1264,9 +1265,15 @@ pub async fn send(
         .clone()
         .unwrap_or_else(|| fctl_domain::ids::new_id("cli", style::now_ms()));
     let client_id = fingerprint.key(&key);
-    let r = deliver(&api, &s.id.0, &text, attachments, client_id, |e, wait| {
-        trying_again("Sending", e, wait)
-    })
+    let r = deliver(
+        &api,
+        &s.id.0,
+        &text,
+        attachments,
+        client_id,
+        wake,
+        |e, wait| trying_again("Sending", e, wait),
+    )
     .await
     .map_err(|n| {
         let session = format!("{}#{}", s.project_slug, s.number);
@@ -1295,6 +1302,15 @@ pub async fn send(
         );
         return Ok(());
     }
+    if r.woke_autopilot {
+        println!(
+            "{} Sent to {}#{}, and resumed its autopilot: it takes the message up as the autopilot, with what's new since it paused",
+            style::accent("✓"),
+            s.project_slug,
+            s.number
+        );
+        return Ok(());
+    }
     let resumes = if s.status.resumes_for_messages() {
         "; the session resumes for it"
     } else {
@@ -1306,7 +1322,30 @@ pub async fn send(
         s.project_slug,
         s.number
     );
+    // To the session a paused autopilot works in, its agent takes the
+    // message up alone: say so, and how to wake it next time.
+    if !wake && let Some(why) = paused_pilot(&api, &s).await {
+        eprintln!("{}", style::dim(&why));
+    }
     Ok(())
+}
+
+/// What a message to `s` misses when it is the session a paused autopilot
+/// works in: the autopilot doesn't take it up.
+async fn paused_pilot(api: &Api, s: &fctl_proto::session::Session) -> Option<String> {
+    use fctl_proto::autopilot::{AutopilotRole, AutopilotState};
+    let home = s
+        .autopilot
+        .as_ref()
+        .filter(|a| a.role == AutopilotRole::Pilot)?;
+    let a = api.autopilot(&home.project_id.0).await.ok()?;
+    let here = a.session.as_ref().is_some_and(|own| own.id == s.id);
+    (a.state == AutopilotState::Paused && here).then(|| {
+        format!(
+            "Its autopilot is paused, so the session's agent takes this up alone: it can't start or steer sessions, or keep the plan. fctl send --wake {}#{} \"…\" resumes the autopilot with a message.",
+            s.project_slug, s.number
+        )
+    })
 }
 
 /// What went wrong, as the server said it.
@@ -1429,17 +1468,27 @@ const SEND_KEY_CHARS: usize = 100;
 /// answers again with the first delivery for a day, so that a try whose
 /// answer was lost, or that failed after the message was kept, doesn't
 /// deliver it twice. `retried` hears of each error tried again.
+#[allow(clippy::too_many_arguments)]
 async fn deliver(
     api: &Api,
     session: &str,
     text: &str,
     attachments: Vec<AttachmentId>,
     client_id: String,
+    wake: bool,
     mut retried: impl FnMut(&fctl_client::Error, Duration),
 ) -> std::result::Result<fctl_proto::api::SendMessageResponse, NotSent> {
     let mut maybe_kept = false;
     fctl_client::http::retrying(
-        || api.send_message(session, text, Some(client_id.clone()), attachments.clone()),
+        || {
+            api.send_message(
+                session,
+                text,
+                Some(client_id.clone()),
+                attachments.clone(),
+                wake,
+            )
+        },
         |e, wait| {
             maybe_kept = true;
             retried(e, wait);
@@ -1821,6 +1870,7 @@ mod tests {
             "Also add a test",
             Vec::new(),
             "cli_01ABC:5e1f".into(),
+            false,
             |e, wait| {
                 retried.push((e.api().map(|e| e.code), wait));
             },
@@ -1836,7 +1886,32 @@ mod tests {
         assert!(first.iter().all(|(method, path, b)| method == "POST"
             && path == "/api/v1/sessions/ses_01ABC/messages"
             && b["client_id"] == "cli_01ABC:5e1f"
-            && b["text"] == "Also add a test"));
+            && b["text"] == "Also add a test"
+            && b.get("wake_autopilot").is_none()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_wakes_its_autopilot_says_so_each_try() {
+        use fctl_proto::ErrorCode::Internal;
+        let (api, sent) = relayed(vec![Some(Internal)]);
+        let r = deliver(
+            &api,
+            "ses_01ABC",
+            "The keys are in the project's secrets now",
+            Vec::new(),
+            "cli_01ABC:77aa".into(),
+            true,
+            |_, _| {},
+        )
+        .await;
+        assert!(r.is_ok());
+        let tries = got(&sent);
+        assert_eq!(tries.len(), 2);
+        assert!(
+            tries
+                .iter()
+                .all(|(_, _, b)| b["wake_autopilot"] == true && b["client_id"] == "cli_01ABC:77aa")
+        );
     }
 
     #[test]
@@ -1881,6 +1956,7 @@ mod tests {
                 "Also add a test",
                 Vec::new(),
                 "cli_01ABC:5e1f".into(),
+                false,
                 |_, _| {},
             )
             .await;

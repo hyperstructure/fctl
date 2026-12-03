@@ -35,6 +35,7 @@ function movedOn(more: Partial<MovedOn> = {}): MovedOn {
   return {
     session: { id: "ses_20", number: 20, status: "running", started_at: NOW - 2 * 3_600_000 },
     paused: false,
+    wakes: false,
     word: { tone: "accent", word: "At work" },
     send: vi.fn(async () => {}),
     ...more,
@@ -222,6 +223,20 @@ describe("a message in an earlier session of the autopilot's own", () => {
     expect(c.card()?.textContent).toContain("acts again once someone resumes it");
   });
 
+  it("wakes a paused autopilot there, for those who steer it", async () => {
+    const to = movedOn({ paused: true, wakes: true, word: { tone: "pink", word: "Paused" } });
+    const c = composer(to);
+    c.type("The keys are in the project's secrets");
+    await c.enter();
+    expect(document.activeElement).toBe(c.way("Wake it and send to #20"));
+    expect(c.card()?.textContent).toContain("it resumes, and takes your message up there as the autopilot");
+    await c.click(c.way("Wake it and send to #20"));
+    expect(to.send).toHaveBeenCalledWith("The keys are in the project's secrets", {
+      attachments: [],
+      previews: {},
+    });
+  });
+
   it("says why a message can't go where it works now", () => {
     const running = { status: "running" as const };
     expect(blockedOf(running, "editor", null)).toBeUndefined();
@@ -229,6 +244,9 @@ describe("a message in an earlier session of the autopilot's own", () => {
     expect(blockedOf(running, undefined, null)).toBeUndefined();
     expect(blockedOf({ status: "failed" }, "owner", null)).toBe(
       "It failed: fctl starts the autopilot a fresh session at its next wake.",
+    );
+    expect(blockedOf({ status: "failed" }, "owner", null, true)).toBe(
+      "It failed: fctl starts the autopilot a fresh session once someone resumes it.",
     );
     expect(blockedOf(running, "viewer", null)).toMatch(/^You can follow it, but not message it/);
     expect(blockedOf(running, undefined, new ApiFailure(404, {}))).toBe(

@@ -630,6 +630,12 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
     if !status.accepts_messages() && !status.resumes_for_messages() {
         return Err(conflict("The session failed. Resume it to continue."));
     }
+    // The paused autopilot whose own session this is, which the message
+    // resumes: checked before anything goes.
+    let waking = match body.wake_autopilot {
+        Some(true) => wakes(ctx, &a.row).await?,
+        _ => None,
+    };
     let author = ctx.user()?.clone();
     let attachments = internal::claim_files(
         &ctx.env,
@@ -657,6 +663,24 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
     {
         return http::ok(&held);
     }
+    // On the Claude connection the autopilot runs on once resumed, as its
+    // wake would move it, should someone take it over as they resume it.
+    if let Some((_, on)) = &waking
+        && a.row.credential_id.as_deref() != Some(on.credential.id.as_str())
+        && let Ok(way) = fctl_domain::claude::moving(status)
+    {
+        move_to(
+            &ctx.env,
+            &ctx.db,
+            &a.row.session_id(),
+            way,
+            &on.credential,
+            &on.user.to_ref(),
+            false,
+            ctx.now,
+        )
+        .await?;
+    }
     let delivery_id = deliver_message(
         ctx,
         id,
@@ -667,10 +691,69 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
         attachments,
     )
     .await?;
+    // Then the autopilot: its wake finds the session about to take the
+    // message up (`ap::own_status`) and reaches it there, at its next step,
+    // rather than in a fresh session.
+    let mut woke_autopilot = false;
+    if let Some((r, _)) = &waking {
+        woke_autopilot = true;
+        crate::api::autopilots::resumed(ctx, r, true).await.or_else(|e| {
+            // Resumed by someone else meanwhile: it takes the message up
+            // all the same.
+            if e.0.message.starts_with("It isn't paused any more") {
+                Ok(())
+            } else {
+                Err(AppError(ApiError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "The message went to the session, but the autopilot is still paused: {}",
+                        e.0.message
+                    ),
+                )))
+            }
+        })?;
+    }
     http::ok(&SendMessageResponse {
         delivery_id,
         held: None,
+        woke_autopilot,
     })
+}
+
+/// The resume of the paused autopilot whose own session `row` is, for a
+/// message to it that wakes it (`SendMessageRequest::wake_autopilot`), with
+/// the Claude connection it runs on then: `None` when it is on already,
+/// and the message goes as it is.
+async fn wakes(
+    ctx: &Ctx,
+    row: &SessionRow,
+) -> AppResult<Option<(crate::api::autopilots::Resuming, crate::autopilots::Owner)>> {
+    let (true, Some(home)) = (row.is_pilot(), row.autopilot_id.as_deref()) else {
+        return Err(validation(
+            "wake_autopilot",
+            "Only a message to an autopilot's own session wakes it.",
+        ));
+    };
+    match crate::autopilots::by_pilot(&ctx.db, &row.id).await? {
+        None => {
+            return Err(conflict(
+                "The autopilot works in a newer session of its own now: send the message there, where it wakes.",
+            ));
+        }
+        Some(a) if a.state() == fctl_proto::autopilot::AutopilotState::Off => {
+            return Err(conflict(
+                "This project is off autopilot: send the message without waking it, or put the project on autopilot again on its Autopilot tab.",
+            ));
+        }
+        Some(_) => {}
+    }
+    let Some(r) = crate::api::autopilots::resuming(ctx, home).await? else {
+        return Ok(None);
+    };
+    // One that couldn't run would pause again at its wake, its message
+    // taken up alone.
+    let on = r.runs_on(ctx).await?.map_err(|why| conflict(&why))?;
+    Ok(Some((r, on)))
 }
 
 /// The autopilot whose request this is, as a message's author shows it.
@@ -784,6 +867,7 @@ pub async fn interrupt(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     http::ok(&SendMessageResponse {
         delivery_id: out.delivery_id,
         held: None,
+        woke_autopilot: false,
     })
 }
 
@@ -817,6 +901,7 @@ pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Respons
         return http::ok(&SendMessageResponse {
             delivery_id: out.delivery_id,
             held: None,
+            woke_autopilot: false,
         });
     }
     let rounds = crate::reviews::rounds_of(&ctx.db, review.as_str()).await?;
@@ -841,6 +926,7 @@ pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Respons
     http::ok(&SendMessageResponse {
         delivery_id: out.delivery_id,
         held: None,
+        woke_autopilot: false,
     })
 }
 

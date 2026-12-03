@@ -11,8 +11,11 @@ import {
   handoffWords,
   hasPlaceholders,
   movedOn,
+  paused,
+  pausedHere,
   phase,
   planDone,
+  sentence,
   sessionWord,
   splitBriefing,
   splitCrewNote,
@@ -33,6 +36,7 @@ function autopilot(more: Partial<G.Autopilot> = {}): G.Autopilot {
     owner: { id: "usr_noor", name: "Noor Haddad" },
     keep_owner: false,
     fresh_asked: false,
+    paused_itself: false,
     direction: "Ship the checkout.",
     direction_at: NOW - 86_400_000,
     powers: ["settings", "schedules"],
@@ -130,8 +134,41 @@ describe("where an autopilot stands", () => {
     });
     expect(phase(a, NOW)).toMatchObject({ tone: "pink", word: "Paused" });
     expect(phase(a, NOW).line).toBe(
-      "Noor Haddad paused it 2 minutes ago: Launch week It wakes again once someone resumes it.",
+      "Noor Haddad paused it 2 minutes ago: Launch week. It wakes again once someone resumes it.",
     );
+  });
+
+  it("tells a pause of its own from fctl's", () => {
+    const at = { state: "paused" as const, paused_at: NOW - 2 * 3_600_000 };
+    const itself = autopilot({ ...at, paused_itself: true, paused_reason: "Waiting for the Stripe keys." });
+    expect(paused(itself, NOW)).toEqual({
+      who: "It paused itself",
+      when: "2 hours ago",
+      reason: "Waiting for the Stripe keys.",
+      itself: true,
+    });
+    expect(phase(itself, NOW).line).toBe(
+      "It paused itself 2 hours ago: Waiting for the Stripe keys. It wakes again once someone resumes it.",
+    );
+    const fctl = autopilot({ ...at, paused_reason: "Its project is archived." });
+    expect(paused(fctl, NOW).who).toBe("fctl paused it");
+    // Without a reason, or a person, it can't tell.
+    expect(paused(autopilot(at), NOW).who).toBe("It paused");
+  });
+
+  it("is paused here only in the session it works in", () => {
+    const session = { id: "ses_2", number: 20, status: "idle" as const, started_at: NOW };
+    expect(pausedHere(autopilot({ session, state: "paused" }), "ses_2")).toBe(true);
+    expect(pausedHere(autopilot({ session, state: "paused" }), "ses_1")).toBe(false);
+    expect(pausedHere(autopilot({ session }), "ses_2")).toBe(false);
+    expect(pausedHere(autopilot({ session, state: "off" }), "ses_2")).toBe(false);
+    expect(pausedHere(undefined, "ses_2")).toBe(false);
+  });
+
+  it("ends a reason as a sentence", () => {
+    expect(sentence("Launch week")).toBe("Launch week.");
+    expect(sentence("Done!")).toBe("Done!");
+    expect(sentence(" Waiting for the keys. ")).toBe("Waiting for the keys.");
   });
 });
 

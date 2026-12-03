@@ -171,6 +171,11 @@ pub struct Autopilot {
     /// Who paused or took it off; absent when fctl or the autopilot did.
     pub paused_by: Option<UserRef>,
     pub paused_at: Option<Millis>,
+    /// It paused itself (`fctl autopilot pause`), done or waiting for
+    /// people, rather than fctl pausing it: absent (false) when fctl or a
+    /// person did, and from control planes before it.
+    #[serde(default)]
+    pub paused_itself: bool,
     /// Whose Claude subscription it runs on, and as whom it acts: who put
     /// the project on autopilot, or took it over since. Absent once their
     /// account is gone.

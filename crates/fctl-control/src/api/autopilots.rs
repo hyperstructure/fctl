@@ -25,7 +25,7 @@ use crate::ctx::Ctx;
 use crate::db::{int, n, on, opt_int, os, q, s};
 use crate::error::{AppError, AppResult, conflict, forbidden, not_found, validation};
 use crate::http;
-use crate::model::{PROJECT_SELECT, PROJECT_VISIBLE, ProjectRow};
+use crate::model::{PROJECT_SELECT, PROJECT_VISIBLE, ProjectRow, UserRow};
 use fctl_domain::autopilot as ap;
 use fctl_domain::verify::Sensitive;
 use fctl_proto::autopilot::*;
@@ -178,6 +178,7 @@ async fn view(
         paused_reason: row.paused_reason.clone(),
         paused_by: row.paused_by_ref(),
         paused_at: row.paused_at,
+        paused_itself: row.paused_itself && row.state() == AutopilotState::Paused,
         owner: row.owner_ref(),
         keep_owner: row.keep_owner,
         direction: row.direction.clone(),
@@ -855,7 +856,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                  failures, created_by, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, 'on', ?4, ?12, ?5, ?4, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?13, ?6, 'started', 0, ?4, ?6, ?6) \
                  ON CONFLICT (project_id) DO UPDATE SET workspace_id = excluded.workspace_id, scope = excluded.scope, \
-                 state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, owner_id = excluded.owner_id, \
+                 state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, paused_itself = 0, owner_id = excluded.owner_id, \
                  keep_owner = excluded.keep_owner, \
                  direction = excluded.direction, direction_by = CASE WHEN autopilots.direction = excluded.direction \
                    THEN autopilots.direction_by ELSE excluded.direction_by END, \
@@ -1243,7 +1244,7 @@ pub async fn off(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
     let me = ctx.user()?.clone();
     q(
         &ctx.db,
-        "UPDATE autopilots SET state = 'off', paused_reason = NULL, paused_by = ?, paused_at = ?, wake_at = NULL, \
+        "UPDATE autopilots SET state = 'off', paused_reason = NULL, paused_by = ?, paused_at = ?, paused_itself = 0, wake_at = NULL, \
          wake_reasons = '', asked_wake_at = NULL, updated_at = ? WHERE project_id = ?",
         &[s(&me.id), n(ctx.now), n(ctx.now), s(&row.project_id)],
     )?
@@ -1339,7 +1340,14 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
     let reason = ap::reason(body.reason.as_deref()).map_err(AppError)?;
     if ctx.autopilot().is_some() {
         require_pilot(ctx, &l)?;
-        engine::pause(&ctx.db, &row.project_id, reason.as_deref(), None, ctx.now).await?;
+        engine::pause(
+            &ctx.db,
+            &row.project_id,
+            reason.as_deref(),
+            engine::PausedBy::Itself,
+            ctx.now,
+        )
+        .await?;
         engine::log(
             &ctx.db,
             &row.project_id,
@@ -1364,7 +1372,7 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
         &ctx.db,
         &row.project_id,
         reason.as_deref(),
-        Some(&me.id),
+        engine::PausedBy::Person(&me.id),
         ctx.now,
     )
     .await?;
@@ -1395,11 +1403,54 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
 /// `POST …/autopilot/resume`: it wakes at once, on the resumer's
 /// subscription from now on when it ran on someone else's.
 pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
+    if let Some(r) = resuming(ctx, id).await? {
+        resumed(ctx, &r, false).await?;
+    }
+    get(ctx, id).await
+}
+
+/// A resume of a paused autopilot that its checks let through
+/// ([`resuming`]), for [`resumed`] to make.
+pub struct Resuming {
+    p: ProjectAccess,
+    row: AutopilotRow,
+    me: UserRow,
+    mine: bool,
+    /// It runs on the resumer's subscription from now on.
+    take_over: bool,
+}
+
+impl Resuming {
+    /// The Claude connection it runs on once resumed, and as whom it acts:
+    /// the resumer's when they take it over, else its owner's; or why it
+    /// can't run, which pauses it again at its next wake.
+    pub async fn runs_on(&self, ctx: &Ctx) -> AppResult<Result<engine::Owner, String>> {
+        if !self.take_over {
+            return engine::owner(&ctx.db, &self.p.row, &self.row).await;
+        }
+        Ok(
+            crate::api::sessions::credential_for(&ctx.db, &self.me, self.p.workspace_id())
+                .await?
+                .map(|credential| engine::Owner {
+                    user: self.me.clone(),
+                    credential,
+                })
+                .ok_or_else(|| TAKE_OVER_CONNECT.to_owned()),
+        )
+    }
+}
+
+/// Why someone who takes the autopilot over as they resume it can't.
+const TAKE_OVER_CONNECT: &str = "Connect your Claude subscription first (Settings → Claude): from now on the autopilot runs on it.";
+
+/// Checks that the caller may resume the autopilot of project `id` now,
+/// and whether that takes it over: `None` when it is on already.
+pub async fn resuming(ctx: &Ctx, id: &str) -> AppResult<Option<Resuming>> {
     let l = load(ctx, id).await?;
     let row = require(l.row.clone())?;
     require_steer(&l)?;
     if row.state() == AutopilotState::On {
-        return get(ctx, id).await;
+        return Ok(None);
     }
     if !engine::workspace_allows(&ctx.db, l.p.workspace_id()).await? {
         return Err(forbidden(
@@ -1414,17 +1465,36 @@ pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
             .await?
             .is_none()
         {
-            return Err(conflict(
-                "Connect your Claude subscription first (Settings → Claude): from now on the autopilot runs on it.",
-            ));
+            return Err(conflict(TAKE_OVER_CONNECT));
         }
         ctx.verified(Sensitive::PutOnAutopilot)?;
     }
+    Ok(Some(Resuming {
+        p: l.p,
+        row,
+        me,
+        mine,
+        take_over,
+    }))
+}
+
+/// Resumes the autopilot [`resuming`] checked: it wakes at once, with
+/// `message` for one a person's message to its own session resumed
+/// (`SendMessageRequest::wake_autopilot`), which went to it first.
+pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<()> {
+    let Resuming {
+        p,
+        row,
+        me,
+        mine,
+        take_over,
+    } = r;
+    let take_over = *take_over;
     // Only one still paused: one taken off meanwhile stays off. Taken
     // over, it's no longer kept: its new owner chooses that for theirs.
     let resumed = q(
         &ctx.db,
-        "UPDATE autopilots SET state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, failures = 0, \
+        "UPDATE autopilots SET state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, paused_itself = 0, failures = 0, \
          wake_at = ?1, wake_reasons = 'resumed', asked_wake_at = NULL, owner_id = CASE WHEN ?2 THEN ?3 ELSE owner_id END, \
          keep_owner = CASE WHEN ?2 THEN 0 ELSE keep_owner END, updated_at = ?1 \
          WHERE project_id = ?4 AND state = 'paused' AND owner_id IS ?5 AND keep_owner = ?6",
@@ -1449,20 +1519,28 @@ pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
             },
         ));
     }
+    let with = if message {
+        " with a message to its session"
+    } else {
+        ""
+    };
     engine::log(
         &ctx.db,
         &row.project_id,
         Entry::new(
             AutopilotEntryKind::State,
             if take_over {
-                format!("{} resumed it, on their subscription from now on", ap::WHO)
+                format!(
+                    "{} resumed it{with}, on their subscription from now on",
+                    ap::WHO
+                )
             } else if !mine {
                 format!(
-                    "{} resumed it, on its owner's subscription, as they keep it",
+                    "{} resumed it{with}, on its owner's subscription, as they keep it",
                     ap::WHO
                 )
             } else {
-                format!("{} resumed it", ap::WHO)
+                format!("{} resumed it{with}", ap::WHO)
             },
         )
         .by(&me.id),
@@ -1470,13 +1548,13 @@ pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     )
     .await;
     ctx.audit_in(
-        Some(l.p.workspace_id()),
+        Some(p.workspace_id()),
         "autopilot.resumed",
         Some(&row.project_id),
-        Some(serde_json::json!({ "taken_over": take_over })),
+        Some(serde_json::json!({ "taken_over": take_over, "message": message })),
     );
     crate::schedules::wake(&ctx.env).await;
-    get(ctx, id).await
+    Ok(())
 }
 
 /// `POST …/autopilot/wake`: a person wakes it now, with `fresh` in a fresh

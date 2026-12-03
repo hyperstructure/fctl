@@ -141,12 +141,11 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
       : "";
   if (a.state === "off") return { tone: "ink", word: "Off", line: "The project is off autopilot." };
   if (a.state === "paused") {
-    const who = a.paused_by ? `${a.paused_by.name} paused it` : "It paused";
-    const why = a.paused_reason ? `: ${a.paused_reason}` : ".";
+    const p = paused(a, now);
     return {
       tone: "pink",
       word: "Paused",
-      line: `${who}${a.paused_at ? ` ${ago(a.paused_at, now)}` : ""}${why} It wakes again once someone resumes it.`,
+      line: `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : "."} It wakes again once someone resumes it.`,
     };
   }
   if (atWork(a)) {
@@ -178,6 +177,55 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
     word: "On",
     line: a.wake_at ? wakeWords(a, now) : "It wakes when something needs it.",
   };
+}
+
+/** Who paused an autopilot, how long ago and why, as people read it. */
+export interface Paused {
+  /** "It paused itself", "fctl paused it", "Noor Haddad paused it", or "It paused" when unknown. */
+  who: string;
+  /** "2 hours ago", when known. */
+  when?: string;
+  /** Why, in its own words or fctl's, when it said. */
+  reason?: string;
+  /** It paused itself: done, or waiting for people. */
+  itself: boolean;
+}
+
+/** Who paused `a`, how long ago and why. A pause with no person is the autopilot's own or fctl's. */
+export function paused(
+  a: Pick<G.Autopilot, "paused_by" | "paused_at" | "paused_reason" | "paused_itself">,
+  now = Date.now(),
+): Paused {
+  const itself = !!a.paused_itself;
+  return {
+    who: a.paused_by
+      ? `${a.paused_by.name} paused it`
+      : itself
+        ? "It paused itself"
+        : a.paused_reason
+          ? "fctl paused it"
+          : "It paused",
+    when: a.paused_at ? ago(a.paused_at, now) : undefined,
+    reason: a.paused_reason?.trim() || undefined,
+    itself,
+  };
+}
+
+/** `text`, ending as a sentence does. */
+export function sentence(text: string): string {
+  const t = text.trim();
+  return /[.!?…:)"'”’]$/.test(t) ? t : `${t}.`;
+}
+
+/**
+ * Whether `here` is the session a paused autopilot works in, where a message reaches its agent
+ * alone unless it wakes the autopilot: its `fctl` reaches nothing while it is paused.
+ */
+export function pausedHere(
+  a: Pick<G.Autopilot, "state" | "session"> | null | undefined,
+  here: G.SessionId,
+): boolean {
+  return !!a && a.state === "paused" && a.session?.id === here;
 }
 
 /**
