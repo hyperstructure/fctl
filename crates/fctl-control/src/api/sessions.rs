@@ -977,6 +977,38 @@ pub async fn stop(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     get(ctx, id).await
 }
 
+/// `POST /sessions/{id}/move`: the session leaves the runner it runs on,
+/// which doesn't get it back, and starts on another that would run it, as
+/// a resume there does (FleetDO's `move_session`). For a runner that went
+/// quiet, or sleeps but for a moment now and then, which a session waits
+/// for otherwise.
+pub async fn move_off(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
+    let a = access::session(ctx, id).await?;
+    a.require_owner()?;
+    refuse_review(&a.row)?;
+    if status_now(ctx, &a.row).await.is_terminal() {
+        return Err(conflict(
+            "It isn't running: a resume starts it on any runner that would run it.",
+        ));
+    }
+    let fleet = internal::fleet_stub(&ctx.env)?;
+    let moved: internal::Moved = internal::post(
+        &fleet,
+        "/move",
+        &internal::Move {
+            session_id: id.to_owned(),
+        },
+    )
+    .await?;
+    ctx.audit_in(
+        Some(a.workspace_id()),
+        "session.moved",
+        Some(id),
+        Some(serde_json::json!({ "from": moved.from })),
+    );
+    get(ctx, id).await
+}
+
 pub async fn resume(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Response> {
     let body: ResumeSessionRequest = if http::header(req, "Content-Type").is_some() {
         http::body(req).await?

@@ -145,6 +145,8 @@ function sentence(e: G.AuditEntry, names: AuditNames): AuditPart[] {
       return ["stopped ", session()];
     case "session.resumed":
       return ["resumed ", session()];
+    case "session.moved":
+      return ["moved ", session(), str(d.from) ? ` off runner ${String(d.from)}` : " to another runner"];
     case "session.archived":
       return ["archived ", session()];
     case "session.unarchived":

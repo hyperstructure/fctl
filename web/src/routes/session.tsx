@@ -22,6 +22,7 @@ import {
   Moon,
   PanelRight,
   Play,
+  Route,
   Search,
   Share2,
   Square,
@@ -51,6 +52,7 @@ import {
   useRetrospectives,
   useSessionMemory,
 } from "@/components/session/kept";
+import { ON_RUNNER, useMoveOff } from "@/components/session/move-off";
 import { useMovedOn } from "@/components/session/moved-on";
 import { JumpPill, NowLine, toBottom, useAtBottom } from "@/components/session/now-line";
 import { AgentOrb } from "@/components/session/orb";
@@ -294,6 +296,7 @@ export function SessionPage() {
     onSuccess: () => toast("Stopping the session"),
     onError: (e) => toast(e.message, "error"),
   });
+  const moveOff = useMoveOff(id);
   // Live updates go to everyone watching and leave out whether *you* follow it.
   const following = initial.data?.following ?? false;
   const follow = useMutation({
@@ -736,6 +739,17 @@ export function SessionPage() {
                           }}
                         >
                           {session?.review ? "Stop the review" : "Stop the session"}
+                        </MenuItem>
+                      )}
+                      {isOwner && !session?.review && session?.runner && status && ON_RUNNER.has(status) && (
+                        <MenuItem
+                          icon={<Route />}
+                          onClick={() => {
+                            close();
+                            moveOff.mutate();
+                          }}
+                        >
+                          Move to another runner
                         </MenuItem>
                       )}
                       {isOwner && !session?.review && (status === "stopped" || status === "failed") && (

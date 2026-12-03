@@ -59,6 +59,7 @@ import { useRevealed } from "./find";
 import { FindingsMessage } from "./findings";
 import { FollowUpMessage, HeldFollowUp } from "./follow-up";
 import { Busy, Milestone, MilestoneButton, RailIcon, Thread } from "./lines";
+import { MoveOff } from "./move-off";
 import { RetrospectiveCard } from "./retrospective";
 import { SlackMessageView, SlackNoticeView } from "./slack";
 import { TicketMessageView, TicketNoticeView } from "./ticket";
@@ -687,8 +688,11 @@ function LiveText({ text, writing, className }: { text: string; writing: boolean
   );
 }
 
-/** The agent's work isn't coming through: says why, in place of work in progress. */
-function StallNotice({ stall }: { stall: Stall }) {
+/**
+ * The agent's work isn't coming through: says why, in place of work in progress, and offers its people to move
+ * the session to another runner rather than wait (`moves`, the session's id).
+ */
+function StallNotice({ stall, moves }: { stall: Stall; moves?: string }) {
   const { title, detail } = stallText(stall);
   return (
     <div role="status" className="flex animate-fade gap-2.5 py-2 text-[13px] leading-relaxed">
@@ -698,6 +702,7 @@ function StallNotice({ stall }: { stall: Stall }) {
       <div className="min-w-0">
         <p className="text-amber">{title}</p>
         <p className="text-ink-3">{detail}</p>
+        {moves && <MoveOff sessionId={moves} stall={stall} />}
       </div>
     </div>
   );
@@ -729,10 +734,13 @@ export function LiveTurnView({
   live,
   stall,
   disk,
+  moves,
   textClassName,
 }: {
   live: LiveTurn;
   stall?: Stall;
+  /** The session's id, where the reader may move it to another runner while its work doesn't come through. */
+  moves?: string;
   /** How short of disk the session's runner is. */
   disk?: DiskShort;
   /** For the words it writes as they come, which the transcript sets in from its thread. */
@@ -745,7 +753,7 @@ export function LiveTurnView({
           <LiveText key={`live-${b.index}`} text={b.text} writing={!stall} className={textClassName} />
         ) : null,
       )}
-      {stall && <StallNotice stall={stall} />}
+      {stall && <StallNotice stall={stall} moves={moves} />}
       {disk && <DiskNotice disk={disk} />}
     </>
   );

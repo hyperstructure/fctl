@@ -336,6 +336,22 @@ pub struct PoolChanged {
     pub token_id: String,
 }
 
+/// Asks FleetDO to move a session off the runner it runs on, to another
+/// that would run it (`POST /move`): it answers [`Moved`].
+#[derive(Serialize, Deserialize)]
+pub struct Move {
+    pub session_id: String,
+}
+
+/// A session FleetDO moves off a runner: the runner's name, and whether
+/// its host was asked to stop it first, which the session waits a minute
+/// for at most.
+#[derive(Serialize, Deserialize, Default)]
+pub struct Moved {
+    pub from: String,
+    pub stopping: bool,
+}
+
 /// Asks FleetDO where a session's sandbox is, and whether a resume now
 /// would leave it (`POST /sandbox`).
 #[derive(Serialize, Deserialize)]

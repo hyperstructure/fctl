@@ -678,6 +678,7 @@ async fn dispatch_rest(
             api::sessions::pass_on(ctx, id, review).await
         }
         (Post, ["sessions", id, "stop"]) => api::sessions::stop(ctx, id).await,
+        (Post, ["sessions", id, "move"]) => api::sessions::move_off(ctx, id).await,
         (Post, ["sessions", id, "resume"]) => api::sessions::resume(ctx, req, id).await,
         (Post, ["sessions", id, "take-over"]) => api::sessions::take_over(ctx, id).await,
         (Get, ["sessions", id, "events"]) => api::sessions::events(ctx, req, id).await,

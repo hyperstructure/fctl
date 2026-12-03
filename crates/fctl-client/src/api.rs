@@ -1791,6 +1791,16 @@ impl Api {
         .await
     }
 
+    /// Moves a session off the runner it runs on, to another that would
+    /// run it (`POST /sessions/{id}/move`).
+    pub async fn move_off(&self, session: &str) -> Result<Session> {
+        self.post(
+            &format!("/sessions/{}/move", enc(session)),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
     pub async fn resume(
         &self,
         session: &str,
