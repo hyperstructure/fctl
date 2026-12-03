@@ -7,7 +7,7 @@ import { paused as pausedOf } from "@/lib/autopilot";
 import { queryClient } from "@/lib/queries";
 import type { SentFiles } from "./attachments";
 import { Composer } from "./composer";
-import { type PausedPilot, runsOnWhenWoken, wakeBlocked } from "./paused-pilot";
+import { type PausedPilot, pausedSaid, runsOnWhenWoken, wakeBlocked } from "./paused-pilot";
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -252,6 +252,24 @@ describe("waking a paused autopilot", () => {
     expect(
       wakeBlocked({ ...a, scope: "workspace", can: { steer: false, secrets: false, read: true } }, "idle"),
     ).toMatch(/^Only the workspace's admins/);
+  });
+
+  it("says who paused it, when and why, in a sentence", () => {
+    expect(pausedSaid(pausedOf(autopilot(), NOW))).toBe(
+      "It paused itself 2 hours ago: Waiting for the Stripe keys before checkout.",
+    );
+    expect(
+      pausedSaid(
+        pausedOf(
+          autopilot({
+            paused_reason: "Launch week",
+            paused_itself: false,
+            paused_by: { id: "usr_bo", name: "Bo Lind" },
+          }),
+          NOW,
+        ),
+      ),
+    ).toBe("Bo Lind paused it 2 hours ago: Launch week.");
   });
 
   it("says whose subscription it runs on, as resuming it on its tab does", () => {

@@ -105,7 +105,16 @@ agent that manages a project needs most of the API besides.
   (screenshots of two designs), or for a secret, which people type in on
   its tab and which goes into the project's secrets: the autopilot hears
   only that it's set. Asks notify the people who follow its session, its
-  owner among them, and show in *Needs you*.
+  owner among them, and show in *Needs you*. A message to its session
+  while it's paused wakes it, as people choose (added later): its `fctl`
+  reaches nothing while paused, and an autopilot that paused itself to
+  wait for people, given what it waited for in its session, did the work
+  there alone ("fctl won't let me start a session or update the plan and
+  log, so I'm doing it directly in this session"). The web app asks
+  those who steer it whether to wake it with the message, and the API
+  takes `wake_autopilot` with it: the message goes first, then the
+  autopilot resumes, and its wake, which finds the session about to take
+  the message up, reaches it there rather than in a fresh session.
 - **What it does shows where people look**: its tab (where it stands,
   what it asks, notes, direction, plan, its sessions live, its log), its
   own transcript (a card for each wake, a live card for each session it

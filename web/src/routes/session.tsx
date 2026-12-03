@@ -54,7 +54,7 @@ import {
 import { useMovedOn } from "@/components/session/moved-on";
 import { JumpPill, NowLine, toBottom, useAtBottom } from "@/components/session/now-line";
 import { AgentOrb } from "@/components/session/orb";
-import { refreshAutopilot, usePausedPilot } from "@/components/session/paused-pilot";
+import { pausedSaid, refreshAutopilot, usePausedPilot } from "@/components/session/paused-pilot";
 import { PilotDetails } from "@/components/session/pilot";
 import { PlanList } from "@/components/session/plan";
 import {
@@ -933,7 +933,7 @@ export function SessionPage() {
                   onReply={yourTurn ? focusReply : undefined}
                   autopilot={session?.autopilot}
                   movedTo={movedOn?.session.number}
-                  pausedPilot={pausedPilot && { canWake: !pausedPilot.blocked }}
+                  pausedPilot={pausedPilot && { said: pausedSaid(pausedPilot.paused) }}
                   background={
                     waiting && {
                       waiting,

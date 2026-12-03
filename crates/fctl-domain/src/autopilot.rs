@@ -1595,7 +1595,7 @@ pub fn briefing(place: Place<'_>, rules: Rules<'_>, direction: &str) -> String {
         "- fctl wakes you at least every {}, and sooner when something needs you. Each wake says the time (UTC): later in a turn, run `date` before you write a time rather than work it out. Before you end your turn, say when to wake you if not then: `fctl autopilot wake --in 30m` (from 5 minutes to 24 hours), say when a session should be done, or in an hour or two while you wait only for people.\n",
         duration(rules.check_in_minutes)
     ));
-    s.push_str("- When the direction is done and nothing is left to do, write it down and pause yourself with `fctl autopilot pause --reason \"…\"`: people resume you when they have more.\n");
+    s.push_str("- When the direction is done and nothing is left to do, write it down and pause yourself with `fctl autopilot pause --reason \"…\"`, the reason saying what you'd need to go on, if anything: people read it as they write to you, and resume you when they have more, often with a message to this session, which then comes before fctl's wake.\n");
     s.push_str("\n## Getting good work from your sessions\n\n");
     for line in work_lines(rules.powers) {
         s.push_str(&format!("- {line}\n"));

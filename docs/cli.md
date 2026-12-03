@@ -117,6 +117,7 @@ fctl attach my-app#12            # stream it and type messages (Ctrl-C detaches)
 fctl attach --read-only my-app#12
 fctl send my-app#12 "Use the existing Button component"   # a stopped session resumes for it, and it answers what its agent asks (fctl show prints the question)
 fctl send my-app#12 -a ci.log "This is what CI printed"
+fctl send crm#20 --wake "The Stripe keys are in the secrets"   # to the session a paused autopilot works in: resumes it with the message
 fctl files list my-app#12        # the files sent in it (with messages or its task), oldest first
 fctl files get my-app#12 model.3mf      # writes ./model.3mf (the newest of that name, or by id: att_…); --force to write over one there
 fctl files get my-app#12 --all --dir in/   # every file, the newest of each name
@@ -930,6 +931,7 @@ fctl autopilot wake -p crm                     # now, with what's new
 fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works)
 fctl autopilot pause -p crm --reason "Launch week"
 fctl autopilot resume -p crm                   # on your subscription, if it ran on someone else's (unless they keep it)
+fctl send crm#20 --wake "The keys are set"     # resume it with a message to the session it works in
 fctl autopilot set -p crm --keep-owner on      # its owner: others' changes and resumes run on your plan too
 fctl autopilot set -p crm --mine               # run it on your subscription from now on
 fctl autopilot off -p crm --stop-sessions      # its direction, notes, plan, files, log and asks stay
@@ -958,6 +960,15 @@ does, or a change once they can no longer run it. Keep it only in a
 project whose people you all trust: everyone who steers it (its
 maintainers and owners, or a workspace's admins) then runs it on your
 Claude plan, as you.
+
+While it's paused, its `fctl` reaches nothing, so a message to the session
+it works in reaches that session's agent alone: it can't start or steer
+sessions, or keep the plan and log, and does what it can in that session
+itself. An autopilot often pauses itself to wait for people, and what they
+send next is what it waited for: `fctl send <session> --wake "…"` resumes
+it with the message, as `fctl autopilot resume` does, which goes first,
+and fctl then wakes it there with what's new. `fctl send` without
+`--wake` says when the autopilot is paused.
 
 In its own session's sandbox, the autopilot's `fctl` reaches the API as
 the person it acts for, without signing in (`FCTL_AUTOPILOT` names its

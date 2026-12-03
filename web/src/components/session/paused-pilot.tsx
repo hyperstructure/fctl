@@ -11,7 +11,7 @@
 import { useAutopilot, useNow } from "@/components/project/autopilot";
 import { AutopilotIcon } from "@/components/ui";
 import type * as G from "@/gen";
-import { type Paused, pausedHere, paused as pausedOf } from "@/lib/autopilot";
+import { type Paused, pausedHere, paused as pausedOf, sentence } from "@/lib/autopilot";
 import { keys, queryClient, useMe } from "@/lib/queries";
 import { WaysCard } from "./ways";
 
@@ -65,6 +65,11 @@ export function runsOnWhenWoken(
   if (!me || a.owner?.id === me) return;
   if (a.keep_owner && a.owner) return `It runs on ${a.owner.name}'s Claude subscription, as they keep it.`;
   return "From now on it runs on your Claude subscription.";
+}
+
+/** Who paused it, when and why, in a sentence: "It paused itself 2 minutes ago: Waiting for the keys." */
+export function pausedSaid(p: Paused): string {
+  return `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : ""}`;
 }
 
 /** What changed once a message woke it: its tab, its mark in the lists, its details. */

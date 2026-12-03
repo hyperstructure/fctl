@@ -785,4 +785,14 @@ again the background scripts its plan names, which stopped with the last
 one's sandbox. People who steer it also start one when they
 choose (`fctl autopilot wake --fresh`), say to pick up what's new in
 fctl after a release: at once between its turns, else once its turn
-ends.
+ends. A wake that finds its session about to take up a message a person
+just sent it reaches it there, at its next step, rather than hand off.
+
+Paused (by people, by fctl, or by itself once the direction is done or
+it waits for people), it wakes no more, and its `fctl` reaches nothing:
+a message people send to its session then reaches that session's agent
+alone, which can't start or steer sessions, or keep the plan and log.
+So the web app asks those who steer it, as they send one there, whether
+to wake it with the message, and `fctl send --wake` does: the message
+goes first, then it resumes, as people's resume does, and fctl wakes it
+in that session with what's new since it paused.
