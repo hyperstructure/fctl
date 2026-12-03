@@ -694,25 +694,24 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
     // Then the autopilot: its wake finds the session about to take the
     // message up (`ap::own_status`) and reaches it there, at its next step,
     // rather than in a fresh session.
-    let mut woke_autopilot = false;
-    if let Some((r, _)) = &waking {
-        woke_autopilot = true;
-        crate::api::autopilots::resumed(ctx, r, true).await.or_else(|e| {
-            // Resumed by someone else meanwhile: it takes the message up
-            // all the same.
-            if e.0.message.starts_with("It isn't paused any more") {
-                Ok(())
-            } else {
-                Err(AppError(ApiError::new(
+    let woke_autopilot = match &waking {
+        None => false,
+        Some((r, _)) => match crate::api::autopilots::resumed(ctx, r, true).await? {
+            Ok(()) => true,
+            // Resumed, or taken off, by someone else meanwhile: the
+            // message went as it is.
+            Err(crate::api::autopilots::NotResumed::NotPaused) => false,
+            Err(why) => {
+                return Err(AppError(ApiError::new(
                     ErrorCode::Conflict,
                     format!(
                         "The message went to the session, but the autopilot is still paused: {}",
-                        e.0.message
+                        why.message()
                     ),
-                )))
+                )));
             }
-        })?;
-    }
+        },
+    };
     http::ok(&SendMessageResponse {
         delivery_id,
         held: None,

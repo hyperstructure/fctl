@@ -1403,10 +1403,32 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
 /// `POST …/autopilot/resume`: it wakes at once, on the resumer's
 /// subscription from now on when it ran on someone else's.
 pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
-    if let Some(r) = resuming(ctx, id).await? {
-        resumed(ctx, &r, false).await?;
+    if let Some(r) = resuming(ctx, id).await?
+        && let Err(why) = resumed(ctx, &r, false).await?
+    {
+        return Err(conflict(why.message()));
     }
     get(ctx, id).await
+}
+
+/// Why a resume [`resuming`] checked didn't happen: what changed meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotResumed {
+    /// Someone resumed it, or took it off autopilot.
+    NotPaused,
+    /// Whose subscription it runs on changed.
+    MovedOn,
+}
+
+impl NotResumed {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NotPaused => {
+                "It isn't paused any more: someone resumed it, or took it off autopilot, meanwhile."
+            }
+            Self::MovedOn => MOVED_ON,
+        }
+    }
 }
 
 /// A resume of a paused autopilot that its checks let through
@@ -1480,8 +1502,9 @@ pub async fn resuming(ctx: &Ctx, id: &str) -> AppResult<Option<Resuming>> {
 
 /// Resumes the autopilot [`resuming`] checked: it wakes at once, with
 /// `message` for one a person's message to its own session resumed
-/// (`SendMessageRequest::wake_autopilot`), which went to it first.
-pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<()> {
+/// (`SendMessageRequest::wake_autopilot`), which went to it first. Not
+/// when it changed meanwhile, and why.
+pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<Result<(), NotResumed>> {
     let Resuming {
         p,
         row,
@@ -1511,11 +1534,11 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<()> {
     .await?;
     if resumed == 0 {
         let now = engine::row(&ctx.db, &row.project_id).await?;
-        return Err(conflict(
+        return Ok(Err(
             if now.is_some_and(|n| n.state() == AutopilotState::Paused) {
-                MOVED_ON
+                NotResumed::MovedOn
             } else {
-                "It isn't paused any more: someone resumed it, or took it off autopilot, meanwhile."
+                NotResumed::NotPaused
             },
         ));
     }
@@ -1554,7 +1577,7 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<()> {
         Some(serde_json::json!({ "taken_over": take_over, "message": message })),
     );
     crate::schedules::wake(&ctx.env).await;
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// `POST …/autopilot/wake`: a person wakes it now, with `fresh` in a fresh
