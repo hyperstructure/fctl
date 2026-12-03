@@ -2188,6 +2188,8 @@ impl FleetObject {
 
     /// `unready`: the runner declined it, or handed it back, because its
     /// driver isn't ready, so a resume still goes back to it once it is.
+    /// Declined for that, or because the runner was full or low on disk
+    /// (`schedule::passes`), it tries again in a while, there or elsewhere.
     /// Declined or handed back for anything else (an image the runner
     /// can't pull, a sandbox that doesn't start there), it goes to another
     /// runner that can run it, and fails when there is none.
@@ -2284,7 +2286,9 @@ impl FleetObject {
         // Its earlier declines count: the run's, or the queue's when it was
         // queued again meanwhile. So do the runners that couldn't start it,
         // which it doesn't go to again: this one with them, unless it
-        // declined for its driver, which takes it back once ready.
+        // declined for something that passes (`again`): its driver, which
+        // takes it back once ready, or being full or low on disk, which
+        // FleetDO learns of only from heartbeats.
         #[derive(Deserialize)]
         struct A {
             attempts: f64,
@@ -2303,6 +2307,7 @@ impl FleetObject {
         let queued_attempts = queued.as_ref().map_or(0, |a| a.attempts as i64);
         let attempts = queued_attempts.max(run.attempts.unwrap_or(0.0) as i64);
         let reason = error.unwrap_or_else(|| "The runner declined the session".into());
+        let again = unready || fctl_domain::schedule::passes(&reason);
         let this = Tried {
             runner_id: runner_id.to_owned(),
             name: runner.name.clone(),
@@ -2312,12 +2317,12 @@ impl FleetObject {
         for t in tried_from(queued.as_ref().and_then(|a| a.tried.as_deref())) {
             tried = fctl_domain::schedule::tried_on(tried, t);
         }
-        if !unready {
+        if !again {
             tried = fctl_domain::schedule::tried_on(tried, this.clone());
         }
         // Out of attempts, it fails, saying why each runner couldn't start it.
         if attempts + 1 >= MAX_ATTEMPTS {
-            let why = match (tried.is_empty(), unready) {
+            let why = match (tried.is_empty(), again) {
                 (true, _) => reason,
                 (false, false) => fctl_domain::schedule::couldnt_start(&tried),
                 (false, true) => fctl_domain::schedule::couldnt_start(
@@ -2333,8 +2338,9 @@ impl FleetObject {
             return;
         }
         // For its driver, it tries again in a while, and goes back there
-        // once it is ready; otherwise it goes to another runner now.
-        let (not_before, said) = if unready {
+        // once it is ready; for room, it tries again in a while too, there
+        // or elsewhere; otherwise it goes to another runner now.
+        let (not_before, said) = if again {
             let backoff = 5_000 * (1 << attempts.min(5));
             (now + backoff, format!("Retrying: {reason}"))
         } else {
@@ -2343,11 +2349,7 @@ impl FleetObject {
         // Back in the queue before anything is awaited, so that a stop
         // meanwhile finds it there and takes it out; held back from dispatch
         // while FleetDO looks for another runner that could run it.
-        let held = if unready {
-            not_before
-        } else {
-            now + LOOKING_MS
-        };
+        let held = if again { not_before } else { now + LOOKING_MS };
         let _ = self.sql.exec(
             "INSERT INTO queue (session_id, enqueued_at, attempts, not_before, driver_declined, tried) VALUES (?, ?, ?, ?, ?, ?) \
              ON CONFLICT (session_id) DO UPDATE SET attempts = excluded.attempts, not_before = excluded.not_before, driver_declined = excluded.driver_declined, tried = excluded.tried",
@@ -2360,7 +2362,7 @@ impl FleetObject {
                 tried_value(&tried),
             ]),
         );
-        if !unready {
+        if !again {
             let none_left = self.none_left(session_id.as_str(), &tried, now).await;
             // Stopped meanwhile: it stays stopped.
             if !self.queued(session_id.as_str()) {
@@ -2379,7 +2381,7 @@ impl FleetObject {
         }
         self.session_control(session_id, Some(SessionStatus::Queued), Some(said), true)
             .await;
-        if !unready {
+        if !again {
             self.dispatch().await;
         }
         self.ensure_alarm().await;

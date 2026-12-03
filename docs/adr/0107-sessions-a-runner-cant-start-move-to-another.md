@@ -39,7 +39,11 @@ when one can run it, so that a broken runner heals around itself:
   its reason (`queue.tried`, `assignments.tried`), and dispatch passes
   over it until the session starts. A new start (a message, a resume)
   forgets them: the runner may be fixed by then. A driver that isn't
-  ready still gets the session back once it is, where its sandbox is.
+  ready still gets the session back once it is, where its sandbox is. A
+  runner that declines it because it is full or low on disk
+  (`schedule::passes`), which FleetDO learns only from heartbeats, isn't
+  kept either: the session tries again in a while, as after a decline for
+  the driver, rather than fail in a workspace with one runner.
 - **It fails once no other runner could run it now.** Of the runners
   online, if none it hasn't tried could take it however long it waited
   (none runs the workspace's sessions for its person, has its labels,

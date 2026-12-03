@@ -1733,7 +1733,10 @@ other runner from it
    another runner: …"). Dispatch passes over the runners it tried until it
    starts, which a new start (a message, a resume) forgets. Each try counts
    towards the five attempts a session gets, so a session that every runner
-   of a large pool would fail fails after five.
+   of a large pool would fail fails after five. A runner that declines it
+   because it is full or low on disk (`schedule::passes`), which FleetDO
+   learns only from heartbeats, 15 seconds apart, isn't one of them: the
+   session tries again in a while, as after a decline for the driver.
 3. **It fails once no other runner could run it.** When none of the
    runners online but those it tried could take it however long it waited
    (none runs its workspace's sessions for its person, has its labels
