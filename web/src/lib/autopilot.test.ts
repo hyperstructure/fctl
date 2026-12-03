@@ -36,7 +36,6 @@ function autopilot(more: Partial<G.Autopilot> = {}): G.Autopilot {
     owner: { id: "usr_noor", name: "Noor Haddad" },
     keep_owner: false,
     fresh_asked: false,
-    paused_itself: false,
     direction: "Ship the checkout.",
     direction_at: NOW - 86_400_000,
     powers: ["settings", "schedules"],
@@ -138,9 +137,9 @@ describe("where an autopilot stands", () => {
     );
   });
 
-  it("tells a pause of its own from fctl's", () => {
+  it("tells a pause of its own from fctl's and a person's", () => {
     const at = { state: "paused" as const, paused_at: NOW - 2 * 3_600_000 };
-    const itself = autopilot({ ...at, paused_itself: true, paused_reason: "Waiting for the Stripe keys." });
+    const itself = autopilot({ ...at, pauser: "itself", paused_reason: "Waiting for the Stripe keys." });
     expect(paused(itself, NOW)).toEqual({
       who: "It paused itself",
       when: "2 hours ago",
@@ -150,9 +149,16 @@ describe("where an autopilot stands", () => {
     expect(phase(itself, NOW).line).toBe(
       "It paused itself 2 hours ago: Waiting for the Stripe keys. It wakes again once someone resumes it.",
     );
-    const fctl = autopilot({ ...at, paused_reason: "Its project is archived." });
-    expect(paused(fctl, NOW).who).toBe("fctl paused it");
-    // Without a reason, or a person, it can't tell.
+    const fctl = autopilot({ ...at, pauser: "fctl", paused_reason: "Its project is archived." });
+    expect(paused(fctl, NOW)).toMatchObject({ who: "fctl paused it", itself: false });
+    // A person whose account is gone.
+    expect(paused(autopilot({ ...at, pauser: "person", paused_reason: "Launch week" }), NOW).who).toBe(
+      "Someone paused it",
+    );
+    // A pause from before fctl said who, with or without a reason.
+    expect(paused(autopilot({ ...at, paused_reason: "Its project is archived." }), NOW).who).toBe(
+      "It paused",
+    );
     expect(paused(autopilot(at), NOW).who).toBe("It paused");
   });
 

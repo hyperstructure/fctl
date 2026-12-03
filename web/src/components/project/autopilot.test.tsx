@@ -133,7 +133,6 @@ const on = (more: Partial<G.Autopilot> = {}): G.Autopilot => ({
   owner: { id: "usr_ada", name: "Ada" },
   keep_owner: false,
   fresh_asked: false,
-  paused_itself: false,
   direction: "Ship the **checkout**.",
   direction_at: Date.now() - 3_600_000,
   powers: ["settings"],

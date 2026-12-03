@@ -154,6 +154,40 @@ impl AutopilotState {
     }
 }
 
+/// Who paused an autopilot, which people read differently: it waits for
+/// them, or for what fctl says, or a person decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Pauser {
+    /// It paused itself (`fctl autopilot pause`), done or waiting for people.
+    Itself,
+    /// fctl did, saying why: its project was archived, its workspace turned
+    /// autopilots off, nobody's subscription can run it.
+    Fctl,
+    /// A person did.
+    Person,
+}
+
+impl Pauser {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Itself => "itself",
+            Self::Fctl => "fctl",
+            Self::Person => "person",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "itself" => Some(Self::Itself),
+            "fctl" => Some(Self::Fctl),
+            "person" => Some(Self::Person),
+            _ => None,
+        }
+    }
+}
+
 /// A project's autopilot, as its people see it (`GET
 /// /api/v1/projects/{id}/autopilot`).
 #[skip_serializing_none]
@@ -171,11 +205,11 @@ pub struct Autopilot {
     /// Who paused or took it off; absent when fctl or the autopilot did.
     pub paused_by: Option<UserRef>,
     pub paused_at: Option<Millis>,
-    /// It paused itself (`fctl autopilot pause`), done or waiting for
-    /// people, rather than fctl pausing it: absent (false) when fctl or a
-    /// person did, and from control planes before it.
+    /// Who paused it: itself, fctl or a person (`paused_by`, absent once
+    /// their account is gone). Absent while it isn't paused, for pauses
+    /// whose log doesn't say, and from control planes before it.
     #[serde(default)]
-    pub paused_itself: bool,
+    pub pauser: Option<Pauser>,
     /// Whose Claude subscription it runs on, and as whom it acts: who put
     /// the project on autopilot, or took it over since. Absent once their
     /// account is gone.

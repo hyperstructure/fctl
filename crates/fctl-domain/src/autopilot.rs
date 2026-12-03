@@ -630,11 +630,28 @@ pub fn own_status(
     updated_at: Option<Millis>,
     now: Millis,
 ) -> SessionStatus {
+    if message_on_its_way(status, messaged_at, updated_at, now).is_some() {
+        SessionStatus::Running
+    } else {
+        status
+    }
+}
+
+/// Until when a person's message on its way keeps its own session at work
+/// for a wake ([`own_status`]), as its status says no such thing: a wake
+/// that waits for its turn to end ([`holds`]) tries again then, should the
+/// turn not have come.
+pub fn message_on_its_way(
+    status: SessionStatus,
+    messaged_at: Option<Millis>,
+    updated_at: Option<Millis>,
+    now: Millis,
+) -> Option<Millis> {
     match (status, messaged_at, updated_at) {
         (SessionStatus::Idle, Some(m), Some(u)) if m >= u && now - m < MESSAGE_ON_ITS_WAY_MS => {
-            SessionStatus::Running
+            Some(m + MESSAGE_ON_ITS_WAY_MS)
         }
-        _ => status,
+        _ => None,
     }
 }
 
@@ -3866,6 +3883,15 @@ mod tests {
         assert_eq!(
             own_status(SessionStatus::Idle, None, messaged, now),
             SessionStatus::Idle
+        );
+        // Until its runner had long enough to take it up.
+        assert_eq!(
+            message_on_its_way(SessionStatus::Idle, messaged, messaged, now),
+            messaged.map(|m| m + MESSAGE_ON_ITS_WAY_MS)
+        );
+        assert_eq!(
+            message_on_its_way(SessionStatus::Running, messaged, messaged, now),
+            None
         );
         // A message its runner never took up, offline say, counts no more.
         let long_ago = Some(now - MESSAGE_ON_ITS_WAY_MS);

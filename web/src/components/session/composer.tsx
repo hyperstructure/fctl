@@ -206,27 +206,26 @@ export function Composer({
           </span>
         ) : movedOn && !askOpen ? (
           <MovedOnLine to={movedOn} />
-        ) : paused && !askOpen && anyway !== sessionId ? (
-          <PausedLine to={paused} />
         ) : signIn ? (
           <SignInHint command={signIn} onConnect={onConnectClaude} />
         ) : refused ? (
           refused
-        ) : (
-          onTakeOver && (
-            <span className="animate-fade flex min-w-0 items-center gap-1.5">
-              <span className="truncate">
-                {limitOf ? `${limitOf}'s` : "This"} subscription is at its limit.
-              </span>
-              <button
-                type="button"
-                onClick={onTakeOver}
-                className="shrink-0 rounded font-medium text-ink-2 underline decoration-ink-4/60 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink"
-              >
-                Continue on mine
-              </button>
+        ) : onTakeOver ? (
+          <span className="animate-fade flex min-w-0 items-center gap-1.5">
+            <span className="truncate">
+              {limitOf ? `${limitOf}'s` : "This"} subscription is at its limit.
             </span>
-          )
+            <button
+              type="button"
+              onClick={onTakeOver}
+              className="shrink-0 rounded font-medium text-ink-2 underline decoration-ink-4/60 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink"
+            >
+              Continue on mine
+            </button>
+          </span>
+        ) : (
+          // What stands in the way of the session comes first: the card still asks as it sends.
+          paused && !askOpen && anyway !== sessionId && <PausedLine to={paused} />
         )}
       </div>
       <div

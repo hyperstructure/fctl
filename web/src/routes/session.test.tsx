@@ -340,7 +340,6 @@ describe("the session page", () => {
       owner: { id: "usr_ada", name: "Ada Lovelace" },
       keep_owner: false,
       fresh_asked: false,
-      paused_itself: false,
       direction: "Ship the checkout.",
       direction_at: 0,
       plan: "- [x] Cart\n- [ ] Apple Pay",

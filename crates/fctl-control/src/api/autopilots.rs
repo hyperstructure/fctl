@@ -178,7 +178,9 @@ async fn view(
         paused_reason: row.paused_reason.clone(),
         paused_by: row.paused_by_ref(),
         paused_at: row.paused_at,
-        paused_itself: row.paused_itself && row.state() == AutopilotState::Paused,
+        pauser: row
+            .pauser()
+            .filter(|_| row.state() == AutopilotState::Paused),
         owner: row.owner_ref(),
         keep_owner: row.keep_owner,
         direction: row.direction.clone(),
@@ -856,7 +858,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                  failures, created_by, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, 'on', ?4, ?12, ?5, ?4, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?13, ?6, 'started', 0, ?4, ?6, ?6) \
                  ON CONFLICT (project_id) DO UPDATE SET workspace_id = excluded.workspace_id, scope = excluded.scope, \
-                 state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, paused_itself = 0, owner_id = excluded.owner_id, \
+                 state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, pauser = NULL, owner_id = excluded.owner_id, \
                  keep_owner = excluded.keep_owner, \
                  direction = excluded.direction, direction_by = CASE WHEN autopilots.direction = excluded.direction \
                    THEN autopilots.direction_by ELSE excluded.direction_by END, \
@@ -1244,7 +1246,7 @@ pub async fn off(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
     let me = ctx.user()?.clone();
     q(
         &ctx.db,
-        "UPDATE autopilots SET state = 'off', paused_reason = NULL, paused_by = ?, paused_at = ?, paused_itself = 0, wake_at = NULL, \
+        "UPDATE autopilots SET state = 'off', paused_reason = NULL, paused_by = ?, paused_at = ?, pauser = NULL, wake_at = NULL, \
          wake_reasons = '', asked_wake_at = NULL, updated_at = ? WHERE project_id = ?",
         &[s(&me.id), n(ctx.now), n(ctx.now), s(&row.project_id)],
     )?
@@ -1517,7 +1519,7 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<Result
     // over, it's no longer kept: its new owner chooses that for theirs.
     let resumed = q(
         &ctx.db,
-        "UPDATE autopilots SET state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, paused_itself = 0, failures = 0, \
+        "UPDATE autopilots SET state = 'on', paused_reason = NULL, paused_by = NULL, paused_at = NULL, pauser = NULL, failures = 0, \
          wake_at = ?1, wake_reasons = 'resumed', asked_wake_at = NULL, owner_id = CASE WHEN ?2 THEN ?3 ELSE owner_id END, \
          keep_owner = CASE WHEN ?2 THEN 0 ELSE keep_owner END, updated_at = ?1 \
          WHERE project_id = ?4 AND state = 'paused' AND owner_id IS ?5 AND keep_owner = ?6",

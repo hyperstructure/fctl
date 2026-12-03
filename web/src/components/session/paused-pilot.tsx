@@ -9,7 +9,7 @@
 // it. Once sent without, the page asks no more until the reader leaves.
 
 import { useAutopilot, useNow } from "@/components/project/autopilot";
-import { AutopilotIcon } from "@/components/ui";
+import { AutopilotIcon, toast } from "@/components/ui";
 import type * as G from "@/gen";
 import { type Paused, pausedHere, paused as pausedOf, sentence } from "@/lib/autopilot";
 import { keys, queryClient, useMe } from "@/lib/queries";
@@ -31,8 +31,10 @@ export function usePausedPilot(session: G.Session | undefined): PausedPilot | un
   const pilot = session?.autopilot?.role === "pilot";
   const a = useAutopilot(session?.autopilot?.project_slug ?? "", pilot).data;
   const me = useMe().data?.user.id;
-  useNow(60_000);
-  if (!a || !session || !pilot || !pausedHere(a, session.id)) return;
+  const here = !!a && !!session && pilot && pausedHere(a, session.id);
+  // "paused it 2 minutes ago" moves on, in its session alone: the page re-renders with it.
+  useNow(here ? 60_000 : undefined);
+  if (!a || !session || !here) return;
   return {
     autopilot: a,
     paused: pausedOf(a),
@@ -78,6 +80,31 @@ export function refreshAutopilot(a: Pick<G.Autopilot, "project_id" | "project_sl
   void queryClient.invalidateQueries({ queryKey: keys.autopilot(a.project_slug) });
   void queryClient.invalidateQueries({ queryKey: keys.projects });
   void queryClient.invalidateQueries({ queryKey: ["project"] });
+}
+
+/**
+ * What a message that asked to wake the paused autopilot `a` did, in a toast, its autopilot looked
+ * at again: `there`, the number of the session it went to from an earlier one. The message went
+ * whether it woke or not.
+ */
+export function sayWoke(
+  r: Pick<G.SendMessageResponse, "woke_autopilot" | "not_woken"> | undefined,
+  a: Pick<G.Autopilot, "project_id" | "project_slug">,
+  there?: number,
+) {
+  refreshAutopilot(a);
+  if (r?.woke_autopilot)
+    toast(
+      there === undefined
+        ? "Woke the autopilot: it takes your message up as the autopilot"
+        : `Woke the autopilot in #${there} with your message`,
+    );
+  else if (r?.not_woken)
+    toast(
+      `Sent${there === undefined ? "" : ` to #${there}`}, but the autopilot is still paused: ${r.not_woken}`,
+      "error",
+    );
+  else if (there !== undefined) toast(`Sent to #${there}, where the autopilot works now`);
 }
 
 /** The line above the message box: the autopilot is paused, and a message can wake it. */

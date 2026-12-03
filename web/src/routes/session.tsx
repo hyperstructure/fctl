@@ -54,7 +54,7 @@ import {
 import { useMovedOn } from "@/components/session/moved-on";
 import { JumpPill, NowLine, toBottom, useAtBottom } from "@/components/session/now-line";
 import { AgentOrb } from "@/components/session/orb";
-import { pausedSaid, refreshAutopilot, usePausedPilot } from "@/components/session/paused-pilot";
+import { pausedSaid, sayWoke, usePausedPilot } from "@/components/session/paused-pilot";
 import { PilotDetails } from "@/components/session/pilot";
 import { PlanList } from "@/components/session/plan";
 import {
@@ -504,13 +504,13 @@ export function SessionPage() {
       key={session.question.asked_at}
       question={session.question}
       canAnswer={(role === "editor" || role === "owner") && status !== "failed"}
-      onAnswer={(t) =>
-        store.send(
+      onAnswer={async (t) => {
+        await store.send(
           t,
           me?.user ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url } : undefined,
           { attachments: [], previews: {} },
-        )
-      }
+        );
+      }}
       floating={questionFloats}
       className={questionFloats ? "mb-3" : "mt-6"}
     />
@@ -966,7 +966,7 @@ export function SessionPage() {
                     meId={me?.user.id}
                     sessionId={id}
                     onSend={async (t, files, opts) => {
-                      await store.send(
+                      const r = await store.send(
                         t,
                         me?.user
                           ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url }
@@ -974,10 +974,7 @@ export function SessionPage() {
                         files,
                         opts,
                       );
-                      if (opts?.wakeAutopilot && pausedPilot) {
-                        refreshAutopilot(pausedPilot.autopilot);
-                        toast("Woke the autopilot: it takes your message up as the autopilot");
-                      }
+                      if (opts?.wakeAutopilot && pausedPilot) sayWoke(r, pausedPilot.autopilot);
                     }}
                     onInterrupt={() => store.interrupt()}
                     onTyping={() => store.typing()}

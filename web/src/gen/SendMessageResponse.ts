@@ -18,4 +18,11 @@ held?: HeldMessage,
  * (`SendMessageRequest::wake_autopilot`): false when that autopilot
  * was on already, and from control planes before it.
  */
-woke_autopilot: boolean, };
+woke_autopilot: boolean, 
+/**
+ * Why the paused autopilot stays paused although
+ * `SendMessageRequest::wake_autopilot` asked to resume it: the message
+ * went all the same. Absent when it woke, or someone resumed it, or took
+ * it off autopilot, meanwhile.
+ */
+not_woken?: string, };

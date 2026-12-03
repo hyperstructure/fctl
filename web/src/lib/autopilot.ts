@@ -191,20 +191,25 @@ export interface Paused {
   itself: boolean;
 }
 
-/** Who paused `a`, how long ago and why. A pause with no person is the autopilot's own or fctl's. */
+/**
+ * Who paused `a`, how long ago and why: a person (someone, once their account is gone), the
+ * autopilot itself or fctl, as `pauser` says; "It paused" where it doesn't.
+ */
 export function paused(
-  a: Pick<G.Autopilot, "paused_by" | "paused_at" | "paused_reason" | "paused_itself">,
+  a: Pick<G.Autopilot, "paused_by" | "paused_at" | "paused_reason" | "pauser">,
   now = Date.now(),
 ): Paused {
-  const itself = !!a.paused_itself;
+  const itself = a.pauser === "itself";
   return {
     who: a.paused_by
       ? `${a.paused_by.name} paused it`
-      : itself
-        ? "It paused itself"
-        : a.paused_reason
-          ? "fctl paused it"
-          : "It paused",
+      : a.pauser === "person"
+        ? "Someone paused it"
+        : itself
+          ? "It paused itself"
+          : a.pauser === "fctl"
+            ? "fctl paused it"
+            : "It paused",
     when: a.paused_at ? ago(a.paused_at, now) : undefined,
     reason: a.paused_reason?.trim() || undefined,
     itself,

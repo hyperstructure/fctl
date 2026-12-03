@@ -18,7 +18,7 @@ import { cn } from "@/lib/cn";
 import { agoShortWords, stamp } from "@/lib/format";
 import { keys } from "@/lib/queries";
 import type { SentFiles } from "./attachments";
-import { refreshAutopilot } from "./paused-pilot";
+import { sayWoke } from "./paused-pilot";
 import { WaysCard } from "./ways";
 
 /** Where the autopilot works now, for an earlier session of its own: what its message box needs. */
@@ -67,12 +67,8 @@ export function useMovedOn(session: G.Session | undefined): MovedOn | undefined 
         wake_autopilot: wakes || undefined,
       });
       for (const url of Object.values(files.previews)) URL.revokeObjectURL(url);
-      if (r.woke_autopilot) refreshAutopilot(a);
-      toast(
-        r.woke_autopilot
-          ? `Woke the autopilot in #${to.number} with your message`
-          : `Sent to #${to.number}, where the autopilot works now`,
-      );
+      if (wakes) sayWoke(r, a, to.number);
+      else toast(`Sent to #${to.number}, where the autopilot works now`);
       void navigate({ to: "/s/$id", params: { id: to.id } });
     },
   };

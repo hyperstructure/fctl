@@ -343,16 +343,17 @@ export class LiveSession {
 
   /**
    * Sends a message with its uploaded files; shows it right away (images
-   * from their local previews) and resolves once it is stored. With
-   * `wakeAutopilot`, to the session a paused autopilot works in, it resumes
-   * the autopilot too, over HTTP: the socket sends messages alone.
+   * from their local previews) and resolves once it is stored: with the
+   * server's answer when it went over HTTP. With `wakeAutopilot`, to the
+   * session a paused autopilot works in, it resumes the autopilot too, over
+   * HTTP: the socket sends messages alone.
    */
   send(
     text: string,
     author?: G.UserRef,
     files?: { attachments: G.Attachment[]; previews: Record<string, string> },
     opts?: { wakeAutopilot?: boolean },
-  ): Promise<void> {
+  ): Promise<G.SendMessageResponse | undefined> {
     const client_id = `web-${Date.now().toString(36)}-${++this.counter}`;
     const attachments = files?.attachments ?? [];
     const optimistic: Item = {
@@ -378,7 +379,7 @@ export class LiveSession {
     return new Promise((resolve, reject) => {
       if (this.ws?.readyState === WebSocket.OPEN && !wake) {
         this.pending.set(client_id, {
-          resolve,
+          resolve: () => resolve(undefined),
           reject: (e) => {
             drop();
             reject(e);
@@ -389,13 +390,10 @@ export class LiveSession {
         // Not connected, or waking its autopilot: HTTP (idempotent by client id).
         api
           .sendMessage(this.id, { text, client_id, attachments: ids, wake_autopilot: wake || undefined })
-          .then(
-            () => resolve(),
-            (e) => {
-              drop();
-              reject(e);
-            },
-          );
+          .then(resolve, (e) => {
+            drop();
+            reject(e);
+          });
       }
     });
   }

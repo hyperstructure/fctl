@@ -1322,6 +1322,16 @@ pub async fn send(
         s.project_slug,
         s.number
     );
+    // Sent, but its autopilot stays paused after all: its agent takes the
+    // message up alone. Don't send it again.
+    if let Some(why) = &r.not_woken {
+        eprintln!(
+            "{} Its autopilot is still paused: {}",
+            style::amber("!"),
+            style::terminal_safe(why)
+        );
+        return Ok(());
+    }
     // To the session a paused autopilot works in, its agent takes the
     // message up alone: say so, and how to wake it next time.
     if !wake && let Some(why) = paused_pilot(&api, &s).await {

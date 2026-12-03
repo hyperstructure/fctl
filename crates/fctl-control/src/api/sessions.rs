@@ -693,22 +693,27 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
     .await?;
     // Then the autopilot: its wake finds the session about to take the
     // message up (`ap::own_status`) and reaches it there, at its next step,
-    // rather than in a fresh session.
-    let woke_autopilot = match &waking {
-        None => false,
-        Some((r, _)) => match crate::api::autopilots::resumed(ctx, r, true).await? {
-            Ok(()) => true,
+    // rather than in a fresh session. The message went, whatever happens
+    // here: a failure is no refusal, which people would send again.
+    let (woke_autopilot, not_woken) = match &waking {
+        None => (false, None),
+        Some((r, _)) => match crate::api::autopilots::resumed(ctx, r, true).await {
+            Ok(Ok(())) => (true, None),
             // Resumed, or taken off, by someone else meanwhile: the
             // message went as it is.
-            Err(crate::api::autopilots::NotResumed::NotPaused) => false,
-            Err(why) => {
-                return Err(AppError(ApiError::new(
-                    ErrorCode::Conflict,
-                    format!(
-                        "The message went to the session, but the autopilot is still paused: {}",
-                        why.message()
+            Ok(Err(crate::api::autopilots::NotResumed::NotPaused)) => (false, None),
+            Ok(Err(why)) => (false, Some(why.message().to_owned())),
+            Err(e) => {
+                worker::console_error!(
+                    "session {id}: resuming its autopilot after a message: {}",
+                    e.0.message
+                );
+                (
+                    false,
+                    Some(
+                        "Resuming it failed: resume it on its project's Autopilot tab.".to_owned(),
                     ),
-                )));
+                )
             }
         },
     };
@@ -716,6 +721,7 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
         delivery_id,
         held: None,
         woke_autopilot,
+        not_woken,
     })
 }
 
@@ -867,6 +873,7 @@ pub async fn interrupt(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
         delivery_id: out.delivery_id,
         held: None,
         woke_autopilot: false,
+        not_woken: None,
     })
 }
 
@@ -901,6 +908,7 @@ pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Respons
             delivery_id: out.delivery_id,
             held: None,
             woke_autopilot: false,
+            not_woken: None,
         });
     }
     let rounds = crate::reviews::rounds_of(&ctx.db, review.as_str()).await?;
@@ -926,6 +934,7 @@ pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Respons
         delivery_id: out.delivery_id,
         held: None,
         woke_autopilot: false,
+        not_woken: None,
     })
 }
 

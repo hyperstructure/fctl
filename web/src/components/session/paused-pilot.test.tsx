@@ -1,17 +1,22 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@/components/ui";
 import type * as G from "@/gen";
 import { paused as pausedOf } from "@/lib/autopilot";
 import { queryClient } from "@/lib/queries";
 import type { SentFiles } from "./attachments";
 import { Composer } from "./composer";
-import { type PausedPilot, pausedSaid, runsOnWhenWoken, wakeBlocked } from "./paused-pilot";
+import { type PausedPilot, pausedSaid, runsOnWhenWoken, sayWoke, wakeBlocked } from "./paused-pilot";
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: new Proxy({} as Record<string, unknown>, { get: () => () => new Promise(() => {}) }),
+}));
+vi.mock("@/components/ui", async (original) => ({
+  ...(await original<typeof import("@/components/ui")>()),
+  toast: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
@@ -24,6 +29,7 @@ const roots: (() => void)[] = [];
 afterEach(() => {
   for (const unmount of roots.splice(0)) unmount();
   queryClient.clear();
+  vi.mocked(toast).mockClear();
 });
 
 const NOW = Date.now();
@@ -37,7 +43,7 @@ function autopilot(more: Partial<G.Autopilot> = {}): G.Autopilot {
     project_slug: "shop",
     scope: "project",
     state: "paused",
-    paused_itself: true,
+    pauser: "itself",
     paused_reason: "Waiting for the Stripe keys before checkout.",
     paused_at: NOW - 2 * HOUR,
     owner: { id: "usr_noor", name: "Noor Haddad" },
@@ -66,7 +72,12 @@ function pausedPilot(a = autopilot(), more: Partial<PausedPilot> = {}): PausedPi
 }
 
 /** The composer of session #7, which the paused autopilot `to` works in. */
-function composer(to?: PausedPilot, status: G.SessionStatus = "idle", sending?: () => Promise<void>) {
+function composer(
+  to?: PausedPilot,
+  status: G.SessionStatus = "idle",
+  sending?: () => Promise<void>,
+  more: Partial<ComponentProps<typeof Composer>> = {},
+) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -91,6 +102,7 @@ function composer(to?: PausedPilot, status: G.SessionStatus = "idle", sending?: 
             resumed.push(text);
           }}
           paused={to}
+          {...more}
         />
       </QueryClientProvider>,
     ),
@@ -190,7 +202,7 @@ describe("a message to the session of a paused autopilot", () => {
 
   it("says who else paused it", async () => {
     const a = autopilot({
-      paused_itself: false,
+      pauser: "person",
       paused_by: { id: "usr_bo", name: "Bo Lind" },
       paused_reason: "Launch week",
     });
@@ -240,6 +252,49 @@ describe("a message to the session of a paused autopilot", () => {
   });
 });
 
+describe("what stands in the session's way", () => {
+  it("has the line above the box, and the card still asks", async () => {
+    const c = composer(pausedPilot(), "idle", undefined, {
+      refused: <span>Claude refused this session's connection.</span>,
+    });
+    expect(c.container.textContent).toContain("Claude refused this session's connection.");
+    expect(c.container.textContent).not.toContain("The autopilot is paused");
+    c.type("The keys are in.");
+    await c.enter();
+    expect(c.card()?.textContent).toContain("Wake it and send");
+  });
+});
+
+describe("what a message that asked to wake it did", () => {
+  const a = autopilot();
+  it("says it woke the autopilot", () => {
+    sayWoke({ woke_autopilot: true }, a);
+    expect(toast).toHaveBeenCalledWith("Woke the autopilot: it takes your message up as the autopilot");
+  });
+  it("says the message went while the autopilot stays paused, and why", () => {
+    sayWoke(
+      { woke_autopilot: false, not_woken: "Resuming it failed: resume it on its project's Autopilot tab." },
+      a,
+    );
+    expect(toast).toHaveBeenCalledWith(
+      "Sent, but the autopilot is still paused: Resuming it failed: resume it on its project's Autopilot tab.",
+      "error",
+    );
+  });
+  it("says nothing more when someone resumed it meanwhile", () => {
+    sayWoke({ woke_autopilot: false }, a);
+    expect(toast).not.toHaveBeenCalled();
+  });
+  it("names the session it went to from an earlier one", () => {
+    sayWoke({ woke_autopilot: true }, a, 8);
+    sayWoke({ woke_autopilot: false }, a, 8);
+    expect(vi.mocked(toast).mock.calls).toEqual([
+      ["Woke the autopilot in #8 with your message"],
+      ["Sent to #8, where the autopilot works now"],
+    ]);
+  });
+});
+
 describe("waking a paused autopilot", () => {
   it("is for those who steer it, in a session that can take a message", () => {
     const a = autopilot();
@@ -263,7 +318,7 @@ describe("waking a paused autopilot", () => {
         pausedOf(
           autopilot({
             paused_reason: "Launch week",
-            paused_itself: false,
+            pauser: "person",
             paused_by: { id: "usr_bo", name: "Bo Lind" },
           }),
           NOW,

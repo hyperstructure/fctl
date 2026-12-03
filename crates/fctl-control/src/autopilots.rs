@@ -33,7 +33,7 @@ use fctl_proto::api::{
 };
 use fctl_proto::autopilot::{
     AutopilotEntryKind, AutopilotFile, AutopilotPower, AutopilotRole, AutopilotScope,
-    AutopilotSpec, AutopilotState, AutopilotWake, AutopilotWakeReason, HeldMessage,
+    AutopilotSpec, AutopilotState, AutopilotWake, AutopilotWakeReason, HeldMessage, Pauser,
 };
 use fctl_proto::event::{Attachment, EventBody, MessageSource, UserMessage};
 use fctl_proto::session::{SessionRef, SessionSchedule, SessionStatus, WorkspaceRole};
@@ -64,9 +64,9 @@ pub struct AutopilotRow {
     pub paused_by: Option<String>,
     #[serde(deserialize_with = "opt_int", default)]
     pub paused_at: Option<i64>,
-    /// It paused itself, rather than fctl pausing it.
-    #[serde(deserialize_with = "int_bool", default)]
-    pub paused_itself: bool,
+    /// Who paused it: `itself`, `fctl` or `person` ([`Pauser`]), and none
+    /// for pauses whose log didn't say.
+    pub pauser: Option<String>,
     pub owner_id: Option<String>,
     #[serde(deserialize_with = "int_bool", default)]
     pub keep_owner: bool,
@@ -133,7 +133,7 @@ pub struct AutopilotRow {
 }
 
 pub const AUTOPILOT_SELECT: &str = "SELECT a.project_id, a.workspace_id, a.scope, a.state, a.paused_reason, \
-    a.paused_by, a.paused_at, a.paused_itself, a.owner_id, a.keep_owner, a.direction, a.direction_by, a.direction_at, a.direction_new, a.plan, \
+    a.paused_by, a.paused_at, a.pauser, a.owner_id, a.keep_owner, a.direction, a.direction_by, a.direction_at, a.direction_new, a.plan, \
     a.plan_at, a.powers, a.check_in_minutes, a.crew_max, a.model, a.effort, a.handoff_at, a.session_id, a.wake_at, a.wake_reasons, \
     a.asked_wake_at, a.woken_at, a.check_ins, a.failures, a.created_at, a.updated_at, \
     ou.name AS owner_name, ou.avatar_url AS owner_avatar, pu.name AS paused_by_name, pu.avatar_url AS paused_by_avatar, \
@@ -227,6 +227,10 @@ impl AutopilotRow {
         })
     }
 
+    pub fn pauser(&self) -> Option<Pauser> {
+        self.pauser.as_deref().and_then(Pauser::parse)
+    }
+
     pub fn session_status(&self) -> Option<SessionStatus> {
         self.session_status
             .as_deref()
@@ -238,6 +242,14 @@ impl AutopilotRow {
     pub fn session_status_now(&self, now: i64) -> Option<SessionStatus> {
         self.session_status()
             .map(|st| ap::own_status(st, self.session_messaged_at, self.session_updated_at, now))
+    }
+
+    /// Until when a person's message on its way keeps its own session at
+    /// work for a wake, as its status doesn't ([`ap::message_on_its_way`]).
+    pub fn message_on_its_way(&self, now: i64) -> Option<i64> {
+        self.session_status().and_then(|st| {
+            ap::message_on_its_way(st, self.session_messaged_at, self.session_updated_at, now)
+        })
     }
 
     pub fn owner_ref(&self) -> Option<fctl_proto::session::UserRef> {
@@ -804,6 +816,16 @@ pub enum PausedBy<'a> {
     Person(&'a str),
 }
 
+impl PausedBy<'_> {
+    pub fn pauser(self) -> Pauser {
+        match self {
+            Self::Fctl => Pauser::Fctl,
+            Self::Itself => Pauser::Itself,
+            Self::Person(_) => Pauser::Person,
+        }
+    }
+}
+
 /// Pauses an autopilot, saying why.
 pub async fn pause(
     db: &D1Database,
@@ -818,13 +840,13 @@ pub async fn pause(
     };
     let paused = q(
         db,
-        "UPDATE autopilots SET state = 'paused', paused_reason = ?, paused_by = ?, paused_at = ?, paused_itself = ?, \
+        "UPDATE autopilots SET state = 'paused', paused_reason = ?, paused_by = ?, paused_at = ?, pauser = ?, \
          wake_at = NULL, wake_reasons = '', asked_wake_at = NULL, updated_at = ? WHERE project_id = ? AND state = 'on'",
         &[
             os(why),
             os(person),
             n(now),
-            crate::db::b(by == PausedBy::Itself),
+            s(by.pauser().as_str()),
             n(now),
             s(project_id),
         ],
@@ -956,8 +978,11 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
         // People asked for a fresh session while its own works: the wake
         // waits for that one's turn to end, which wakes it again at once
         // (`session_moved`; here, should it have ended since it was read),
-        // and all it woke for goes to the fresh session.
+        // and all it woke for goes to the fresh session. One a message is on
+        // its way to waits for the turn as long as the message keeps it at
+        // work, and goes on without it then: its status says idle meanwhile.
         if ap::holds(&reasons, status) {
+            let again = row.message_on_its_way(now).unwrap_or(now);
             q(
                 db,
                 &format!(
@@ -969,7 +994,7 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
                 ),
                 &[
                     s(&reasons.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(",")),
-                    n(now),
+                    n(again),
                     s(&row.project_id),
                 ],
             )?
@@ -2848,6 +2873,7 @@ pub async fn hold(
             delivery_id: DeliveryId(h.delivery_id.clone()),
             held: Some(h.view(ahead)),
             woke_autopilot: false,
+            not_woken: None,
         }));
     }
     let Some(row) = row(db, &caller.project_id).await? else {
@@ -2903,6 +2929,7 @@ pub async fn hold(
                 delivery_id,
                 held: None,
                 woke_autopilot: false,
+                not_woken: None,
             }));
         }
         Ok(_) => {}
@@ -2922,6 +2949,7 @@ pub async fn hold(
         delivery_id,
         held,
         woke_autopilot: false,
+        not_woken: None,
     }))
 }
 
@@ -4386,13 +4414,23 @@ mod tests {
         assert_eq!(r.session_status(), Some(SessionStatus::Idle));
         assert_eq!(r.session_status_now(NOW), Some(SessionStatus::Running));
         assert_eq!(ap::fresh(own(&r), None, false, NOW), None);
+        // A wake for a fresh session waits for its turn until then, rather
+        // than try again at once while its status says idle.
+        assert_eq!(
+            r.message_on_its_way(NOW),
+            Some(NOW - 1_000 + ap::MESSAGE_ON_ITS_WAY_MS)
+        );
+        assert!(ap::holds(
+            &[AutopilotWakeReason::Fresh],
+            r.session_status_now(NOW)
+        ));
         Ok(())
     }
 
-    /// Whether it paused itself, as people read it: not when fctl or a
-    /// person did, and no more once it is on again.
+    /// Who paused it, as people read it: itself, fctl or a person, whose
+    /// pause stays theirs once their account is gone.
     #[wasm_bindgen_test]
-    async fn it_says_when_it_paused_itself() -> AppResult<()> {
+    async fn it_says_who_paused_it() -> AppResult<()> {
         let db = testing::database();
         autopilot(&db).await?;
         let on_again = |db: &D1Database| {
@@ -4413,11 +4451,11 @@ mod tests {
             .await?
         );
         let r = row_of(&db).await?;
-        assert!(r.paused_itself);
+        assert_eq!(r.pauser(), Some(Pauser::Itself));
         assert_eq!(r.paused_by, None);
         // Paused already: nothing changes.
         assert!(!pause(&db, "prj_web", None, PausedBy::Fctl, NOW).await?);
-        assert!(row_of(&db).await?.paused_itself);
+        assert_eq!(row_of(&db).await?.pauser(), Some(Pauser::Itself));
         on_again(&db)?.run().await?;
         assert!(
             pause(
@@ -4429,12 +4467,20 @@ mod tests {
             )
             .await?
         );
-        assert!(!row_of(&db).await?.paused_itself);
+        assert_eq!(row_of(&db).await?.pauser(), Some(Pauser::Fctl));
         on_again(&db)?.run().await?;
         assert!(pause(&db, "prj_web", None, PausedBy::Person("usr_ada"), NOW).await?);
         let r = row_of(&db).await?;
-        assert!(!r.paused_itself);
+        assert_eq!(r.pauser(), Some(Pauser::Person));
         assert_eq!(r.paused_by.as_deref(), Some("usr_ada"));
+        q(
+            &db,
+            "UPDATE autopilots SET paused_by = NULL WHERE project_id = 'prj_web'",
+            &[],
+        )?
+        .run()
+        .await?;
+        assert_eq!(row_of(&db).await?.pauser(), Some(Pauser::Person));
         Ok(())
     }
 

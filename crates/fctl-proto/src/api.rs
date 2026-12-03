@@ -3928,6 +3928,12 @@ pub struct SendMessageResponse {
     /// was on already, and from control planes before it.
     #[serde(default)]
     pub woke_autopilot: bool,
+    /// Why the paused autopilot stays paused although
+    /// `SendMessageRequest::wake_autopilot` asked to resume it: the message
+    /// went all the same. Absent when it woke, or someone resumed it, or took
+    /// it off autopilot, meanwhile.
+    #[serde(default)]
+    pub not_woken: Option<String>,
 }
 
 /// A file sent in a session, with a message or as it started.
