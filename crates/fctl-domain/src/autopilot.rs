@@ -734,6 +734,17 @@ pub struct Sandbox<'a> {
     pub away: bool,
 }
 
+/// How long fctl may hear nothing from a runner, four of its heartbeats,
+/// before it counts it offline, whatever its connection says: a laptop
+/// gone to sleep can leave that open for a long time.
+pub const RUNNER_SILENT_MS: i64 = 60_000;
+
+/// When a runner last heard from at `seen` went away, as of `now`: `seen`,
+/// once that was [`RUNNER_SILENT_MS`] ago or more.
+pub fn away_since(seen: Option<i64>, now: i64) -> Option<i64> {
+    seen.filter(|&t| now - t >= RUNNER_SILENT_MS)
+}
+
 /// Whether its own session is stranded on a runner that went away
 /// ([`Sandbox::away`]) while another runner online would run it: its
 /// sandbox is there, at work, waiting for a message or for a usage limit
@@ -742,6 +753,13 @@ pub struct Sandbox<'a> {
 /// ([`moves`]), at work or not: a fresh session takes over on a runner
 /// that can be reached, rather than wait for this one.
 pub fn stranded(status: SessionStatus, sandbox: Sandbox<'_>) -> bool {
+    on_runner(status) && sandbox.away && sandbox.elsewhere
+}
+
+/// Whether a session in `status` runs on a runner, about to start there,
+/// at work, waiting for a message or for a usage limit to reset: what it
+/// does goes on only while that runner is there.
+pub fn on_runner(status: SessionStatus) -> bool {
     matches!(
         status,
         SessionStatus::Provisioning
@@ -749,8 +767,7 @@ pub fn stranded(status: SessionStatus, sandbox: Sandbox<'_>) -> bool {
             | SessionStatus::Running
             | SessionStatus::Idle
             | SessionStatus::Paused
-    ) && sandbox.away
-        && sandbox.elsewhere
+    )
 }
 
 /// Whether its own session rests between turns in its sandbox: it waits
@@ -3136,6 +3153,18 @@ pub fn wake_message(news: &News<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runner_is_away_once_unheard_for_a_minute() {
+        let now = 10 * 60_000;
+        assert_eq!(away_since(None, now), None);
+        assert_eq!(away_since(Some(now - 59_999), now), None);
+        assert_eq!(away_since(Some(now - 60_000), now), Some(now - 60_000));
+        assert_eq!(
+            away_since(Some(now - 11 * 60_000), now),
+            Some(now - 11 * 60_000)
+        );
+    }
 
     #[test]
     fn changes_by_others_take_it_over_unless_its_owner_keeps_it() {

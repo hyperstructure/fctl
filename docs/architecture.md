@@ -1753,13 +1753,30 @@ other runner from it
 A host that stops answering (a laptop gone to sleep, a host that hangs or
 crashed, a network that dropped) leaves its agents at work in their
 sandboxes, journaling what they do, and the session page says since when
-the runner hasn't been heard from ([Viewers](#viewers)). Once its control
-connection has been closed for ten minutes, FleetDO marks its sessions
-stopped, so that a message resumes them on another runner, and remembers
-which ones it stopped this way (`stopped_away`, in its storage). Their
-sandboxes saved no snapshot as the runner went, so a resume on another
-runner restores none of the run that was cut off: one saved before it is
-older than the run, and isn't used ([Session snapshots](#session-snapshots)).
+the runner hasn't been heard from ([Viewers](#viewers)). Its control
+connection may close, or stay open for a long time with nothing coming
+through it, as a sleeping laptop's does: once FleetDO has heard nothing
+from a runner for a minute (four of its 15-second heartbeats), it is
+offline, whatever its socket says (`SILENT_MS`). FleetDO closes that
+socket, so that a host that comes back says hello on a new one, and its
+sessions are reconciled with what was decided meanwhile
+([ADR 0108](adr/0108-sessions-dont-wait-for-a-runner-that-went-silent.md)).
+An offline runner takes no sessions, the runners list says when it was
+last heard from, and a resume whose sandbox is there starts elsewhere.
+
+- **A stop doesn't wait for it.** A session someone stops while its
+  runner is offline stops at once, and one whose stop was on its way as
+  the runner went stops once the runner has been offline a minute: its
+  host stops the sandbox if it comes back (`fctl_domain::reconcile`).
+- **Its sessions stop after ten minutes.** Ten minutes after the runner
+  was last heard from, FleetDO marks its sessions stopped
+  (`ControlState::runner_gone`), so that a message resumes them on
+  another runner, and remembers which ones it stopped this way
+  (`stopped_away`, in its storage). Messages people sent meanwhile, which
+  wait in the session's outbox, resume it then, at once. Their sandboxes
+  saved no snapshot as the runner went, so a resume on another runner
+  restores none of the run that was cut off: one saved before it is older
+  than the run, and isn't used ([Session snapshots](#session-snapshots)).
 
 When the runner comes back and its hello reports one of them still
 running, and no other run of it has started since, the session carries
@@ -1769,17 +1786,36 @@ and the transcript says the runner is back. That includes a session
 resumed meanwhile that no runner took: the agent that still runs gets the
 messages. A session that runs on another runner by then, that someone
 stopped or archived, or whose project was deleted, stops instead, with a
-reason that says which (`fctl_domain::reconcile`).
+reason that says which (`fctl_domain::reconcile`). One that was still
+there before the ten minutes carries on with whatever it was sent.
 
-An autopilot whose own session such a runner had starts a fresh session
-at its next wake once that session is stopped (ten minutes after the
-runner went away, or at once when it was uninstalled or removed), if
-another runner would otherwise resume it in a new sandbox
-([Autopilots](#autopilots)). The earlier session doesn't
-carry on should its runner come back with it (`Known.superseded`): the
-fresh one has taken over. Where no other runner would run it (the
-workspace has only that one, say), the wake resumes it as a message
-would, and the resume waits for its runner.
+An autopilot doesn't wait for a runner that went away with its own
+session ([Autopilots](#autopilots)). Once the runner has been offline a
+minute, and another runner online would run the session, a wake moves it,
+whatever it was doing (`fctl_domain::autopilot::stranded`): fctl stops it
+there, at once, and starts a fresh session on another runner, which takes
+over from its plan, log and files. Nothing that would wake it is lost on
+the way:
+
+- **A wake that reached it first.** One that came in the minute before
+  FleetDO knew the runner was gone waits in the session's outbox. FleetDO
+  tells each session on a runner once it has been offline a minute
+  (`ControlState::runner_away`), and an autopilot's own one with a message
+  its agent didn't take wakes the autopilot again then (the wake reason
+  `away`, `autopilots::own_cut_off`).
+- **A person's message.** One sent to its own session while the runner
+  has been away a minute, as its page sees it, wakes the autopilot too.
+- **A turn cut off.** One that was at work as the runner went, which
+  nothing else wakes, wakes it once the ten minutes have stopped it
+  (`SessionObject::runner_went`).
+- **A fresh session people ask for** (*Hand off to a fresh session*)
+  doesn't wait for a turn that can't end there: it starts now
+  (`fctl_domain::autopilot::holds`).
+
+The earlier session doesn't carry on should its runner come back with it
+(it was stopped, or `Known.superseded`): the fresh one has taken over.
+Where no other runner would run it (the workspace has only that one,
+say), the wake goes to it as a message would, and waits for its runner.
 
 ### Session snapshots
 
@@ -3025,11 +3061,13 @@ sessions to do it, and sets up what the work needs, as far as they let it
    which resumes it if it stopped, while that started less than 12 hours
    ago (`fctl_domain::autopilot::SHIFT_MS`), holds less context than where
    people want it to hand off, didn't fail and people didn't ask for a
-   fresh one, or works now (`fctl_domain::autopilot::fresh`). Between its
-   turns, where that session's sandbox is counts too (FleetDO's
-   `POST /sandbox`, `fctl_domain::autopilot::moves`): not on a runner that
-   drains ([Draining a runner](#draining-a-runner)), and, once it stops,
-   not where its runner can't take it back (offline, or uninstalled) while
+   fresh one, or works now (`fctl_domain::autopilot::fresh`). Where that
+   session's sandbox is counts too (FleetDO's `POST /sandbox`,
+   `fctl_domain::autopilot::moves`): not on a runner that has been offline
+   a minute while another runner would run it, whatever the session does
+   there (`stranded`), and between its turns not on a runner that drains
+   ([Draining a runner](#draining-a-runner)), and, once it stops, not
+   where its runner can't take it back (offline, or uninstalled) while
    another runner would resume it in a new sandbox, without its
    conversation ([A runner that goes away](#a-runner-that-goes-away)); its
    log names the runner. Otherwise it stops that one and
@@ -3106,7 +3144,8 @@ sessions to do it, and sets up what the work needs, as far as they let it
    fresh session*, `fctl autopilot wake --fresh`, the wake reason
    `fresh`), so that it starts from what fctl and its briefing say now,
    after a release for one: between its turns at once, else once its
-   turn ends. That wake waits for the turn's end
+   turn ends, or at once where its runner went away and the turn can't
+   end. That wake waits for the turn's end
    (`fctl_domain::autopilot::holds`), which wakes it again at once
    (`autopilots::session_moved`), and all it woke for meanwhile goes to
    the fresh session rather than the one leaving (`Autopilot.fresh_asked`

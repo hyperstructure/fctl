@@ -108,6 +108,11 @@ pub struct ControlState {
     /// and an autopilot's own one cut off wakes its autopilot.
     #[serde(default)]
     pub runner_gone: bool,
+    /// The session's runner has been away a minute, its sockets closed or
+    /// silent, and FleetObject tells it once: an autopilot's own session
+    /// with a message its agent didn't take wakes its autopilot.
+    #[serde(default)]
+    pub runner_away: bool,
 }
 
 /// The question a session's agent asks people now (`/ask`, from `fctl ask`

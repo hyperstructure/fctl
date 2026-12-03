@@ -5,6 +5,7 @@
 import type * as G from "@/gen";
 import { ago, clock, day, num } from "./format";
 import { splitRunNote } from "./schedules";
+import { since } from "./stall";
 
 /** How long it goes without waking, at most, as people choose it (the control plane's CHECK_INS). */
 export const CHECK_INS: { minutes: number; label: string }[] = [
@@ -112,6 +113,14 @@ export function atWork(a: Pick<G.Autopilot, "state" | "session">): boolean {
   );
 }
 
+/**
+ * Since when its own session's runner hasn't been heard from, while the session runs there and the autopilot is
+ * on: fctl doesn't wait for that runner.
+ */
+export function runnerAway(a: Pick<G.Autopilot, "state" | "session">): number | undefined {
+  return a.state === "on" ? a.session?.runner_away_since : undefined;
+}
+
 /** How far its plan's checklist is ticked off ("9 of 15"); none for a plan without one. */
 export function planDone(plan?: string): { checked: number; of: number } | undefined {
   const items = plan?.match(/^\s*[-*+] \[( |x|X)\]/gm) ?? [];
@@ -146,6 +155,21 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
       tone: "pink",
       word: "Paused",
       line: `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : "."} It wakes again once someone resumes it.`,
+    };
+  }
+  // Its own session's runner went away: the next wake moves it rather than wait (autopilot::stranded).
+  const away = runnerAway(a);
+  if (away) {
+    const inIt = !!here && a.session?.id === here;
+    const where = inIt ? "This session" : `Its session #${a.session?.number}`;
+    const runner = a.session?.runner?.name ? `runner ${a.session.runner.name}` : "a runner";
+    const next = a.fresh_asked
+      ? "A fresh session takes over on another runner now."
+      : "It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner.";
+    return {
+      tone: "blue",
+      word: "Runner away",
+      line: `${where} is on ${runner}, which hasn't been heard from ${since(away, now)}. ${next}${waiting}`,
     };
   }
   if (atWork(a)) {

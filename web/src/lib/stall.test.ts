@@ -30,9 +30,33 @@ describe("stalls", () => {
     expect(st?.showFrom).toBe(now + AWAY_GRACE_MS);
     expect(stallText(must(st), now)).toEqual({
       title: `Runner now hasn't been heard from since ${clock(now - 20_000)}.`,
-      detail: "The agent's work shows up here when it's back, and messages you send reach the agent then.",
+      detail: `The agent's work shows up here when it's back, and messages you send reach the agent then. If it isn't back by ${clock(now - 20_000 + 10 * minute)}, the session stops, and a message resumes it on another runner.`,
     });
     expect(stallLabel(must(st), now)).toBe(`Runner not heard from since ${clock(now - 20_000)}`);
+    // One that stops already says nothing of messages, nor of stopping.
+    expect(stallText(must(stallOf(session("stopping"), away)), now).detail).toBe(
+      "The agent's work shows up here when it's back.",
+    );
+  });
+
+  it("say that an autopilot carries on elsewhere rather than wait for its runner", () => {
+    const own = {
+      ...session("idle"),
+      autopilot: { role: "pilot", project_id: "prj_1", project_slug: "shop" },
+    } as G.Session;
+    const st = must(
+      stallOf(own, {
+        connection: "live",
+        runnerConnected: false,
+        runnerAway: { lastSeenAt: now - 2 * minute, noticedAt: now },
+      }),
+    );
+    expect(st.pilot).toBe(true);
+    expect(stallText(st, now)).toEqual({
+      title: `Runner now hasn't been heard from since ${clock(now - 2 * minute)}.`,
+      detail:
+        "The autopilot doesn't wait for it: the next time something wakes it, a message you send here included, it carries on in a fresh session on another runner.",
+    });
   });
 
   it("show a runner gone for long at once", () => {

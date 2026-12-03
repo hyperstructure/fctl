@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type * as G from "@/gen";
+import { clock } from "./format";
 import {
   atWork,
   checkInWords,
@@ -15,6 +16,7 @@ import {
   pausedHere,
   phase,
   planDone,
+  runnerAway,
   sentence,
   sessionWord,
   splitBriefing,
@@ -86,6 +88,32 @@ describe("where an autopilot stands", () => {
     expect(phase(resting, NOW).line).toBe("A fresh session takes over now.");
     // With something else that wakes it, which the control plane may name first.
     expect(phase({ ...resting, wake_reason: "crew" }, NOW).line).toBe("A fresh session takes over now.");
+  });
+
+  it("says when its session's runner went away, and that it doesn't wait for it", () => {
+    const away = NOW - 12 * 60_000;
+    const session = {
+      id: "ses_1",
+      number: 7,
+      status: "running" as const,
+      started_at: NOW - 3_600_000,
+      runner: { id: "rnr_1", name: "laptop" },
+      runner_away_since: away,
+    };
+    const a = autopilot({ session });
+    expect(runnerAway(a)).toBe(away);
+    expect(phase(a, NOW)).toEqual({
+      tone: "blue",
+      word: "Runner away",
+      line: `Its session #7 is on runner laptop, which hasn't been heard from since ${clock(away)}. It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner.`,
+    });
+    // A fresh session people asked for doesn't wait for its turn to end.
+    expect(phase(autopilot({ session, fresh_asked: true }), NOW, "ses_1").line).toBe(
+      `This session is on runner laptop, which hasn't been heard from since ${clock(away)}. A fresh session takes over on another runner now.`,
+    );
+    // Paused, it wakes for nothing: that comes first.
+    expect(runnerAway(autopilot({ session, state: "paused" }))).toBeUndefined();
+    expect(phase(autopilot({ session, state: "paused", paused_at: NOW }), NOW).word).toBe("Paused");
   });
 
   it("wakes, and starts, in its session", () => {

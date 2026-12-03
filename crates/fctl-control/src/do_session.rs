@@ -1184,9 +1184,33 @@ impl SessionObject {
         if message {
             self.wake(now).await?;
         }
+        // A person's message to an autopilot's own session whose runner
+        // has been away a minute: its autopilot carries on elsewhere rather
+        // than wait for it. Not fctl's wakes, which the autopilot's wake
+        // sent here as the fleet saw its runner.
+        if let DeliveryKind::Message {
+            author: Some(_), ..
+        } = &b.delivery.kind
+            && !by_autopilot
+            && let Some(s) = self
+                .summary()
+                .filter(|s| fctl_domain::autopilot::on_runner(s.status))
+            && self.runner_away_since(now).is_some()
+        {
+            self.pilot_elsewhere(&s, now);
+        }
         Ok(Delivered {
             delivery_id: b.delivery.id,
         })
+    }
+
+    /// Since when its runner hasn't been heard from, once that is
+    /// [`QUIET_MS`] or more, as its viewers see it (`runner_view`): its
+    /// uplink went quiet, or closed.
+    fn runner_away_since(&self, now: i64) -> Option<i64> {
+        let view = self.runner_view(None);
+        view.last_seen_at
+            .filter(|at| !view.connected && now - at >= QUIET_MS)
     }
 
     /// The delivery an idempotency key went with, when it came before.
@@ -2300,6 +2324,15 @@ impl SessionObject {
             return Err(api_err(ErrorCode::NotFound, "Session not initialized"));
         };
         let now = now_ms();
+        // Its runner has been away a minute: nothing about it changes, but
+        // a message its agent didn't take goes on elsewhere, should it be
+        // an autopilot's own session's.
+        if b.runner_away {
+            if fctl_domain::autopilot::on_runner(s.status) && self.messages_waiting() {
+                self.pilot_elsewhere(&s, now);
+            }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
         let before = s.status;
         let mut described = false;
         if let Some(t) = b.title {
@@ -2394,28 +2427,12 @@ impl SessionObject {
         let waiting = self.messages_waiting();
         match &s.autopilot {
             Some(a) if a.role == fctl_proto::autopilot::AutopilotRole::Pilot => {
-                let cut_off = matches!(
-                    before,
-                    SessionStatus::Provisioning
-                        | SessionStatus::Preparing
-                        | SessionStatus::Running
-                        | SessionStatus::Paused
-                );
-                if !(cut_off || waiting) {
-                    return;
+                // In the middle of its turn, or with a message it didn't take.
+                if (fctl_domain::autopilot::on_runner(before) && before != SessionStatus::Idle)
+                    || waiting
+                {
+                    self.pilot_elsewhere(s, now);
                 }
-                let env = self.env.clone();
-                let autopilot = a.project_id.as_str().to_owned();
-                let id = s.id.0.clone();
-                self.state.wait_until(async move {
-                    if let Err(e) = crate::autopilots::own_cut_off(&env, &autopilot, &id, now).await
-                    {
-                        worker::console_error!(
-                            "waking autopilot {autopilot} after its runner went: {}",
-                            e.0.message
-                        );
-                    }
-                });
             }
             _ if waiting => {
                 if let Err(e) = self.wake(now).await {
@@ -2427,6 +2444,31 @@ impl SessionObject {
             }
             _ => {}
         }
+    }
+
+    /// Wakes the autopilot whose own session this is, while it still is,
+    /// as its runner went away with what its agent was doing or was sent:
+    /// it carries on in a fresh session on a runner that can be reached
+    /// (`crate::autopilots::own_cut_off`), rather than wait for this one.
+    fn pilot_elsewhere(&self, s: &Session, now: i64) {
+        let Some(a) = s
+            .autopilot
+            .as_ref()
+            .filter(|a| a.role == fctl_proto::autopilot::AutopilotRole::Pilot)
+        else {
+            return;
+        };
+        let env = self.env.clone();
+        let autopilot = a.project_id.as_str().to_owned();
+        let id = s.id.0.clone();
+        self.state.wait_until(async move {
+            if let Err(e) = crate::autopilots::own_cut_off(&env, &autopilot, &id, now).await {
+                worker::console_error!(
+                    "waking autopilot {autopilot} as its session's runner went away: {}",
+                    e.0.message
+                );
+            }
+        });
     }
 
     /// Keeps how short of disk the session's runner is, for its pages

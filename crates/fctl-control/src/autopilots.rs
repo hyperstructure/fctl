@@ -130,6 +130,14 @@ pub struct AutopilotRow {
     pub session_messaged_at: Option<i64>,
     #[serde(deserialize_with = "opt_int", default)]
     pub session_updated_at: Option<i64>,
+    /// The runner its own session runs on, and when D1 last heard from it
+    /// (each of its heartbeats, while it is enabled).
+    #[serde(default)]
+    pub session_runner_id: Option<String>,
+    #[serde(default)]
+    pub session_runner_name: Option<String>,
+    #[serde(deserialize_with = "opt_int", default)]
+    pub session_runner_seen_at: Option<i64>,
 }
 
 pub const AUTOPILOT_SELECT: &str = "SELECT a.project_id, a.workspace_id, a.scope, a.state, a.paused_reason, \
@@ -140,12 +148,15 @@ pub const AUTOPILOT_SELECT: &str = "SELECT a.project_id, a.workspace_id, a.scope
     du.name AS direction_by_name, du.avatar_url AS direction_by_avatar, \
     ps.number AS session_number, ps.status AS session_status, ps.created_at AS session_created_at, \
     ps.credential_id AS session_credential_id, json_extract(ps.stats, '$.context_tokens') AS session_context, \
-    ps.messaged_at AS session_messaged_at, ps.updated_at AS session_updated_at \
+    ps.messaged_at AS session_messaged_at, ps.updated_at AS session_updated_at, \
+    ps.runner_id AS session_runner_id, psr.name AS session_runner_name, \
+    CASE WHEN psr.enabled = 1 THEN psr.last_seen_at END AS session_runner_seen_at \
     FROM autopilots a \
     LEFT JOIN users ou ON ou.id = a.owner_id \
     LEFT JOIN users pu ON pu.id = a.paused_by \
     LEFT JOIN users du ON du.id = a.direction_by \
-    LEFT JOIN sessions ps ON ps.id = a.session_id";
+    LEFT JOIN sessions ps ON ps.id = a.session_id \
+    LEFT JOIN runners psr ON psr.id = ps.runner_id";
 
 impl AutopilotRow {
     pub fn scope(&self) -> AutopilotScope {
@@ -181,8 +192,8 @@ impl AutopilotRow {
         self.session_context.and_then(|t| u64::try_from(t).ok())
     }
 
-    /// Its own session as people and the API see it.
-    pub fn session(&self) -> Option<fctl_proto::autopilot::AutopilotSession> {
+    /// Its own session as people and the API see it, as of `now`.
+    pub fn session(&self, now: i64) -> Option<fctl_proto::autopilot::AutopilotSession> {
         match (
             &self.session_id,
             self.session_number,
@@ -196,6 +207,17 @@ impl AutopilotRow {
                     status,
                     started_at,
                     context_tokens: self.session_context(),
+                    runner: match (&self.session_runner_id, &self.session_runner_name) {
+                        (Some(id), Some(name)) => Some(fctl_proto::session::RunnerRef {
+                            id: fctl_proto::ids::RunnerId(id.clone()),
+                            name: name.clone(),
+                        }),
+                        _ => None,
+                    },
+                    // Only while it runs there: a stopped session's runner
+                    // keeps its sandbox, but holds up nothing.
+                    runner_away_since: ap::away_since(self.session_runner_seen_at, now)
+                        .filter(|_| ap::on_runner(status)),
                 })
             }
             _ => None,
@@ -1168,7 +1190,12 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
         if let Some(why) = fresh.filter(|_| row.session_id.is_some())
             && let Some(said) = ap::fresh_why(why, view)
         {
-            line.push_str(&format!(", in a fresh session: {said}"));
+            // Its runner went away, alone: the fresh session says it all.
+            if reasons == [AutopilotWakeReason::Away] {
+                line = format!("Woke in a fresh session: {said}");
+            } else {
+                line.push_str(&format!(", in a fresh session: {said}"));
+            }
         }
         log(
             db,

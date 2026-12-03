@@ -62,7 +62,7 @@ const RUNNER_GRACE_MS: i64 = 10 * 60 * 1000;
 /// of its heartbeats, is offline, whatever its socket says: a laptop gone
 /// to sleep, or a network that dropped without closing the connection,
 /// can leave the socket open for a long time.
-const SILENT_MS: i64 = 60_000;
+const SILENT_MS: i64 = fctl_domain::autopilot::RUNNER_SILENT_MS;
 /// The close code of a runner's connection FleetObject gave up on for its
 /// silence: its host connects again once it can.
 const CLOSE_SILENT: u16 = 4008;
@@ -585,6 +585,9 @@ impl DurableObject for FleetObject {
         // queue's, and the run's, for a decline to add to.
         add_column(&sql, "queue", "tried", "TEXT");
         add_column(&sql, "assignments", "tried", "TEXT");
+        // Its session heard that its runner has been away a minute
+        // (`ControlState::runner_away`): when.
+        add_column(&sql, "assignments", "away_told", "INTEGER");
         add_column(&sql, "runners", "memory_available_mb", "INTEGER");
         add_column(&sql, "runners", "disk_available_mb", "INTEGER");
         // Set while the runner drains: since when, and the admin who drained
@@ -1530,6 +1533,11 @@ impl FleetObject {
     }
 
     async fn on_hello(&self, ws: &WebSocket, rs: &RunnerSocket, hello: HostHello, now: i64) {
+        // Back: should it go away again, its sessions hear of it again.
+        let _ = self.sql.exec(
+            "UPDATE assignments SET away_told = NULL WHERE runner_id = ?",
+            Some(vec![sv(&rs.id)]),
+        );
         let info = serde_json::to_string(&hello).unwrap_or_default();
         let sessions = serde_json::to_string(&hello.sessions).unwrap_or_else(|_| "[]".into());
         let _ = self.sql.exec(
@@ -2496,6 +2504,8 @@ impl FleetObject {
             session_id: String,
             #[serde(default)]
             stopping: Option<f64>,
+            #[serde(default)]
+            away_told: Option<f64>,
         }
         for r in self.live_rows() {
             let offline_for = r.heard_ago(now);
@@ -2505,7 +2515,7 @@ impl FleetObject {
             let assigned: Vec<Assigned> = self
                 .sql
                 .exec(
-                    "SELECT session_id, stopping FROM assignments WHERE runner_id = ?",
+                    "SELECT session_id, stopping, away_told FROM assignments WHERE runner_id = ?",
                     Some(vec![sv(&r.id)]),
                 )
                 .and_then(|c| c.to_array::<Assigned>())
@@ -2516,6 +2526,24 @@ impl FleetObject {
                 // not come back. Its host stops the sandbox if it does.
                 let stopping = a.stopping.is_some_and(|s| s > 0.0);
                 if !stopping && offline_for < RUNNER_GRACE_MS {
+                    // Once, that its runner has been away a minute: an
+                    // autopilot's own session with a message its agent
+                    // didn't take wakes its autopilot, which carries on in
+                    // a fresh session elsewhere.
+                    if a.away_told.is_none() {
+                        let _ = self.sql.exec(
+                            "UPDATE assignments SET away_told = ? WHERE session_id = ?",
+                            Some(vec![iv(now), sv(&a.session_id)]),
+                        );
+                        self.session_control_with(
+                            &SessionId(a.session_id),
+                            ControlState {
+                                runner_away: true,
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    }
                     continue;
                 }
                 let _ = self.sql.exec(

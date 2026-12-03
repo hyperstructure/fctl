@@ -96,6 +96,7 @@ import {
   POWERS,
   phase,
   planDone,
+  runnerAway,
   wakeWords,
 } from "@/lib/autopilot";
 import { connectionIn } from "@/lib/claude";
@@ -1133,7 +1134,13 @@ export function useMoves(a: G.Autopilot) {
     mutationFn: () => api.wakeAutopilot(a.project_id, { fresh: true }),
     onSuccess: (x) => {
       patched(x);
-      toast(atWork(x) ? "A fresh session takes over once this turn ends" : "A fresh session takes over now");
+      toast(
+        runnerAway(x)
+          ? "A fresh session takes over on another runner now"
+          : atWork(x)
+            ? "A fresh session takes over once this turn ends"
+            : "A fresh session takes over now",
+      );
     },
     onError: (e) => failed(e, "No fresh session took over"),
   });

@@ -20,6 +20,11 @@ import type { LiveState } from "./live";
 export const AWAY_GRACE_MS = 10_000;
 /** A runner gone this long when the page learns of it is reported at once. */
 const LONG_GONE_MS = 60_000;
+/**
+ * How long after a runner was last heard from fctl stops its sessions, so that a message resumes
+ * them on another runner (do_fleet.rs, `RUNNER_GRACE_MS`).
+ */
+export const RUNNER_GRACE_MS = 10 * 60_000;
 
 /** Sessions that have a runner working for them. */
 const ACTIVE = new Set<G.SessionStatus>([
@@ -39,6 +44,8 @@ export type Stall = {
   since: number;
   /** When the page may say so. */
   showFrom: number;
+  /** An autopilot's own session, which carries on in a fresh one elsewhere rather than wait. */
+  pilot?: boolean;
 } & ({ kind: "away" } | { kind: "unreachable"; reason: string } | { kind: "paused"; reason: string });
 
 type RunnerState = Pick<
@@ -55,7 +62,8 @@ export function stallOf(session: G.Session | undefined, s: RunnerState): Stall |
     const away = s.runnerAway;
     if (!away) return undefined;
     const showFrom = Math.min(away.noticedAt + AWAY_GRACE_MS, away.lastSeenAt + LONG_GONE_MS);
-    return { kind: "away", runner, status: session.status, since: away.lastSeenAt, showFrom };
+    const pilot = session.autopilot?.role === "pilot";
+    return { kind: "away", runner, status: session.status, since: away.lastSeenAt, showFrom, pilot };
   }
   // Its host paused the sandbox until it has room on its disk.
   const p = s.sandboxPaused;
@@ -106,10 +114,19 @@ export function stallText(st: Stall, now = Date.now()): { title: string; detail:
   const who = st.runner ? `Runner ${st.runner}` : "The runner";
   const messages = TAKES_MESSAGES.has(st.status) ? ", and messages you send reach the agent then" : "";
   if (st.kind === "away") {
-    return {
-      title: `${who} hasn't been heard from ${since(st.since, now)}.`,
-      detail: `The agent's work shows up here when it's back${messages}.`,
-    };
+    const title = `${who} hasn't been heard from ${since(st.since, now)}.`;
+    // An autopilot's own session doesn't wait for it: the next wake moves it (autopilot::stranded).
+    if (st.pilot && TAKES_MESSAGES.has(st.status))
+      return {
+        title,
+        detail:
+          "The autopilot doesn't wait for it: the next time something wakes it, a message you send here included, it carries on in a fresh session on another runner.",
+      };
+    // Ten minutes after it was last heard from, the session stops, and a message resumes it elsewhere.
+    const stops = TAKES_MESSAGES.has(st.status)
+      ? ` If it isn't back by ${clock(st.since + RUNNER_GRACE_MS)}, the session stops, and a message resumes it on another runner.`
+      : "";
+    return { title, detail: `The agent's work shows up here when it's back${messages}.${stops}` };
   }
   const reason = st.reason.replace(/[.\s]+$/, "");
   if (st.kind === "paused") {

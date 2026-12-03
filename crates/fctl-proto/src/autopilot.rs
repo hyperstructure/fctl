@@ -19,7 +19,7 @@
 
 use crate::Millis;
 use crate::ids::{ProjectId, SessionId};
-use crate::session::{SessionRef, SessionSchedule, SessionStatus, UserRef};
+use crate::session::{RunnerRef, SessionRef, SessionSchedule, SessionStatus, UserRef};
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
@@ -324,6 +324,16 @@ pub struct AutopilotSession {
     /// hands off at `Autopilot.handoff_at`. Absent until it has, and from
     /// control planes before it.
     pub context_tokens: Option<u64>,
+    /// The runner it runs on, while it has one. Control planes before it
+    /// leave it out.
+    pub runner: Option<RunnerRef>,
+    /// When its runner was last heard from, once that was a minute ago or
+    /// more while it runs there: a laptop asleep, a machine gone. fctl
+    /// doesn't wait for it: as something next wakes the autopilot, or
+    /// people ask for a fresh session, a fresh one takes over on another
+    /// runner, where one online would run it. Absent while its runner is
+    /// heard from, and from control planes before it.
+    pub runner_away_since: Option<Millis>,
 }
 
 /// Why fctl wakes an autopilot.
