@@ -12,4 +12,17 @@ delivery_id: DeliveryId,
  * many of its sessions work as its people allow: fctl holds it, and
  * sends it once one of them makes room. Absent for one that went.
  */
-held?: HeldMessage, };
+held?: HeldMessage, 
+/**
+ * It resumed the paused autopilot whose own session it went to
+ * (`SendMessageRequest::wake_autopilot`): false when that autopilot
+ * was on already, and from control planes before it.
+ */
+woke_autopilot: boolean, 
+/**
+ * Why the paused autopilot stays paused although
+ * `SendMessageRequest::wake_autopilot` asked to resume it: the message
+ * went all the same. Absent when it woke, or someone resumed it, or took
+ * it off autopilot, meanwhile.
+ */
+not_woken?: string, };

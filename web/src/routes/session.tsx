@@ -54,6 +54,7 @@ import {
 import { useMovedOn } from "@/components/session/moved-on";
 import { JumpPill, NowLine, toBottom, useAtBottom } from "@/components/session/now-line";
 import { AgentOrb } from "@/components/session/orb";
+import { pausedSaid, sayWoke, usePausedPilot } from "@/components/session/paused-pilot";
 import { PilotDetails } from "@/components/session/pilot";
 import { PlanList } from "@/components/session/plan";
 import {
@@ -176,6 +177,8 @@ export function SessionPage() {
   const review = useSessionReview(session);
   // An earlier session of an autopilot's own: where it works now, which messages go to instead.
   const movedOn = useMovedOn(session);
+  // The session a paused autopilot works in: a message asks whether it wakes it.
+  const pausedPilot = usePausedPilot(session);
   const [rail, setRail] = useState(true);
   const [clock] = useHourCycle();
   // The details sheet, where the rail doesn't fit.
@@ -501,13 +504,13 @@ export function SessionPage() {
       key={session.question.asked_at}
       question={session.question}
       canAnswer={(role === "editor" || role === "owner") && status !== "failed"}
-      onAnswer={(t) =>
-        store.send(
+      onAnswer={async (t) => {
+        await store.send(
           t,
           me?.user ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url } : undefined,
           { attachments: [], previews: {} },
-        )
-      }
+        );
+      }}
       floating={questionFloats}
       className={questionFloats ? "mb-3" : "mt-6"}
     />
@@ -930,6 +933,7 @@ export function SessionPage() {
                   onReply={yourTurn ? focusReply : undefined}
                   autopilot={session?.autopilot}
                   movedTo={movedOn?.session.number}
+                  pausedPilot={pausedPilot && { said: pausedSaid(pausedPilot.paused) }}
                   background={
                     waiting && {
                       waiting,
@@ -961,20 +965,23 @@ export function SessionPage() {
                     viewers={s.viewers}
                     meId={me?.user.id}
                     sessionId={id}
-                    onSend={(t, files) =>
-                      store.send(
+                    onSend={async (t, files, opts) => {
+                      const r = await store.send(
                         t,
                         me?.user
                           ? { id: me.user.id, name: me.user.name, avatar_url: me.user.avatar_url }
                           : undefined,
                         files,
-                      )
-                    }
+                        opts,
+                      );
+                      if (opts?.wakeAutopilot && pausedPilot) sayWoke(r, pausedPilot.autopilot);
+                    }}
                     onInterrupt={() => store.interrupt()}
                     onTyping={() => store.typing()}
                     onTakeOver={takeOver?.waits ? () => setMoving(true) : undefined}
                     limitOf={takeOver?.whose}
                     movedOn={movedOn}
+                    paused={pausedPilot}
                     suspended={!!s.sandboxSuspended}
                     refused={refusal && refusalActions ? <RefusedLine actions={refusalActions} /> : undefined}
                     onConnectClaude={fix?.canAct ? () => setConnecting(true) : undefined}

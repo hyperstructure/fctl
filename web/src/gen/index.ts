@@ -276,6 +276,7 @@ export type { PasskeyRp } from "./PasskeyRp";
 export type { PasskeySignInRequest } from "./PasskeySignInRequest";
 export type { PasskeyUser } from "./PasskeyUser";
 export type { PauseAutopilotRequest } from "./PauseAutopilotRequest";
+export type { Pauser } from "./Pauser";
 export type { Placement } from "./Placement";
 export type { PlanLimit } from "./PlanLimit";
 export type { PoolDemand } from "./PoolDemand";

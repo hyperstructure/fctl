@@ -1242,10 +1242,21 @@ fn state_line(a: &Autopilot) -> String {
                 }
             }
         }
-        AutopilotState::Paused => match &a.paused_reason {
-            Some(why) => style::amber(&format!("◍ Paused: {why}")),
-            None => style::amber("◍ Paused"),
-        },
+        AutopilotState::Paused => {
+            // Whose pause it is: a person's, its own (done, or waiting for
+            // people: `fctl send --wake` resumes it with a message), or fctl's.
+            let who = match (&a.paused_by, a.pauser) {
+                (Some(p), _) => format!(" by {}", p.name),
+                (None, Some(Pauser::Person)) => " by someone".to_owned(),
+                (None, Some(Pauser::Itself)) => " itself".to_owned(),
+                (None, Some(Pauser::Fctl)) => " by fctl".to_owned(),
+                (None, None) => String::new(),
+            };
+            match &a.paused_reason {
+                Some(why) => style::amber(&format!("◍ Paused{who}: {why}")),
+                None => style::amber(&format!("◍ Paused{who}")),
+            }
+        }
         AutopilotState::Off => style::dim("○ Off"),
     }
 }

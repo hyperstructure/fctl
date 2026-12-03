@@ -611,6 +611,50 @@ pub fn failing(failures: u32, why: &str, waking: bool) -> String {
     }
 }
 
+/// How long a person's message to its own session that waits for one
+/// counts as setting it to work ([`own_status`]): its runner reports the
+/// turn within seconds, unless it is offline.
+pub const MESSAGE_ON_ITS_WAY_MS: Millis = 10 * 60_000;
+
+/// Its own session's status as a wake weighs it: one waiting for a message
+/// (`Idle`) that a person messaged since it last changed, less than
+/// [`MESSAGE_ON_ITS_WAY_MS`] ago, is at work (`Running`) already, as its
+/// runner reports only once its agent takes the message up. A wake that
+/// comes meanwhile then reaches it at its next step, rather than hand off
+/// to a fresh session and stop it under the message: one that resumed the
+/// autopilot with it (`SendMessageRequest.wake_autopilot`) among them. A
+/// stopped one that a message resumes is `Queued` already.
+pub fn own_status(
+    status: SessionStatus,
+    messaged_at: Option<Millis>,
+    updated_at: Option<Millis>,
+    now: Millis,
+) -> SessionStatus {
+    if message_on_its_way(status, messaged_at, updated_at, now).is_some() {
+        SessionStatus::Running
+    } else {
+        status
+    }
+}
+
+/// Until when a person's message on its way keeps its own session at work
+/// for a wake ([`own_status`]), as its status says no such thing: a wake
+/// that waits for its turn to end ([`holds`]) tries again then, should the
+/// turn not have come.
+pub fn message_on_its_way(
+    status: SessionStatus,
+    messaged_at: Option<Millis>,
+    updated_at: Option<Millis>,
+    now: Millis,
+) -> Option<Millis> {
+    match (status, messaged_at, updated_at) {
+        (SessionStatus::Idle, Some(m), Some(u)) if m >= u && now - m < MESSAGE_ON_ITS_WAY_MS => {
+            Some(m + MESSAGE_ON_ITS_WAY_MS)
+        }
+        _ => None,
+    }
+}
+
 /// Its own session, as a wake finds it.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnSession {
@@ -1568,7 +1612,7 @@ pub fn briefing(place: Place<'_>, rules: Rules<'_>, direction: &str) -> String {
         "- fctl wakes you at least every {}, and sooner when something needs you. Each wake says the time (UTC): later in a turn, run `date` before you write a time rather than work it out. Before you end your turn, say when to wake you if not then: `fctl autopilot wake --in 30m` (from 5 minutes to 24 hours), say when a session should be done, or in an hour or two while you wait only for people.\n",
         duration(rules.check_in_minutes)
     ));
-    s.push_str("- When the direction is done and nothing is left to do, write it down and pause yourself with `fctl autopilot pause --reason \"…\"`: people resume you when they have more.\n");
+    s.push_str("- When the direction is done and nothing is left to do, write it down and pause yourself with `fctl autopilot pause --reason \"…\"`, the reason saying what you'd need to go on, if anything: people read it as they write to you, and resume you when they have more, often with a message to this session, which then comes before fctl's wake.\n");
     s.push_str("\n## Getting good work from your sessions\n\n");
     for line in work_lines(rules.powers) {
         s.push_str(&format!("- {line}\n"));
@@ -3813,6 +3857,57 @@ mod tests {
             &[AutopilotWakeReason::Crew],
             Some(SessionStatus::Running)
         ));
+    }
+
+    #[test]
+    fn a_message_on_its_way_keeps_a_wake_in_its_session() {
+        let now = 100 * HOUR_MS;
+        let messaged = Some(now - 2_000);
+        // A person wrote to it as it waited: the wake carries on in it, at
+        // its next step, however long its shift has run.
+        let st = own_status(SessionStatus::Idle, messaged, messaged, now);
+        assert_eq!(st, SessionStatus::Running);
+        let old = OwnSession {
+            status: st,
+            started_at: now - 20 * HOUR_MS,
+            context_tokens: None,
+        };
+        assert_eq!(fresh(old, None, false, now), None);
+        assert!(!between_turns(st));
+        // Before the message, or once the session changed since (its turn
+        // began, or ended), it is as it says.
+        assert_eq!(
+            own_status(SessionStatus::Idle, Some(now - 5_000), messaged, now),
+            SessionStatus::Idle
+        );
+        assert_eq!(
+            own_status(SessionStatus::Idle, None, messaged, now),
+            SessionStatus::Idle
+        );
+        // Until its runner had long enough to take it up.
+        assert_eq!(
+            message_on_its_way(SessionStatus::Idle, messaged, messaged, now),
+            messaged.map(|m| m + MESSAGE_ON_ITS_WAY_MS)
+        );
+        assert_eq!(
+            message_on_its_way(SessionStatus::Running, messaged, messaged, now),
+            None
+        );
+        // A message its runner never took up, offline say, counts no more.
+        let long_ago = Some(now - MESSAGE_ON_ITS_WAY_MS);
+        assert_eq!(
+            own_status(SessionStatus::Idle, long_ago, long_ago, now),
+            SessionStatus::Idle
+        );
+        // Others are as they say: a stopped one a message resumes is queued.
+        assert_eq!(
+            own_status(SessionStatus::Stopped, messaged, messaged, now),
+            SessionStatus::Stopped
+        );
+        assert_eq!(
+            own_status(SessionStatus::Queued, messaged, messaged, now),
+            SessionStatus::Queued
+        );
     }
 
     #[test]

@@ -341,6 +341,12 @@ Examples:
         /// failed send names the key it used.
         #[arg(long, value_name = "KEY")]
         key: Option<String>,
+        /// To the session a paused autopilot works in: resume the
+        /// autopilot with the message, so that it takes it up as the
+        /// autopilot (planning, starting and steering sessions) rather
+        /// than its agent alone. Takes steering the autopilot.
+        #[arg(long)]
+        wake: bool,
     },
     /// The files sent in a session, with its messages or as it started:
     /// list them, and download them.
@@ -627,6 +633,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             message,
             attach,
             key,
+            wake,
         } => {
             cmd::sessions::send(
                 server,
@@ -634,6 +641,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 &message.join(" "),
                 &attach,
                 key.as_deref(),
+                wake,
                 json,
             )
             .await

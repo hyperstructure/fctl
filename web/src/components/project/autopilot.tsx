@@ -1204,9 +1204,10 @@ export function MoveButtons({ a }: { a: G.Autopilot }) {
 }
 
 /** Now, every `every` milliseconds, for what says how long ago or until. */
-export function useNow(every: number): number {
+export function useNow(every: number | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!every) return;
     const t = window.setInterval(() => setNow(Date.now()), every);
     return () => window.clearInterval(t);
   }, [every]);

@@ -13,4 +13,14 @@ client_id?: string,
 /**
  * Files to send with it: ids from `POST /api/v1/sessions/{id}/attachments`.
  */
-attachments?: Array<AttachmentId>, };
+attachments?: Array<AttachmentId>, 
+/**
+ * To the session an autopilot works in now, while it is paused:
+ * resume the autopilot with the message, for those who steer it, so
+ * that its agent takes it up as the autopilot (its `fctl` reaches the
+ * API again: it plans, starts and steers sessions) rather than alone.
+ * The message goes first, and fctl then wakes the autopilot in that
+ * session with what is new. One that is on already takes the message
+ * as it is. Control planes from before it ignore it.
+ */
+wake_autopilot?: boolean, };

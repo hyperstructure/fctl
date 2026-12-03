@@ -830,12 +830,15 @@ impl Api {
             .await
     }
 
+    /// Sends a message to a session; with `wake_autopilot`, to the session
+    /// a paused autopilot works in, resumes the autopilot to take it up.
     pub async fn send_message(
         &self,
         session: &str,
         text: &str,
         client_id: Option<String>,
         attachments: Vec<AttachmentId>,
+        wake_autopilot: bool,
     ) -> Result<SendMessageResponse> {
         self.post(
             &format!("/sessions/{}/messages", enc(session)),
@@ -843,6 +846,7 @@ impl Api {
                 text: text.to_owned(),
                 client_id,
                 attachments,
+                wake_autopilot: wake_autopilot.then_some(true),
             },
         )
         .await

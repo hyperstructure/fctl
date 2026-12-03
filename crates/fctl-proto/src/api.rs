@@ -3902,6 +3902,14 @@ pub struct SendMessageRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AttachmentId>>", optional))]
     pub attachments: Vec<AttachmentId>,
+    /// To the session an autopilot works in now, while it is paused:
+    /// resume the autopilot with the message, for those who steer it, so
+    /// that its agent takes it up as the autopilot (its `fctl` reaches the
+    /// API again: it plans, starts and steers sessions) rather than alone.
+    /// The message goes first, and fctl then wakes the autopilot in that
+    /// session with what is new. One that is on already takes the message
+    /// as it is. Control planes from before it ignore it.
+    pub wake_autopilot: Option<bool>,
 }
 
 #[skip_serializing_none]
@@ -3915,6 +3923,17 @@ pub struct SendMessageResponse {
     /// sends it once one of them makes room. Absent for one that went.
     #[serde(default)]
     pub held: Option<crate::autopilot::HeldMessage>,
+    /// It resumed the paused autopilot whose own session it went to
+    /// (`SendMessageRequest::wake_autopilot`): false when that autopilot
+    /// was on already, and from control planes before it.
+    #[serde(default)]
+    pub woke_autopilot: bool,
+    /// Why the paused autopilot stays paused although
+    /// `SendMessageRequest::wake_autopilot` asked to resume it: the message
+    /// went all the same. Absent when it woke, or someone resumed it, or took
+    /// it off autopilot, meanwhile.
+    #[serde(default)]
+    pub not_woken: Option<String>,
 }
 
 /// A file sent in a session, with a message or as it started.

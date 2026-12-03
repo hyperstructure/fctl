@@ -9,6 +9,7 @@ import type { AutopilotSession } from "./AutopilotSession";
 import type { AutopilotState } from "./AutopilotState";
 import type { AutopilotWakeReason } from "./AutopilotWakeReason";
 import type { HeldMessage } from "./HeldMessage";
+import type { Pauser } from "./Pauser";
 import type { ProjectId } from "./ProjectId";
 import type { UserRef } from "./UserRef";
 
@@ -30,6 +31,12 @@ paused_reason?: string,
  * Who paused or took it off; absent when fctl or the autopilot did.
  */
 paused_by?: UserRef, paused_at?: number, 
+/**
+ * Who paused it: itself, fctl or a person (`paused_by`, absent once
+ * their account is gone). Absent while it isn't paused, for pauses
+ * whose log doesn't say, and from control planes before it.
+ */
+pauser?: Pauser, 
 /**
  * Whose Claude subscription it runs on, and as whom it acts: who put
  * the project on autopilot, or took it over since. Absent once their
