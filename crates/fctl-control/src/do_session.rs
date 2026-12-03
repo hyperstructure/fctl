@@ -1206,8 +1206,11 @@ impl SessionObject {
 
     /// Since when its runner hasn't been heard from, once that is
     /// [`QUIET_MS`] or more, as its viewers see it (`runner_view`): its
-    /// uplink went quiet, or closed.
+    /// uplink went quiet, or closed. Its uplink is marked quiet first, as a
+    /// viewer's ping would: a message from the CLI or the API may come
+    /// while no page is open to have done it.
     fn runner_away_since(&self, now: i64) -> Option<i64> {
+        self.check_quiet(now);
         let view = self.runner_view(None);
         view.last_seen_at
             .filter(|at| !view.connected && now - at >= QUIET_MS)

@@ -929,7 +929,7 @@ fctl autopilot set -p crm --check-in 2h --direction-file direction.md   # how it
 fctl autopilot set -p crm --handoff-at 250k    # a fresh session takes over once its own holds 250K tokens of context (never: only after 12 hours)
 fctl autopilot set -p crm --powers merge,settings,others   # it manages the sessions people start in crm too
 fctl autopilot wake -p crm                     # now, with what's new
-fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works)
+fctl autopilot wake -p crm --fresh             # in a fresh session, which starts from its plan and log (once its turn ends, while it works, unless its runner went away)
 fctl autopilot pause -p crm --reason "Launch week"
 fctl autopilot resume -p crm                   # on your subscription, if it ran on someone else's (unless they keep it)
 fctl send crm#20 --wake "The keys are set"     # resume it with a message to the session it works in

@@ -252,7 +252,8 @@ pub struct Autopilot {
     pub handoff_at: Option<u32>,
     /// Someone asked for a fresh session to take over from its own
     /// (`WakeAutopilotRequest.fresh`), and none has yet: it does as fctl
-    /// next wakes it, once that one's turn ends while it works. Control
+    /// next wakes it, once that one's turn ends while it works, unless its
+    /// runner went away (`AutopilotSession.runner_away_since`). Control
     /// planes before it leave it out.
     #[serde(default)]
     pub fresh_asked: bool,
@@ -364,7 +365,8 @@ pub enum AutopilotWakeReason {
     Moved,
     /// Someone asked for a fresh session of its own to take over from the
     /// one it works in (`fctl autopilot wake --fresh`): the wake starts
-    /// one, once that one's turn ends.
+    /// one, once that one's turn ends, or at once while its runner is
+    /// away.
     Fresh,
     /// The checks of a commit on the base branch that holds a pull request
     /// of its sessions' that merged all ended, passed or not.
@@ -926,7 +928,8 @@ pub struct PauseAutopilotRequest {
 
 /// `POST …/autopilot/wake`: a person wakes it now, with `fresh` in a
 /// fresh session of its own, which takes over from the one it works in
-/// (once that one's turn ends, while it works); the autopilot says when it
+/// (once that one's turn ends, while it works, unless its runner went
+/// away); the autopilot says when it
 /// wakes next, unless something wakes it sooner: in `in_minutes` (5 to
 /// 1,440), or at `at`.
 #[skip_serializing_none]
