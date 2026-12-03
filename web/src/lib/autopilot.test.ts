@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type * as G from "@/gen";
-import { clock } from "./format";
 import {
   atWork,
   checkInWords,
@@ -26,6 +25,7 @@ import {
   wakeText,
   wokeLine,
 } from "./autopilot";
+import { clock } from "./format";
 
 const NOW = Date.UTC(2026, 10, 9, 14, 0);
 
