@@ -897,6 +897,7 @@ export function SessionPage() {
                   stall={stall}
                   disk={disk}
                   canManage={isOwner}
+                  canMove={isOwner && !session.review}
                   startedBy={session.created_by}
                   me={me?.user.id}
                   projectSlug={session.project_slug}

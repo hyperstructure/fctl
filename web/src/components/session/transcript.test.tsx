@@ -185,6 +185,18 @@ describe("the transcript", () => {
     expect(title).toMatch(/^Runner now hasn't been heard from since .+\.$/);
     expect(detail).toMatch(/^The agent's work shows up here when it's back/);
   });
+
+  it("offers to move the session off a runner whose work doesn't come through only to those who may", () => {
+    // What MoveOff says under its button, which is mocked here.
+    const offered = "It starts again on another runner from its branch";
+    const owner = render(
+      turns({ items: [tool()], status: "running", stall, canManage: true, canMove: true }),
+    );
+    expect(owner.textContent).toContain(offered);
+    // A review agent's session, which its owner manages but can't move.
+    const review = render(turns({ items: [tool()], status: "running", stall, canManage: true }));
+    expect(review.textContent).not.toContain(offered);
+  });
 });
 
 describe("a subagent", () => {

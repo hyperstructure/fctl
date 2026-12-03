@@ -161,6 +161,7 @@ export const TurnTranscript = memo(function TurnTranscript({
   stall,
   disk,
   canManage,
+  canMove,
   startedBy,
   me,
   projectSlug,
@@ -184,6 +185,11 @@ export const TurnTranscript = memo(function TurnTranscript({
   /** How short of disk the session's runner is. */
   disk?: DiskShort;
   canManage?: boolean;
+  /**
+   * Whether the reader may move the session to another runner while its work doesn't come through:
+   * its owner, unless it is a review agent's session, which takes no move.
+   */
+  canMove?: boolean;
   /** Who started the session, and who is signed in: a Remote Control link is only for its person. */
   startedBy: G.UserRef;
   me?: G.UserId;
@@ -377,7 +383,7 @@ export const TurnTranscript = memo(function TurnTranscript({
             live={live}
             stall={stall}
             disk={disk}
-            moves={canManage ? sessionId : undefined}
+            moves={canMove ? sessionId : undefined}
             textClassName="pl-[34px]"
           />
         </div>,
@@ -415,7 +421,7 @@ export const TurnTranscript = memo(function TurnTranscript({
     // The agent went on after the last turn ended, without a message yet: what streams in.
     rows.push(
       <div key="live">
-        <LiveTurnView live={live} stall={stall} disk={disk} moves={canManage ? sessionId : undefined} />
+        <LiveTurnView live={live} stall={stall} disk={disk} moves={canMove ? sessionId : undefined} />
       </div>,
     );
   }
