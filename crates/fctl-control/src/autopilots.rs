@@ -975,13 +975,36 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
         }
         // One a person just messaged works already (`ap::own_status`).
         let status = row.session_status_now(now);
+        // Where its own session's sandbox is, as the fleet has it, while it
+        // has one or may resume into one: should the fleet not say, it
+        // carries on as before.
+        let sandbox = match (row.session_id.as_deref(), status) {
+            (Some(id), Some(st)) if st != SessionStatus::Failed => {
+                match sandbox_of(env, id).await {
+                    Ok(at) => Some(at),
+                    Err(e) => {
+                        worker::console_error!(
+                            "autopilot {}: where its session's sandbox is: {}",
+                            row.project_id,
+                            e.0.message
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        let view = sandbox.as_ref().map(sandbox_view).unwrap_or_default();
+        // Stranded where its runner went away, it works no more, and the
+        // wake moves it to a fresh session on a runner that can be reached.
+        let stranded = status.is_some_and(|st| ap::stranded(st, view));
         // People asked for a fresh session while its own works: the wake
         // waits for that one's turn to end, which wakes it again at once
         // (`session_moved`; here, should it have ended since it was read),
         // and all it woke for goes to the fresh session. One a message is on
         // its way to waits for the turn as long as the message keeps it at
         // work, and goes on without it then: its status says idle meanwhile.
-        if ap::holds(&reasons, status) {
+        if ap::holds(&reasons, status, view) {
             let again = row.message_on_its_way(now).unwrap_or(now);
             q(
                 db,
@@ -1013,7 +1036,7 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
             );
         }
         let news = News::gather(db, row, now).await?;
-        let working = status.is_some_and(ap::at_work);
+        let working = status.is_some_and(ap::at_work) && !stranded;
         // At work already: a check-in can wait; news reaches it at its next
         // step.
         let only_time = reasons
@@ -1043,29 +1066,13 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
             }
             _ => Some(ap::Fresh::Failed),
         };
-        // Between its turns, where its sandbox is counts too: off a runner
-        // that drains, and rather than resume without its conversation on
-        // another runner, it moves to a fresh session (`ap::moves`). Should
-        // the fleet not say, it carries on as before.
-        let mut sandbox = None;
-        let fresh = match (fresh, row.session_id.as_deref(), status) {
-            (None, Some(id), Some(st)) if ap::between_turns(st) => match sandbox_of(env, id).await
-            {
-                Ok(at) => {
-                    let moved = ap::moves(st, sandbox_view(&at));
-                    sandbox = Some(at);
-                    moved
-                }
-                Err(e) => {
-                    worker::console_error!(
-                        "autopilot {}: where its session's sandbox is: {}",
-                        row.project_id,
-                        e.0.message
-                    );
-                    None
-                }
-            },
-            (f, ..) => f,
+        // Where its sandbox is counts too: off a runner that went away, or
+        // between its turns off one that drains, and rather than resume
+        // without its conversation on another runner, it moves to a fresh
+        // session (`ap::moves`).
+        let fresh = match (fresh, status) {
+            (None, Some(st)) if sandbox.is_some() => ap::moves(st, view),
+            (f, _) => f,
         };
         let carries_on = fresh.is_none();
         // Near where it hands off, it hears so, to write down what its next
@@ -1159,10 +1166,7 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
         .await?;
         let mut line = woke_line(&reasons, &wake);
         if let Some(why) = fresh.filter(|_| row.session_id.is_some())
-            && let Some(said) = ap::fresh_why(
-                why,
-                sandbox.as_ref().map(sandbox_view).unwrap_or_default(),
-            )
+            && let Some(said) = ap::fresh_why(why, view)
         {
             line.push_str(&format!(", in a fresh session: {said}"));
         }
@@ -1396,6 +1400,8 @@ fn retrying(db: &D1Database, project_id: &str, at: i64) -> AppResult<Query> {
 
 /// What [`woke_line`] says of [`AutopilotWakeReason::Fresh`], alone.
 const FRESH_ASKED: &str = "someone asked for a fresh session";
+/// What [`woke_line`] says of [`AutopilotWakeReason::Away`].
+const AWAY: &str = "its session's runner went away";
 
 /// What a wake says in the log: "Woke for its check-in", "Woke: Ada's
 /// note, shop#41".
@@ -1439,13 +1445,19 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
                 [] => "people's sessions".into(),
                 many => format!("{} of people's sessions", many.len()),
             },
+            AutopilotWakeReason::Away => AWAY.into(),
             AutopilotWakeReason::Other => continue,
         });
     }
     match parts.as_slice() {
         [] => "Woke".into(),
         // "Woke as it was put on", alone; "being put on" among others.
-        [one] if one.starts_with("it was ") || one == "someone woke it" || one == FRESH_ASKED => {
+        [one]
+            if one.starts_with("it was ")
+                || one == "someone woke it"
+                || one == FRESH_ASKED
+                || one == AWAY =>
+        {
             format!("Woke as {one}")
         }
         [one] => format!("Woke for {one}"),
@@ -1457,6 +1469,7 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
                     Some(was) => format!("being {was}"),
                     None if p == "someone woke it" => "someone waking it".to_owned(),
                     None if p == FRESH_ASKED => "someone asking for a fresh session".to_owned(),
+                    None if p == AWAY => "its session's runner going away".to_owned(),
                     None => p.clone(),
                 })
                 .collect::<Vec<_>>()
@@ -1648,6 +1661,7 @@ fn sandbox_view(at: &crate::internal::SandboxAt) -> ap::Sandbox<'_> {
         online: at.runner.as_ref().is_some_and(|r| r.online),
         draining: at.runner.as_ref().is_some_and(|r| r.draining),
         elsewhere: at.elsewhere,
+        away: at.runner.as_ref().is_some_and(|r| r.away),
     }
 }
 
@@ -2585,6 +2599,28 @@ pub async fn session_moved(
             }
         }
         AutopilotRole::Other => {}
+    }
+    Ok(())
+}
+
+/// Its own session `session_id` was cut off: fctl stopped it as its runner
+/// stayed away (`do_fleet`'s `expire_offline_runners`), in the middle of
+/// its turn or before it took up a message. Nothing else may wake it
+/// before its check-in, so it wakes now, and carries on in a fresh
+/// session on a runner that can be reached (`ap::moves`).
+pub async fn own_cut_off(env: &Env, autopilot: &str, session_id: &str, now: i64) -> AppResult<()> {
+    let db = env.d1("DB")?;
+    let woke = nudging(
+        &db,
+        autopilot,
+        AutopilotWakeReason::Away,
+        now,
+        Some(("session_id = ?4", vec![s(session_id)])),
+    )?
+    .run()
+    .await?;
+    if woke > 0 {
+        ring(env).await;
     }
     Ok(())
 }
@@ -4422,7 +4458,8 @@ mod tests {
         );
         assert!(ap::holds(
             &[AutopilotWakeReason::Fresh],
-            r.session_status_now(NOW)
+            r.session_status_now(NOW),
+            ap::Sandbox::default()
         ));
         Ok(())
     }

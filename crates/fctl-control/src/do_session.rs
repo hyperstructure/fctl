@@ -2378,7 +2378,55 @@ impl SessionObject {
         }
         self.notify_fleet(&s);
         self.notify_followers(&s, before, now);
+        if b.runner_gone && status_changed && s.status == SessionStatus::Stopped {
+            self.runner_went(&s, before, now).await;
+        }
         Ok(serde_json::json!({ "ok": true }))
+    }
+
+    /// The fleet stopped the session as its runner went away
+    /// (`ControlState::runner_gone`), from `before`: what waited for its
+    /// agent goes on elsewhere. An autopilot's own session cut off in the
+    /// middle of its turn, or before it took up a message, wakes its
+    /// autopilot, which carries on in a fresh session; another one resumes
+    /// on another runner for the messages that wait.
+    async fn runner_went(&self, s: &Session, before: SessionStatus, now: i64) {
+        let waiting = self.messages_waiting();
+        match &s.autopilot {
+            Some(a) if a.role == fctl_proto::autopilot::AutopilotRole::Pilot => {
+                let cut_off = matches!(
+                    before,
+                    SessionStatus::Provisioning
+                        | SessionStatus::Preparing
+                        | SessionStatus::Running
+                        | SessionStatus::Paused
+                );
+                if !(cut_off || waiting) {
+                    return;
+                }
+                let env = self.env.clone();
+                let autopilot = a.project_id.as_str().to_owned();
+                let id = s.id.0.clone();
+                self.state.wait_until(async move {
+                    if let Err(e) = crate::autopilots::own_cut_off(&env, &autopilot, &id, now).await
+                    {
+                        worker::console_error!(
+                            "waking autopilot {autopilot} after its runner went: {}",
+                            e.0.message
+                        );
+                    }
+                });
+            }
+            _ if waiting => {
+                if let Err(e) = self.wake(now).await {
+                    worker::console_error!(
+                        "resuming for a waiting message after its runner went: {}",
+                        e.message
+                    );
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Keeps how short of disk the session's runner is, for its pages

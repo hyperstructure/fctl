@@ -102,6 +102,12 @@ pub struct ControlState {
     /// autopilot's wakes take its sessions that changed for news.
     #[serde(default)]
     pub keep_updated_at: bool,
+    /// FleetObject stopped the session as its runner went away (offline
+    /// for ten minutes, removed or uninstalled), not because anyone asked:
+    /// a message that waits for its agent resumes it on another runner,
+    /// and an autopilot's own one cut off wakes its autopilot.
+    #[serde(default)]
+    pub runner_gone: bool,
 }
 
 /// The question a session's agent asks people now (`/ask`, from `fctl ask`
@@ -343,7 +349,7 @@ pub struct SandboxAt {
     /// sandbox without its conversation: its runner can't take it back
     /// (offline, its driver not ready, or it no longer runs the session)
     /// and another runner online would run it. Unasked while its runner
-    /// drains.
+    /// drains, unless it went away too.
     #[serde(default)]
     pub elsewhere: bool,
 }
@@ -354,6 +360,10 @@ pub struct SandboxRunner {
     pub id: String,
     pub name: String,
     pub online: bool,
+    /// It is offline, and was last heard from a minute ago or more: no
+    /// host that restarts, but one that went away, or silent.
+    #[serde(default)]
+    pub away: bool,
     pub draining: bool,
 }
 

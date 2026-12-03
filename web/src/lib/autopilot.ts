@@ -361,6 +361,8 @@ export function wakeWords(
       return `Its last session failed: it tries again ${when}.`;
     case "fresh":
       return `A fresh session takes over ${when}.`;
+    case "away":
+      return `Its session's runner went away: it wakes ${when} to carry on.`;
     default:
       return `It wakes ${when} for what's new.`;
   }
@@ -374,6 +376,7 @@ export function wokeLine(w: G.AutopilotWake): string {
   if (!more && only === "woken") return "Woke as someone woke it";
   if (!more && only === "moved") return "Woke as it was moved to another Claude subscription";
   if (!more && only === "fresh") return "Woke as someone asked for a fresh session";
+  if (!more && only === "away") return "Woke as its session's runner went away";
   return `Woke for ${wakeText(w)}`;
 }
 
@@ -438,6 +441,9 @@ export function wakeText(w: G.AutopilotWake): string {
         );
         break;
       }
+      case "away":
+        parts.push("its session's runner going away");
+        break;
       case "others": {
         const others = w.others ?? [];
         parts.push(

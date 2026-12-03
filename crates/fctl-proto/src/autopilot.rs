@@ -363,6 +363,10 @@ pub enum AutopilotWakeReason {
     /// ([`AutopilotPower::Others`]) finished a turn, asks something or
     /// failed.
     Others,
+    /// Its own session's runner went away in the middle of its turn, or
+    /// before it took up a message, and fctl stopped that session: it
+    /// carries on in a fresh one, on a runner that can be reached.
+    Away,
     /// A reason a newer control plane gives.
     #[serde(other)]
     Other,
@@ -384,6 +388,7 @@ impl AutopilotWakeReason {
             Self::Fresh => "fresh",
             Self::MergeChecks => "merge_checks",
             Self::Others => "others",
+            Self::Away => "away",
             Self::Other => "other",
         }
     }
@@ -403,6 +408,7 @@ impl AutopilotWakeReason {
             Self::Fresh,
             Self::MergeChecks,
             Self::Others,
+            Self::Away,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)

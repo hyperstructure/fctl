@@ -58,6 +58,14 @@ struct Credentials {
 const MAX_ATTEMPTS: i64 = 5;
 /// A runner that stays away this long loses its sessions.
 const RUNNER_GRACE_MS: i64 = 10 * 60 * 1000;
+/// A runner whose control connection carried nothing for this long, four
+/// of its heartbeats, is offline, whatever its socket says: a laptop gone
+/// to sleep, or a network that dropped without closing the connection,
+/// can leave the socket open for a long time.
+const SILENT_MS: i64 = 60_000;
+/// The close code of a runner's connection FleetObject gave up on for its
+/// silence: its host connects again once it can.
+const CLOSE_SILENT: u16 = 4008;
 /// How long a resumed session waits for the runner that has its sandbox,
 /// while that runner is busy, before it starts on another one in a new
 /// sandbox (without its conversation).
@@ -140,6 +148,11 @@ struct RunnerSocket {
     /// connections an older Worker accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token_hash: Option<String>,
+    /// FleetObject closed it, as nothing came through it for a while
+    /// ([`SILENT_MS`]): what still comes through it as it closes changes
+    /// nothing, and its host says hello again on a new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    silent: bool,
 }
 
 #[derive(Deserialize)]
@@ -234,9 +247,20 @@ struct LiveRow {
 }
 
 impl LiveRow {
-    /// Whether FleetObject has its control connection now.
+    /// Whether FleetObject has its control connection now, and heard from
+    /// it lately: one that went silent is offline ([`SILENT_MS`]).
     fn online(&self, fleet: &FleetObject) -> bool {
-        self.connected > 0.0 && fleet.runner_socket(&self.id).is_some()
+        self.connected > 0.0 && !self.silent(now_ms()) && fleet.runner_socket(&self.id).is_some()
+    }
+
+    /// Nothing came from it for [`SILENT_MS`] as of `now`.
+    fn silent(&self, now: i64) -> bool {
+        self.last_seen.is_some_and(|t| now - t as i64 >= SILENT_MS)
+    }
+
+    /// How long before `now` it was last heard from.
+    fn heard_ago(&self, now: i64) -> i64 {
+        now - self.last_seen.map_or(now, |t| t as i64)
     }
 }
 
@@ -789,6 +813,9 @@ impl DurableObject for FleetObject {
                 }
             }
         } else if let Ok(Some(rs)) = ws.deserialize_attachment::<RunnerSocket>() {
+            if rs.silent {
+                return Ok(());
+            }
             match serde_json::from_str::<HostToFleet>(&text) {
                 Ok(msg) => self.on_runner(&ws, &rs, msg).await,
                 Err(e) => worker::console_error!("bad runner message: {e}"),
@@ -815,6 +842,7 @@ impl DurableObject for FleetObject {
 
     async fn alarm(&self) -> Result<Response> {
         let now = now_ms();
+        self.drop_silent(now).await;
         self.remove_gone_runners(now).await;
         self.expire_offline_runners(now).await;
         self.dispatch().await;
@@ -828,7 +856,11 @@ impl DurableObject for FleetObject {
 
 impl FleetObject {
     async fn on_close(&self, ws: &WebSocket) {
-        if let Ok(Some(rs)) = ws.deserialize_attachment::<RunnerSocket>() {
+        // One closed for its silence is offline already, since it was
+        // last heard from (`drop_silent`).
+        if let Ok(Some(rs)) = ws.deserialize_attachment::<RunnerSocket>()
+            && !rs.silent
+        {
             let still = self
                 .state
                 .get_websockets_with_tag(&runner_tag(&rs.id))
@@ -870,6 +902,7 @@ impl FleetObject {
             since: now_ms(),
             pending: ident.pending.clone(),
             token_hash: ident.token_hash.clone(),
+            silent: false,
         })?;
         let _ = self.sql.exec(
             "INSERT INTO runners (id, name, connected, last_seen, remove_after_ms) VALUES (?, ?, 1, ?, ?) \
@@ -937,7 +970,7 @@ impl FleetObject {
     fn live_runners(&self) -> LiveRunners {
         let mut out = LiveRunners::default();
         for r in self.live_rows() {
-            if r.connected > 0.0 && self.runner_socket(&r.id).is_some() {
+            if r.online(self) {
                 out.online.push(r.id.clone());
                 out.free.insert(
                     r.id.clone(),
@@ -1018,9 +1051,8 @@ impl FleetObject {
                 .unwrap_or(0.0)
         };
         count("SELECT COUNT(*) AS n FROM queue") > 0.0
-            || count(
-                "SELECT COUNT(*) AS n FROM assignments a JOIN runners r ON r.id = a.runner_id WHERE r.connected = 0",
-            ) > 0.0
+            // Sessions on runners that are offline, or that may go silent.
+            || count("SELECT COUNT(*) AS n FROM assignments") > 0.0
             // A runner that goes once offline long enough, while it is.
             || self
                 .live_rows()
@@ -1283,6 +1315,8 @@ impl FleetObject {
             "UPDATE runners SET last_seen = ?, connected = 1 WHERE id = ?",
             Some(vec![iv(now), sv(&rs.id)]),
         );
+        // Each runner's heartbeats notice the others that went silent.
+        self.drop_silent(now).await;
         match msg {
             HostToFleet::Hello(hello) => self.on_hello(ws, rs, *hello, now).await,
             HostToFleet::Heartbeat(hb) => {
@@ -1331,6 +1365,10 @@ impl FleetObject {
                     return;
                 }
                 self.stop_idle_if_draining(&rs.id, &hb.sessions).await;
+                // The alarm notices should this runner go silent with them.
+                if !hb.sessions.is_empty() {
+                    self.ensure_alarm().await;
+                }
                 let token_changed = self.note_claude_token(&rs.id, hb.claude_token).await;
                 let drivers_changed = self.note_drivers(&rs.id, hb.drivers).await;
                 let store_changed = self.note_snapshot_store(&rs.id, hb.snapshot_store).await;
@@ -1590,13 +1628,9 @@ impl FleetObject {
             );
             self.close_uplink(&a.session_id, runner_id).await;
             if !self.queued(&a.session_id) {
-                self.session_control(
+                self.runner_gone(
                     &SessionId(a.session_id.clone()),
-                    Some(SessionStatus::Stopped),
-                    Some(format!(
-                        "{reason} A message or a resume starts it on another runner."
-                    )),
-                    true,
+                    format!("{reason} A message or a resume starts it on another runner."),
                 )
                 .await;
             }
@@ -2379,9 +2413,63 @@ impl FleetObject {
         .await;
     }
 
+    /// Takes the runners whose connection is open but carried nothing for
+    /// [`SILENT_MS`] offline, as of when they were last heard from, as if
+    /// it had closed then: their sessions stop once that was ten minutes
+    /// ago, or a minute for those someone stopped (`expire_offline_runners`).
+    /// The connection closes, so that a host that comes back says hello on
+    /// a new one, and what was decided about its sessions meanwhile holds
+    /// (`reconcile`).
+    async fn drop_silent(&self, now: i64) {
+        #[derive(Deserialize)]
+        struct R {
+            id: String,
+            name: String,
+        }
+        let silent: Vec<R> = self
+            .sql
+            .exec(
+                "SELECT id, name FROM runners WHERE connected = 1 AND last_seen <= ?",
+                Some(vec![iv(now - SILENT_MS)]),
+            )
+            .and_then(|c| c.to_array::<R>())
+            .unwrap_or_default();
+        if silent.is_empty() {
+            return;
+        }
+        for r in &silent {
+            for ws in self.state.get_websockets_with_tag(&runner_tag(&r.id)) {
+                if let Ok(Some(mut rs)) = ws.deserialize_attachment::<RunnerSocket>() {
+                    rs.silent = true;
+                    let _ = ws.serialize_attachment(&rs);
+                }
+                let _ = ws.close(
+                    Some(CLOSE_SILENT),
+                    Some("nothing came from the runner for a minute"),
+                );
+            }
+            let _ = self.sql.exec(
+                "UPDATE runners SET connected = 0 WHERE id = ?",
+                Some(vec![sv(&r.id)]),
+            );
+            worker::console_log!("runner {} went silent: it is offline", r.name);
+        }
+        let ids: Vec<&str> = silent.iter().map(|r| r.id.as_str()).collect();
+        self.feed_runners(&ids).await;
+        self.ensure_alarm().await;
+    }
+
+    /// Whether the runner is online now ([`LiveRow::online`]).
+    fn reachable(&self, runner_id: &str) -> bool {
+        self.live_rows()
+            .iter()
+            .any(|r| r.id == runner_id && r.online(self))
+    }
+
     /// Runners offline for longer than the grace period lose their sessions,
     /// which carry on if the runner comes back with them before they run
-    /// anywhere else.
+    /// anywhere else. Those someone stopped stop once it has been offline
+    /// a minute.
     async fn expire_offline_runners(&self, now: i64) {
         let _ = self.sql.exec(
             "DELETE FROM stopped_away WHERE since < ?",
@@ -2403,20 +2491,33 @@ impl FleetObject {
         if !away.is_empty() {
             self.forget_removed(&away).await;
         }
+        #[derive(Deserialize)]
+        struct Assigned {
+            session_id: String,
+            #[serde(default)]
+            stopping: Option<f64>,
+        }
         for r in self.live_rows() {
-            let offline_for = now - r.last_seen.map_or(now, |t| t as i64);
-            if r.connected > 0.0 || offline_for < RUNNER_GRACE_MS {
+            let offline_for = r.heard_ago(now);
+            if r.connected > 0.0 || offline_for < SILENT_MS {
                 continue;
             }
-            let assigned: Vec<AssignRow> = self
+            let assigned: Vec<Assigned> = self
                 .sql
                 .exec(
-                    "SELECT session_id, runner_id, accepted FROM assignments WHERE runner_id = ?",
+                    "SELECT session_id, stopping FROM assignments WHERE runner_id = ?",
                     Some(vec![sv(&r.id)]),
                 )
-                .and_then(|c| c.to_array::<AssignRow>())
+                .and_then(|c| c.to_array::<Assigned>())
                 .unwrap_or_default();
             for a in assigned {
+                // Someone stopped it, or fctl did: it stops once its runner
+                // has been away a minute, rather than wait for one that may
+                // not come back. Its host stops the sandbox if it does.
+                let stopping = a.stopping.is_some_and(|s| s > 0.0);
+                if !stopping && offline_for < RUNNER_GRACE_MS {
+                    continue;
+                }
                 let _ = self.sql.exec(
                     "DELETE FROM assignments WHERE session_id = ?",
                     Some(vec![sv(&a.session_id)]),
@@ -2425,18 +2526,29 @@ impl FleetObject {
                 if self.queued(&a.session_id) {
                     continue;
                 }
+                if stopping {
+                    self.session_control(
+                        &SessionId(a.session_id),
+                        Some(SessionStatus::Stopped),
+                        Some(format!(
+                            "Stopped while runner {} is offline: its host stops the sandbox when it connects again.",
+                            r.name
+                        )),
+                        true,
+                    )
+                    .await;
+                    continue;
+                }
                 let _ = self.sql.exec(
                     "INSERT OR REPLACE INTO stopped_away (session_id, runner_id, since) VALUES (?, ?, ?)",
                     Some(vec![sv(&a.session_id), sv(&r.id), iv(now)]),
                 );
-                self.session_control(
+                self.runner_gone(
                     &SessionId(a.session_id),
-                    Some(SessionStatus::Stopped),
-                    Some(format!(
+                    format!(
                         "Runner {} has been offline for 10 minutes. If it comes back with the agent still running, the session carries on there; a message resumes it on another runner.",
                         r.name
-                    )),
-                    true,
+                    ),
                 )
                 .await;
             }
@@ -2502,7 +2614,8 @@ impl FleetObject {
             )
             .and_then(|c| c.to_array::<AssignRow>())
             .unwrap_or_default();
-        let online = self.runner_socket(runner_id).is_some();
+        self.drop_silent(now_ms()).await;
+        let online = self.reachable(runner_id);
         for a in assigned {
             let session_id = SessionId(a.session_id);
             if online {
@@ -2528,13 +2641,11 @@ impl FleetObject {
                     Some(vec![sv(session_id.as_str())]),
                 );
                 if !self.queued(session_id.as_str()) {
-                    self.session_control(
+                    self.runner_gone(
                         &session_id,
-                        Some(SessionStatus::Stopped),
-                        Some(format!(
+                        format!(
                             "Stopped: {runner_name} was uninstalled. A message resumes the session on another runner."
-                        )),
-                        true,
+                        ),
                     )
                     .await;
                 }
@@ -3014,7 +3125,7 @@ impl FleetObject {
             .unwrap_or_default();
         self.live_rows()
             .into_iter()
-            .filter(|r| r.connected > 0.0 && self.runner_socket(&r.id).is_some())
+            .filter(|r| r.online(self))
             .filter_map(|r| {
                 let hello: HostHello = serde_json::from_str(r.hello.as_deref()?).ok()?;
                 let n = active
@@ -3129,29 +3240,51 @@ impl FleetObject {
         })
     }
 
-    /// Where a session's sandbox is, and whether a resume now would start
-    /// the session on another runner, in a new sandbox without its
+    /// Where a session's sandbox is (on the runner that runs it, or else
+    /// the one that last did), and whether a resume now would start the
+    /// session on another runner, in a new sandbox without its
     /// conversation: its runner can't take it back (offline, its driver
     /// not ready, or it no longer runs the session or gives it its size)
     /// and another runner online, that neither drains nor is low on disk,
     /// would run it, busy or not. An autopilot's wake starts a fresh
     /// session instead (`fctl_domain::autopilot::moves`), as it does,
-    /// without asking that, while the runner drains.
+    /// without asking that, while the runner drains, and when the runner
+    /// that runs it has been away a minute.
     async fn sandbox_at(
         &self,
         session_id: &str,
     ) -> std::result::Result<internal::SandboxAt, ApiError> {
-        let home = self.home_of(session_id);
+        let now = now_ms();
+        self.drop_silent(now).await;
+        #[derive(Deserialize)]
+        struct On {
+            runner_id: String,
+        }
+        let on = self
+            .sql
+            .exec(
+                "SELECT runner_id FROM assignments WHERE session_id = ?",
+                Some(vec![sv(session_id)]),
+            )
+            .and_then(|c| c.to_array::<On>())
+            .ok()
+            .and_then(|r| r.into_iter().next())
+            .map(|o| o.runner_id);
+        let home = on.or_else(|| self.home_of(session_id));
         let runner = home
             .as_deref()
             .and_then(|id| self.live_rows().into_iter().find(|r| r.id == id))
-            .map(|r| internal::SandboxRunner {
-                online: r.online(self),
-                draining: r.draining_since.is_some(),
-                id: r.id,
-                name: r.name,
+            .map(|r| {
+                let online = r.online(self);
+                internal::SandboxRunner {
+                    online,
+                    away: !online && r.heard_ago(now) >= SILENT_MS,
+                    draining: r.draining_since.is_some(),
+                    id: r.id,
+                    name: r.name,
+                }
             });
-        if runner.as_ref().is_some_and(|r| r.draining) {
+        if runner.as_ref().is_some_and(|r| r.draining && !r.away) {
             return Ok(internal::SandboxAt {
                 runner,
                 elsewhere: false,
@@ -3469,6 +3602,8 @@ impl FleetObject {
     }
 
     async fn stop(&self, b: Stop) -> std::result::Result<serde_json::Value, ApiError> {
+        // Its runner gone silent is offline, which stops it now.
+        self.drop_silent(now_ms()).await;
         // Stopped by a person, or deleted: it doesn't carry on when a runner
         // that was away comes back with it.
         let _ = self.sql.exec(
@@ -3493,7 +3628,7 @@ impl FleetObject {
             .and_then(|c| c.to_array::<AssignRow>())
             .unwrap_or_default();
         match assigned.first() {
-            Some(a) if self.runner_socket(&a.runner_id).is_some() => {
+            Some(a) if self.reachable(&a.runner_id) => {
                 let _ = self.sql.exec(
                     "UPDATE assignments SET stopping = 1 WHERE session_id = ?",
                     Some(vec![sv(b.session_id.as_str())]),
@@ -3574,6 +3709,22 @@ impl FleetObject {
                 status,
                 reason,
                 clear_runner,
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    /// Stops a session as its runner went away, saying `reason`
+    /// (`ControlState::runner_gone`).
+    async fn runner_gone(&self, session_id: &SessionId, reason: String) {
+        self.session_control_with(
+            session_id,
+            ControlState {
+                status: Some(SessionStatus::Stopped),
+                reason: Some(reason),
+                clear_runner: true,
+                runner_gone: true,
                 ..Default::default()
             },
         )

@@ -267,6 +267,11 @@ describe("what woke it", () => {
       ),
     ).toBe("Woke for its sessions and people's session #38");
     expect(wakeText(wake({ reasons: ["others"] }))).toBe("people's sessions");
+    // Its own session's runner went away before its turn ended.
+    expect(wokeLine(wake({ reasons: ["away"] }))).toBe("Woke as its session's runner went away");
+    expect(wokeLine(wake({ reasons: ["crew", "away"] }))).toBe(
+      "Woke for its sessions and its session's runner going away",
+    );
   });
 
   it("says a start or a resume alone as its log does", () => {
