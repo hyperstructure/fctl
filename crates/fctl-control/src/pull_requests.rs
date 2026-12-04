@@ -724,7 +724,10 @@ async fn record_unrecorded(
 /// findings their reviews kept since they went to no session
 /// (`crate::reviews::listed`), and looks them up, and the agents that
 /// opened them hear of their conflicts with their base branches
-/// ([`refresh`]). Returns how many times sessions heard.
+/// ([`refresh`]). Findings it couldn't pass on stay with their reviews,
+/// which the session's page then offers to pass on, as the lookup shows
+/// them unsent (`ReviewCheck::unsent`). Returns how many times sessions
+/// heard.
 async fn heal(env: &Env, cfg: &Config, db: &D1Database, now: i64) -> AppResult<usize> {
     let missing = record_unrecorded(db, now - HEAL_WITHIN_MS, HEAL_MAX).await?;
     if missing.is_empty() {
