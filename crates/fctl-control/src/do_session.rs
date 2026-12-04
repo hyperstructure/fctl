@@ -3631,13 +3631,14 @@ impl SessionObject {
 
     /// Records the pull requests the session lists that D1 may not record
     /// as its yet ([`UNRECORDED`]), once their time came: those its tokens
-    /// reach (`crate::pull_requests::track`). Then it passes on the
-    /// findings their reviews kept since they went to no session
-    /// (`crate::reviews::listed`), and looks them up where the instance
-    /// takes the webhook (`crate::pull_requests::refresh`), which shows
-    /// where those findings went. Sets the alarm for the next try first:
-    /// a try can fail, or a deploy cut it short. After a day of tries, the
-    /// hourly job records them (`crate::pull_requests::heal`).
+    /// reach (`crate::pull_requests::track`), and passes on the findings
+    /// their reviews kept since they went to no session
+    /// (`crate::reviews::listed`). A try counts once both are done. Then
+    /// it looks them up where the instance takes the webhook
+    /// (`crate::pull_requests::refresh`), which shows where those findings
+    /// went. Sets the alarm for the next try first: a try can fail, or a
+    /// deploy cut it short. After a day of tries, the hourly job records
+    /// them (`crate::pull_requests::heal`).
     async fn record_pull_requests(&self, now: i64) {
         let Some(mut unrecorded) = self.unrecorded() else {
             return;
@@ -3672,6 +3673,18 @@ impl SessionObject {
                 return;
             }
         };
+        // Their reviews' findings before they count as recorded: once
+        // their rows are in D1, nothing else passes those on. Review
+        // agents' sessions take none.
+        if s.review.is_none()
+            && let Err(e) = crate::reviews::listed(&self.env, &db, &id, &tracked).await
+        {
+            worker::console_error!(
+                "passing on the unsent review findings of the pull requests of {id}: {}",
+                e.0.message
+            );
+            return;
+        }
         // Those it found meanwhile wait for their own try.
         if let Some(mut left) = self.unrecorded() {
             if left.recorded(&tried) {
@@ -3683,17 +3696,11 @@ impl SessionObject {
         if tracked.is_empty() {
             return;
         }
+        // A lookup that fails leaves them to the hourly job, which looks up
+        // first those nobody has.
         let env = self.env.clone();
-        // Review agents' sessions take no findings.
-        let reviewer = s.review.is_some();
         self.state.wait_until(async move {
             let Ok(db) = env.d1("DB") else { return };
-            if !reviewer && let Err(e) = crate::reviews::listed(&env, &db, &id, &tracked).await {
-                worker::console_error!(
-                    "passing on the unsent review findings of the pull requests of {id}: {}",
-                    e.0.message
-                );
-            }
             let cfg = crate::config::Config::from_env(&env);
             if crate::pull_requests::enabled(&cfg)
                 && let Err(e) =

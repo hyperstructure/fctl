@@ -2332,7 +2332,7 @@ session that stopped looks up nothing, so GitHub tells the control plane
    minute later and then as long after as it has tried, up to an hour,
    since a D1 error can fail a try and a deploy cut one short. After a day
    it leaves them to the hourly job, which records those that sessions
-   created in the last two weeks list (`sessions.pull_requests`) but
+   active in the last two weeks list (`sessions.pull_requests`) but
    `pull_request_sessions` doesn't, neither merged nor closed, of sessions
    neither archived nor review agents' (`pull_requests::heal`): that also
    covers a project or a workspace that reaches a repository only after

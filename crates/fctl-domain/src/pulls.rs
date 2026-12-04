@@ -266,8 +266,8 @@ pub const RECORD_AGAIN_FIRST_MS: Millis = 60_000;
 /// The longest wait between its tries.
 pub const RECORD_AGAIN_MAX_MS: Millis = 60 * 60 * 1000;
 /// How long a session tries before it leaves the pull requests it couldn't
-/// record to the hourly job, which records those that sessions of the last
-/// two weeks list (`crate::pull_requests::heal` in fctl-control).
+/// record to the hourly job, which records those that sessions active in
+/// the last two weeks list (`crate::pull_requests::heal` in fctl-control).
 pub const RECORD_GIVE_UP_MS: Millis = 24 * 60 * 60 * 1000;
 
 /// Pull requests a session lists that the control plane may not have

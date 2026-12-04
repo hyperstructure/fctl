@@ -46,9 +46,9 @@ const LOOKUP_TIME_MS: i64 = 5 * 60 * 1000;
 /// stands before the sweep asks again, in case a delivery went missing.
 const SWEEP_AFTER_MS: i64 = 6 * 60 * 60 * 1000;
 /// How far back the hourly job looks for pull requests sessions list that
-/// `pull_request_sessions` doesn't record ([`heal`]): sessions created in
-/// the last two weeks, which a session's own tries leave them to after a
-/// day (`fctl_domain::pulls::RECORD_GIVE_UP_MS`).
+/// `pull_request_sessions` doesn't record ([`heal`]): sessions active in
+/// the last two weeks, whose own tries leave them to it after a day
+/// (`fctl_domain::pulls::RECORD_GIVE_UP_MS`), however old the session.
 const HEAL_WITHIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 /// Most pull requests [`heal`] records in a run: the next takes the rest.
 const HEAL_MAX: i64 = 200;
@@ -650,7 +650,8 @@ struct Unrecorded {
     state: Option<String>,
 }
 
-/// The pull requests that sessions created since `since` list
+/// The pull requests that sessions active since `since` (their
+/// `updated_at`, which every change to them moves) list
 /// (`sessions.pull_requests`) and `pull_request_sessions` doesn't record
 /// as theirs, up to `limit`: those neither merged nor closed, of sessions
 /// neither archived nor review agents', that they may be looked up for
@@ -668,7 +669,7 @@ async fn unrecorded(db: &D1Database, since: i64, limit: i64) -> AppResult<Vec<Un
                (SELECT s.id AS session_id, json_extract(e.value, '$.url') AS url, \
                  json_extract(e.value, '$.number') AS number, json_extract(e.value, '$.state') AS state \
                  FROM sessions s, json_each(s.pull_requests) e \
-                 WHERE s.created_at > ?1 AND s.pull_requests IS NOT NULL AND s.archived = 0 \
+                 WHERE s.updated_at > ?1 AND s.pull_requests IS NOT NULL AND s.archived = 0 \
                  AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.session_id = s.id)) j \
                WHERE j.url LIKE 'https://github.com/%/%/pull/%' AND j.number > 0 \
                AND (j.state IS NULL OR j.state NOT IN ('merged', 'closed'))) l \
@@ -683,7 +684,7 @@ async fn unrecorded(db: &D1Database, since: i64, limit: i64) -> AppResult<Vec<Un
     .await
 }
 
-/// Records the pull requests sessions created since `since` list that
+/// Records the pull requests sessions active since `since` list that
 /// `pull_request_sessions` doesn't ([`unrecorded`]), up to `limit`, and
 /// returns them: the repository, number and session of each.
 async fn record_unrecorded(
@@ -1093,7 +1094,8 @@ mod tests {
     /// Acme's workspace, connected to the acme account, with its web
     /// project, which writes to acme/api too, and sessions that list pull
     /// requests: #1 four (of which D1 records none), #2 one it records
-    /// already, and the others one each that D1 needn't record.
+    /// already, #7, a month old, one it found today, and the others one
+    /// each that D1 needn't record.
     async fn world(db: &D1Database) -> AppResult<()> {
         for sql in [
             "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_ada', 'ada@example.com', 'Ada', 0, 0)",
@@ -1106,12 +1108,15 @@ mod tests {
         ] {
             q(db, sql, &[])?.run().await?;
         }
+        let hour_ago = NOW - HOUR;
+        // Each with when it was created and last changed.
         let sessions = [
             // In another case, as GitHub's names don't care; merged; and
             // in a repository the workspace doesn't reach.
             (
                 "ses_1",
-                NOW - HOUR,
+                hour_ago,
+                hour_ago,
                 0,
                 json!([
                     listed("acme/web", 12, "open"),
@@ -1122,20 +1127,23 @@ mod tests {
             ),
             (
                 "ses_2",
-                NOW - HOUR,
+                hour_ago,
+                hour_ago,
                 0,
                 json!([listed("acme/web", 16, "open")]),
             ),
             // Archived.
             (
                 "ses_3",
-                NOW - HOUR,
+                hour_ago,
+                hour_ago,
                 1,
                 json!([listed("acme/web", 13, "open")]),
             ),
-            // From before the two weeks.
+            // Quiet since before the two weeks.
             (
                 "ses_4",
+                NOW - 20 * 24 * HOUR,
                 NOW - 20 * 24 * HOUR,
                 0,
                 json!([listed("acme/web", 14, "open")]),
@@ -1143,12 +1151,21 @@ mod tests {
             // A review agent's.
             (
                 "ses_5",
-                NOW - HOUR,
+                hour_ago,
+                hour_ago,
                 0,
                 json!([listed("acme/web", 15, "open")]),
             ),
+            // A month old, it found one today.
+            (
+                "ses_7",
+                NOW - 30 * 24 * HOUR,
+                hour_ago,
+                0,
+                json!([listed("acme/web", 17, "open")]),
+            ),
         ];
-        for (i, (id, created, archived, prs)) in sessions.iter().enumerate() {
+        for (i, (id, created, changed, archived, prs)) in sessions.iter().enumerate() {
             q(
                 db,
                 "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, created_at, updated_at, archived, pull_requests) \
@@ -1157,7 +1174,7 @@ mod tests {
                     s(id),
                     n(i as i64 + 1),
                     n(*created),
-                    n(*created),
+                    n(*changed),
                     n(*archived),
                     s(&prs.to_string()),
                 ],
@@ -1167,7 +1184,7 @@ mod tests {
         }
         for sql in [
             "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, created_at, updated_at) \
-             VALUES ('ses_6', 'prj_web', 6, 'Nothing yet', 'x', 'idle', 'usr_ada', 'c6', 1799990000000, 1799990000000)",
+             VALUES ('ses_6', 'prj_web', 60, 'Nothing yet', 'x', 'idle', 'usr_ada', 'c6', 1799990000000, 1799990000000)",
             "INSERT INTO pull_request_sessions (repo, number, session_id, state) VALUES ('acme/web', 16, 'ses_2', 'open')",
             "INSERT INTO reviews (session_id, project_id, repo, repo_key, number, head_sha, url, created_at) \
              VALUES ('ses_5', 'prj_web', 'acme/web', 'acme/web', 15, 'abc', 'https://github.com/acme/web/pull/15', 0)",
@@ -1219,13 +1236,17 @@ mod tests {
         world(&db).await?;
         let since = NOW - HEAL_WITHIN_MS;
         let found = record_unrecorded(&db, since, HEAL_MAX).await?;
-        assert_eq!(named(&found), ["acme/api#7 ses_1", "acme/web#12 ses_1"]);
+        assert_eq!(
+            named(&found),
+            ["acme/api#7 ses_1", "acme/web#12 ses_1", "acme/web#17 ses_7"]
+        );
         assert_eq!(
             rows(&db).await?,
             [
                 row("acme/api", 7, "ses_1", "draft"),
                 row("acme/web", 12, "ses_1", "open"),
                 row("acme/web", 16, "ses_2", "open"),
+                row("acme/web", 17, "ses_7", "open"),
             ]
         );
         // Once recorded, they are no longer missing.
@@ -1242,6 +1263,8 @@ mod tests {
         assert_eq!(named(&first), ["acme/api#7 ses_1"]);
         let next = record_unrecorded(&db, since, 1).await?;
         assert_eq!(named(&next), ["acme/web#12 ses_1"]);
+        let last = record_unrecorded(&db, since, 1).await?;
+        assert_eq!(named(&last), ["acme/web#17 ses_7"]);
         assert!(record_unrecorded(&db, since, 1).await?.is_empty());
         Ok(())
     }
