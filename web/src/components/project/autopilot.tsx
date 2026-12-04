@@ -1696,8 +1696,11 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   // What the reader changes in the answer, its words or files, asks afresh as it goes: the card
   // would send the answer it opened for. Not while one is on its way, whose card shows how it goes;
   // nor as a failed send puts its files back, which the card then sends again.
+  // Changed while one is on its way, the card goes should it fail, rather than send it again.
+  const edited = useRef(false);
   const changed = () => {
-    if (!sending) setChoosing(undefined);
+    if (sending) edited.current = true;
+    else setChoosing(undefined);
   };
   const addFiles = (added: File[], opts?: { pasted?: boolean }) => {
     changed();
@@ -1717,6 +1720,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
       return;
     }
     setSending({ value, wake });
+    edited.current = false;
     let restore: (() => void) | undefined;
     try {
       // Waits for files still uploading.
@@ -1743,6 +1747,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
       );
     } catch (e) {
       restore?.();
+      if (edited.current) setChoosing(undefined);
       failed(e, "Not answered");
     } finally {
       setSending(undefined);
@@ -1920,9 +1925,14 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
   const [choosing, setChoosing] = useState<number>();
   const field = useRef<HTMLInputElement>(null);
   const asks = asksToWake(a);
+  // Changed while it's on its way, the card goes should it fail, rather than save the old one again.
+  const edited = useRef(false);
   const give = useMutation({
     mutationFn: (wake?: boolean) =>
       api.answerAutopilot(a.project_id, ask.id, { secret: value, wake_autopilot: wake || undefined }),
+    onMutate: () => {
+      edited.current = false;
+    },
     onSuccess: (x, wake) => {
       setValue("");
       setChoosing(undefined);
@@ -1930,7 +1940,10 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
       void queryClient.invalidateQueries({ queryKey: keys.secrets(secret.project_id) });
       sayHeard(x, !!wake, `${secret.name} is set`, "it hears it's there, never what it is");
     },
-    onError: (e) => failed(e, "Not set"),
+    onError: (e) => {
+      if (edited.current) setChoosing(undefined);
+      failed(e, "Not set");
+    },
   });
   // Paused, it asks first whether saving it wakes it.
   const save = () => {
@@ -1958,8 +1971,9 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
-            // A changed secret asks afresh as it's saved; not while one is on its way.
-            if (!give.isPending) setChoosing(undefined);
+            // A changed secret asks afresh as it's saved: at once, or should the one on its way fail.
+            if (give.isPending) edited.current = true;
+            else setChoosing(undefined);
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape" && choosing !== undefined) {

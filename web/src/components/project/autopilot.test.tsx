@@ -775,7 +775,7 @@ describe("a project's Autopilot tab", () => {
     expect(toast).toHaveBeenCalledWith("Answered: it hears once it's resumed");
   });
 
-  it("keeps the card while an answer is on its way, and after it failed, to try again", async () => {
+  it("keeps the card while an answer goes, and after it failed unless the answer changed meanwhile", async () => {
     const paused = on({
       state: "paused",
       pauser: "itself",
@@ -806,7 +806,16 @@ describe("a project's Autopilot tab", () => {
     expect(card()).not.toBeNull();
     await act(async () => refuse(new Error("You appear to be offline.")));
     await settle();
-    // Failed, the card stays to try again.
+    // Failed, the card goes, as the answer changed meanwhile: it would send the old one.
+    expect(card()).toBeNull();
+    expect(box.value).toBe("Stripe, please");
+    // Unchanged, a failed answer keeps its card, to try again.
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await act(async () => refuse(new Error("You appear to be offline.")));
+    await settle();
     expect(card()).not.toBeNull();
   });
 
