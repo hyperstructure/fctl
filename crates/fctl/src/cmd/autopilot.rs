@@ -1085,7 +1085,6 @@ fn write_file(to: &std::path::Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether this runs in an autopilot's own session's sandbox.
 /// Whether the autopilot of `p` is paused before an answer that would
 /// wake it (`wake`) goes, to say whether the answer resumed it.
 async fn paused_before(api: &fctl_client::Api, p: &str, wake: bool) -> Result<bool> {
@@ -1133,6 +1132,7 @@ fn say_heard(a: &Autopilot, done: &str, and: &str, wake: bool, was: bool) {
     }
 }
 
+/// Whether this runs in an autopilot's own session's sandbox.
 fn in_its_sandbox() -> bool {
     std::env::var(AUTOPILOT_ENV).is_ok_and(|p| !p.is_empty())
 }
