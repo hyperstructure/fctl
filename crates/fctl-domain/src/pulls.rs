@@ -19,7 +19,7 @@
 use fctl_proto::Millis;
 use fctl_proto::event::GitState;
 use fctl_proto::session::{PullRequestChecks, PullRequestRef, RepoRef, Session};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Most pull requests a session lists: the first its agent found.
 pub const MAX_PULL_REQUESTS: usize = 20;
@@ -257,6 +257,67 @@ pub fn state_of(merged: bool, closed: bool, queued: bool, draft: bool) -> &'stat
         "draft"
     } else {
         "open"
+    }
+}
+
+/// The shortest wait before a session tries again to record the pull
+/// requests it lists ([`Unrecorded`]).
+pub const RECORD_AGAIN_FIRST_MS: Millis = 60_000;
+/// The longest wait between its tries.
+pub const RECORD_AGAIN_MAX_MS: Millis = 60 * 60 * 1000;
+/// How long a session tries before it leaves the pull requests it couldn't
+/// record to the hourly job, which records those that sessions active in
+/// the last two weeks list (`crate::pull_requests::heal` in fctl-control).
+pub const RECORD_GIVE_UP_MS: Millis = 24 * 60 * 60 * 1000;
+
+/// Pull requests a session lists that the control plane may not have
+/// recorded as the session's yet (`pull_request_sessions` in D1), which
+/// GitHub's webhooks, review agents' findings and follow-ups find sessions
+/// by: a session that lists one D1 doesn't record hears nothing of it. The
+/// session keeps them until a try to record them finishes, and tries again
+/// until then, since a try can fail (a D1 error) or be cut short (a deploy
+/// resets the session's object).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unrecorded {
+    /// Their URLs, as the session lists them.
+    pub urls: Vec<String>,
+    /// When the session started trying to record those it still keeps.
+    pub since: Millis,
+    /// When it tries next.
+    pub due: Millis,
+}
+
+impl Unrecorded {
+    /// Adds pull requests the session lists from now on, `now`: it tries
+    /// to record them, with any it kept, at once.
+    pub fn add(&mut self, urls: impl IntoIterator<Item = String>, now: Millis) {
+        if self.urls.is_empty() {
+            self.since = now;
+        }
+        for url in urls {
+            if !self.urls.iter().any(|u| same(u, &url)) {
+                self.urls.push(url);
+            }
+        }
+        self.due = now;
+    }
+
+    /// Notes a try at `now`, before it starts: should it fail or not
+    /// finish, the next comes as long after it as the session has tried,
+    /// from [`RECORD_AGAIN_FIRST_MS`] to [`RECORD_AGAIN_MAX_MS`]. Returns
+    /// whether there is a next: none once it has tried for
+    /// [`RECORD_GIVE_UP_MS`].
+    pub fn trying(&mut self, now: Millis) -> bool {
+        let tried = now.saturating_sub(self.since).max(0);
+        self.due = now + tried.clamp(RECORD_AGAIN_FIRST_MS, RECORD_AGAIN_MAX_MS);
+        tried < RECORD_GIVE_UP_MS
+    }
+
+    /// Takes out those a try recorded, `urls`: those added since wait for
+    /// the next. Returns whether none are left.
+    pub fn recorded(&mut self, urls: &[String]) -> bool {
+        self.urls.retain(|u| !urls.iter().any(|r| same(r, u)));
+        self.urls.is_empty()
     }
 }
 
@@ -1172,5 +1233,45 @@ mod tests {
         assert!(json.get("question").is_none());
         let json = serde_json::to_value(&asks.sessions[0]).unwrap_or_default();
         assert!(json.get("archived").is_none());
+    }
+
+    #[test]
+    fn a_session_tries_to_record_its_pull_requests_until_one_try_finishes() {
+        let a = "https://github.com/acme/web/pull/12".to_owned();
+        let b = "https://github.com/acme/api/pull/7".to_owned();
+        let mut u = Unrecorded::default();
+        u.add([a.clone()], 1_000);
+        assert_eq!((u.since, u.due), (1_000, 1_000));
+        // A try that doesn't finish leaves the next a minute on.
+        assert!(u.trying(1_000));
+        assert_eq!(u.due, 61_000);
+        // Then as long after as it has tried, up to an hour.
+        assert!(u.trying(61_000));
+        assert_eq!(u.due, 121_000);
+        assert!(u.trying(4 * 3_600_000));
+        assert_eq!(u.due, 5 * 3_600_000);
+        // One it finds meanwhile goes in the next try, at once; the same
+        // one again, in another case, isn't added twice.
+        u.add([b.clone(), a.to_uppercase()], 4 * 3_600_000 + 5);
+        assert_eq!(u.urls, vec![a.clone(), b.clone()]);
+        assert_eq!((u.since, u.due), (1_000, 4 * 3_600_000 + 5));
+        // A try took the first: the second waits for the next.
+        assert!(!u.recorded(std::slice::from_ref(&a)));
+        assert_eq!(u.urls, vec![b.clone()]);
+        assert!(u.recorded(&[b.to_uppercase()]));
+        // Added once none are left, it starts again.
+        u.add([a], 9 * 3_600_000);
+        assert_eq!(u.since, 9 * 3_600_000);
+    }
+
+    #[test]
+    fn a_session_leaves_them_to_the_hourly_job_after_a_day() {
+        let mut u = Unrecorded::default();
+        u.add(["https://github.com/acme/web/pull/12".to_owned()], 0);
+        assert!(u.trying(RECORD_GIVE_UP_MS - 1));
+        assert!(!u.trying(RECORD_GIVE_UP_MS));
+        // What the session keeps reads as it wrote it.
+        let json = serde_json::to_string(&u).unwrap_or_default();
+        assert_eq!(serde_json::from_str::<Unrecorded>(&json).ok(), Some(u));
     }
 }

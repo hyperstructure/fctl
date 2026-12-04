@@ -2578,7 +2578,9 @@ async fn audit(
 /// pull request still owes them, as when the review posted ([`send`]). A
 /// session whose turn was cut short before its agent reported the pull
 /// request it opened gets them once it does. Returns how many reviews'
-/// findings went to a session.
+/// findings went to a session, or, once it has tried them all, the first
+/// error of one it couldn't send: the caller tries again later, and those
+/// that went meanwhile don't go twice ([`claim`]).
 pub async fn listed(
     env: &Env,
     db: &D1Database,
@@ -2595,6 +2597,7 @@ pub async fn listed(
         return Ok(0);
     };
     let mut sent = 0;
+    let mut failed = None;
     for (repo, number) in prs {
         let key = crate::pull_requests::key(repo);
         let Some(state) = listing(db, &key, *number, session_id).await? else {
@@ -2616,14 +2619,20 @@ pub async fn listed(
                 sent += 1;
             }
             Ok(Sent::Held | Sent::Nowhere) => {}
-            Err(e) => worker::console_error!(
-                "passing review {}'s unsent findings on: {}",
-                row.session_id,
-                e.0.message
-            ),
+            Err(e) => {
+                worker::console_error!(
+                    "passing review {}'s unsent findings on: {}",
+                    row.session_id,
+                    e.0.message
+                );
+                failed.get_or_insert(e);
+            }
         }
     }
-    Ok(sent)
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(sent),
+    }
 }
 
 /// Whether session `session_id` lists pull request `number` of repository
