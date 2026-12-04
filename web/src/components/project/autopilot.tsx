@@ -1693,6 +1693,13 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const about = ask.about;
   const to = about ?? (ask.about_gone ? undefined : ask.session);
   const files = useAttachments(to ? { session: to.id } : undefined);
+  // Files added or removed change the answer too: it asks afresh, unless they went with it.
+  const drafts = files.drafts.length;
+  const sendingNow = !!sending;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: drafts is what closes it.
+  useEffect(() => {
+    if (!sendingNow) setChoosing(undefined);
+  }, [drafts]);
   const drop = useCardDrop(files.add, !!to);
   const send = async (value: string, wake?: boolean) => {
     const answer = value.trim();
@@ -1771,7 +1778,11 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         <Textarea
           ref={box}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            // A changed answer asks afresh as it goes: the card would send the one it opened for.
+            setChoosing(undefined);
+          }}
           minRows={1}
           maxRows={8}
           aria-label="Your answer"
@@ -1939,7 +1950,11 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
         <SecretInput
           ref={field}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            // A changed secret asks afresh as it's saved.
+            setChoosing(undefined);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape" && choosing !== undefined) {
               e.preventDefault();
@@ -1967,8 +1982,8 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
           reply="secret"
           nudge={choosing}
           sending={give.isPending ? (give.variables ? "wake" : "not") : undefined}
-          onWake={() => give.mutate(true)}
-          onNot={() => give.mutate(false)}
+          onWake={() => value && give.mutate(true)}
+          onNot={() => value && give.mutate(false)}
           onClose={() => {
             setChoosing(undefined);
             field.current?.focus();

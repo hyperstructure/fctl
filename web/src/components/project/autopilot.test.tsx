@@ -762,6 +762,12 @@ describe("a project's Autopilot tab", () => {
     if (focused) await key({ key: "Escape" }, focused);
     expect(card()).toBeNull();
     expect(box.value).toBe("Stripe");
+    // An answer changed while the card shows asks afresh, rather than send the one it opened for.
+    await key({ key: "Enter", metaKey: true }, box);
+    expect(card()).not.toBeNull();
+    type("Adyen");
+    expect(card()).toBeNull();
+    type("Stripe");
     await key({ key: "Enter", metaKey: true }, box);
     await click("Answer without waking itIt stays paused, and hears your answer once someone resumes it.");
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe" });
@@ -847,6 +853,17 @@ describe("a project's Autopilot tab", () => {
     expect(page.querySelector("[role=alertdialog]")?.textContent).toContain(
       "The secret is saved either way.",
     );
+    // Cleared while the card shows, the card goes, and nothing empty is sent.
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(page.querySelector("[role=alertdialog]")).toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "sk_test_1");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save secret");
     await click(
       "Save without waking itThe secret is saved, and it stays paused: it hears that it's set once someone resumes it.",
     );
