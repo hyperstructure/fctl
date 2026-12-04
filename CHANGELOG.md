@@ -2,6 +2,16 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.3 (2026-12-04)
+
+### Features
+
+- **autopilot:** Answers to a paused autopilot can wake it ([#682](https://github.com/hyperstructure/fctl/pull/682))
+
+### Fixes
+
+- **control:** Keep recording a session's pull requests until D1 has them ([#681](https://github.com/hyperstructure/fctl/pull/681))
+
 ## 0.40.2 (2026-12-03)
 
 ### Features
