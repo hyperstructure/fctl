@@ -45,6 +45,13 @@ const LOOKUP_TIME_MS: i64 = 5 * 60 * 1000;
 /// How long what GitHub said of a pull request that isn't merged or closed
 /// stands before the sweep asks again, in case a delivery went missing.
 const SWEEP_AFTER_MS: i64 = 6 * 60 * 60 * 1000;
+/// How far back the hourly job looks for pull requests sessions list that
+/// `pull_request_sessions` doesn't record ([`heal`]): sessions created in
+/// the last two weeks, which a session's own tries leave them to after a
+/// day (`fctl_domain::pulls::RECORD_GIVE_UP_MS`).
+const HEAL_WITHIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+/// Most pull requests [`heal`] records in a run: the next takes the rest.
+const HEAL_MAX: i64 = 200;
 /// The points of an installation's GraphQL rate limit (5,000 an hour or
 /// more) that lookups of many pull requests leave to its sessions' agents:
 /// they stop for an account whose installation has fewer left, and the
@@ -598,12 +605,21 @@ struct Stale {
 
 /// Looks up the pull requests sessions list that aren't merged or closed
 /// and that nobody looked up for a while: those of sessions from before the
-/// webhook, and those whose delivery went missing. From the hourly job.
+/// webhook, and those whose delivery went missing. First it records those
+/// that sessions list but `pull_request_sessions` doesn't ([`heal`]). From
+/// the hourly job.
 pub async fn sweep(env: &Env, db: &D1Database, now: i64) -> AppResult<usize> {
     let cfg = Config::from_env(env);
     if !enabled(&cfg) {
         return Ok(0);
     }
+    let healed = match heal(env, &cfg, db, now).await {
+        Ok(told) => told,
+        Err(e) => {
+            worker::console_error!("recording the pull requests sessions list: {}", e.0.message);
+            0
+        }
+    };
     let stale: Vec<Stale> = q(
         db,
         &format!(
@@ -620,7 +636,131 @@ pub async fn sweep(env: &Env, db: &D1Database, now: i64) -> AppResult<usize> {
         .iter()
         .filter_map(|p| Some((RepoRef::parse(&p.repo)?, u64::try_from(p.number).ok()?)))
         .collect();
-    refresh(env, &cfg, db, &prs, now, false).await
+    Ok(healed + refresh(env, &cfg, db, &prs, now, false).await?)
+}
+
+/// A pull request a session lists that `pull_request_sessions` doesn't
+/// record as the session's ([`unrecorded`]).
+#[derive(Deserialize)]
+struct Unrecorded {
+    repo: String,
+    #[serde(deserialize_with = "int")]
+    number: i64,
+    session_id: String,
+    state: Option<String>,
+}
+
+/// The pull requests that sessions created since `since` list
+/// (`sessions.pull_requests`) and `pull_request_sessions` doesn't record
+/// as theirs, up to `limit`: those neither merged nor closed, of sessions
+/// neither archived nor review agents', that they may be looked up for
+/// ([`in_reach`]). A session records those it lists as it finds them
+/// (SessionObject's `record_pull_requests`), but a try can fail, a deploy
+/// can cut it short, and a project or workspace can reach a repository
+/// only later.
+async fn unrecorded(db: &D1Database, since: i64, limit: i64) -> AppResult<Vec<Unrecorded>> {
+    q(
+        db,
+        &format!(
+            "SELECT l.repo AS repo, l.number AS number, l.session_id AS session_id, l.state AS state FROM \
+             (SELECT lower(substr(j.url, 20, instr(j.url, '/pull/') - 20)) AS repo, j.number AS number, \
+               j.state AS state, j.session_id AS session_id FROM \
+               (SELECT s.id AS session_id, json_extract(e.value, '$.url') AS url, \
+                 json_extract(e.value, '$.number') AS number, json_extract(e.value, '$.state') AS state \
+                 FROM sessions s, json_each(s.pull_requests) e \
+                 WHERE s.created_at > ?1 AND s.pull_requests IS NOT NULL AND s.archived = 0 \
+                 AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.session_id = s.id)) j \
+               WHERE j.url LIKE 'https://github.com/%/%/pull/%' AND j.number > 0 \
+               AND (j.state IS NULL OR j.state NOT IN ('merged', 'closed'))) l \
+             WHERE NOT EXISTS (SELECT 1 FROM pull_request_sessions t \
+               WHERE t.repo = l.repo AND t.number = l.number AND t.session_id = l.session_id) \
+             AND {} ORDER BY l.session_id, l.repo, l.number LIMIT ?2",
+            in_reach(None)
+        ),
+        &[n(since), n(limit)],
+    )?
+    .all()
+    .await
+}
+
+/// Records the pull requests sessions created since `since` list that
+/// `pull_request_sessions` doesn't ([`unrecorded`]), up to `limit`, and
+/// returns them: the repository, number and session of each.
+async fn record_unrecorded(
+    db: &D1Database,
+    since: i64,
+    limit: i64,
+) -> AppResult<Vec<(RepoRef, u64, Unrecorded)>> {
+    let missing: Vec<(RepoRef, u64, Unrecorded)> = unrecorded(db, since, limit)
+        .await?
+        .into_iter()
+        .filter_map(|m| Some((RepoRef::parse(&m.repo)?, u64::try_from(m.number).ok()?, m)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(missing);
+    }
+    let statements = missing
+        .iter()
+        .map(|(repo, number, m)| {
+            q(
+                db,
+                "INSERT OR IGNORE INTO pull_request_sessions (repo, number, session_id, state) VALUES (?, ?, ?, ?)",
+                &[
+                    s(&key(repo)),
+                    n(*number as i64),
+                    s(&m.session_id),
+                    os(m.state.as_deref()),
+                ],
+            )
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+    crate::db::batch(db, statements).await?;
+    Ok(missing)
+}
+
+/// Records the pull requests sessions list that `pull_request_sessions`
+/// doesn't ([`unrecorded`]), as their sessions would have: passes on the
+/// findings their reviews kept since they went to no session
+/// (`crate::reviews::listed`), and looks them up, and the agents that
+/// opened them hear of their conflicts with their base branches
+/// ([`refresh`]). Returns how many times sessions heard.
+async fn heal(env: &Env, cfg: &Config, db: &D1Database, now: i64) -> AppResult<usize> {
+    let missing = record_unrecorded(db, now - HEAL_WITHIN_MS, HEAL_MAX).await?;
+    if missing.is_empty() {
+        return Ok(0);
+    }
+    let mut sessions: BTreeMap<&str, Vec<(RepoRef, u64)>> = BTreeMap::new();
+    for (repo, number, m) in &missing {
+        sessions
+            .entry(m.session_id.as_str())
+            .or_default()
+            .push((repo.clone(), *number));
+    }
+    worker::console_log!(
+        "recorded {} pull requests that {} sessions list: {}",
+        missing.len(),
+        sessions.len(),
+        missing
+            .iter()
+            .map(|(repo, number, m)| format!("{}#{number} ({})", repo.full_name(), m.session_id))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    for (id, prs) in &sessions {
+        if let Err(e) = crate::reviews::listed(env, db, id, prs).await {
+            worker::console_error!(
+                "passing on the unsent review findings of the pull requests of {id}: {}",
+                e.0.message
+            );
+        }
+    }
+    let mut prs: Vec<(RepoRef, u64)> = Vec::new();
+    for (repo, number, _) in &missing {
+        if !prs.iter().any(|(r, x)| x == number && key(r) == key(repo)) {
+            prs.push((repo.clone(), *number));
+        }
+    }
+    refresh(env, cfg, db, &prs, now, true).await
 }
 
 /// Asks GitHub again whether pull requests conflict with their base
@@ -930,4 +1070,195 @@ async fn tell(
         worker::console_error!("telling session {id} of its pull requests: {}", e.0.message);
     }
     result.is_ok()
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use super::*;
+    use crate::testing;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    const NOW: i64 = 1_800_000_000_000;
+    const HOUR: i64 = 3_600_000;
+
+    /// A pull request as a session lists it, in `sessions.pull_requests`.
+    fn listed(repo: &str, number: u64, state: &str) -> serde_json::Value {
+        json!({
+            "number": number,
+            "url": format!("https://github.com/{repo}/pull/{number}"),
+            "state": state,
+        })
+    }
+
+    /// Acme's workspace, connected to the acme account, with its web
+    /// project, which writes to acme/api too, and sessions that list pull
+    /// requests: #1 four (of which D1 records none), #2 one it records
+    /// already, and the others one each that D1 needn't record.
+    async fn world(db: &D1Database) -> AppResult<()> {
+        for sql in [
+            "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_ada', 'ada@example.com', 'Ada', 0, 0)",
+            "INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('wsp_acme', 'acme', 'Acme', 0, 0)",
+            "INSERT INTO workspace_github (workspace_id, account, installation_id, account_id, status, created_at, updated_at) \
+             VALUES ('wsp_acme', 'acme', 42, 314, 'active', 0, 0)",
+            "INSERT INTO projects (id, slug, name, repo_owner, repo_name, created_by, created_at, updated_at, workspace_id) \
+             VALUES ('prj_web', 'web', 'Web', 'acme', 'web', 'usr_ada', 0, 0, 'wsp_acme')",
+            "INSERT INTO project_repos (project_id, owner, name, access, created_at) VALUES ('prj_web', 'acme', 'api', 'write', 0)",
+        ] {
+            q(db, sql, &[])?.run().await?;
+        }
+        let sessions = [
+            // In another case, as GitHub's names don't care; merged; and
+            // in a repository the workspace doesn't reach.
+            (
+                "ses_1",
+                NOW - HOUR,
+                0,
+                json!([
+                    listed("acme/web", 12, "open"),
+                    listed("Acme/API", 7, "draft"),
+                    listed("acme/web", 11, "merged"),
+                    listed("elsewhere/lib", 3, "open"),
+                ]),
+            ),
+            (
+                "ses_2",
+                NOW - HOUR,
+                0,
+                json!([listed("acme/web", 16, "open")]),
+            ),
+            // Archived.
+            (
+                "ses_3",
+                NOW - HOUR,
+                1,
+                json!([listed("acme/web", 13, "open")]),
+            ),
+            // From before the two weeks.
+            (
+                "ses_4",
+                NOW - 20 * 24 * HOUR,
+                0,
+                json!([listed("acme/web", 14, "open")]),
+            ),
+            // A review agent's.
+            (
+                "ses_5",
+                NOW - HOUR,
+                0,
+                json!([listed("acme/web", 15, "open")]),
+            ),
+        ];
+        for (i, (id, created, archived, prs)) in sessions.iter().enumerate() {
+            q(
+                db,
+                "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, created_at, updated_at, archived, pull_requests) \
+                 VALUES (?1, 'prj_web', ?2, 'A change', 'x', 'idle', 'usr_ada', ?1, ?3, ?4, ?5, ?6)",
+                &[
+                    s(id),
+                    n(i as i64 + 1),
+                    n(*created),
+                    n(*created),
+                    n(*archived),
+                    s(&prs.to_string()),
+                ],
+            )?
+            .run()
+            .await?;
+        }
+        for sql in [
+            "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, created_at, updated_at) \
+             VALUES ('ses_6', 'prj_web', 6, 'Nothing yet', 'x', 'idle', 'usr_ada', 'c6', 1799990000000, 1799990000000)",
+            "INSERT INTO pull_request_sessions (repo, number, session_id, state) VALUES ('acme/web', 16, 'ses_2', 'open')",
+            "INSERT INTO reviews (session_id, project_id, repo, repo_key, number, head_sha, url, created_at) \
+             VALUES ('ses_5', 'prj_web', 'acme/web', 'acme/web', 15, 'abc', 'https://github.com/acme/web/pull/15', 0)",
+        ] {
+            q(db, sql, &[])?.run().await?;
+        }
+        Ok(())
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    struct Row {
+        repo: String,
+        #[serde(deserialize_with = "int")]
+        number: i64,
+        session_id: String,
+        state: Option<String>,
+    }
+
+    async fn rows(db: &D1Database) -> AppResult<Vec<Row>> {
+        q(
+            db,
+            "SELECT repo, number, session_id, state FROM pull_request_sessions ORDER BY session_id, repo, number",
+            &[],
+        )?
+        .all()
+        .await
+    }
+
+    fn row(repo: &str, number: i64, session_id: &str, state: &str) -> Row {
+        Row {
+            repo: repo.into(),
+            number,
+            session_id: session_id.into(),
+            state: Some(state.into()),
+        }
+    }
+
+    fn named(found: &[(RepoRef, u64, Unrecorded)]) -> Vec<String> {
+        found
+            .iter()
+            .map(|(repo, number, m)| format!("{}#{number} {}", repo.full_name(), m.session_id))
+            .collect()
+    }
+
+    #[wasm_bindgen_test]
+    async fn the_hourly_job_records_the_pull_requests_sessions_list_that_d1_missed() -> AppResult<()>
+    {
+        let db = testing::database();
+        world(&db).await?;
+        let since = NOW - HEAL_WITHIN_MS;
+        let found = record_unrecorded(&db, since, HEAL_MAX).await?;
+        assert_eq!(named(&found), ["acme/api#7 ses_1", "acme/web#12 ses_1"]);
+        assert_eq!(
+            rows(&db).await?,
+            [
+                row("acme/api", 7, "ses_1", "draft"),
+                row("acme/web", 12, "ses_1", "open"),
+                row("acme/web", 16, "ses_2", "open"),
+            ]
+        );
+        // Once recorded, they are no longer missing.
+        assert!(record_unrecorded(&db, since, HEAL_MAX).await?.is_empty());
+        Ok(())
+    }
+
+    #[wasm_bindgen_test]
+    async fn the_next_run_records_those_one_had_no_room_for() -> AppResult<()> {
+        let db = testing::database();
+        world(&db).await?;
+        let since = NOW - HEAL_WITHIN_MS;
+        let first = record_unrecorded(&db, since, 1).await?;
+        assert_eq!(named(&first), ["acme/api#7 ses_1"]);
+        let next = record_unrecorded(&db, since, 1).await?;
+        assert_eq!(named(&next), ["acme/web#12 ses_1"]);
+        assert!(record_unrecorded(&db, since, 1).await?.is_empty());
+        Ok(())
+    }
+
+    #[wasm_bindgen_test]
+    async fn it_records_none_the_workspace_reaches_no_longer() -> AppResult<()> {
+        let db = testing::database();
+        world(&db).await?;
+        q(
+            &db,
+            "DELETE FROM workspace_github WHERE workspace_id = 'wsp_acme'",
+            &[],
+        )?
+        .run()
+        .await?;
+        let found = record_unrecorded(&db, NOW - HEAL_WITHIN_MS, HEAL_MAX).await?;
+        assert!(found.is_empty(), "{:?}", named(&found));
+        Ok(())
+    }
 }

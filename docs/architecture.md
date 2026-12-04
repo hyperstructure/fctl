@@ -2324,8 +2324,22 @@ session that stopped looks up nothing, so GitHub tells the control plane
    instance takes none and sessions show what their agents last looked up.
 2. **Which sessions.** D1 keeps which sessions list which pull request
    (`pull_request_sessions`), by repository and number, with its head
-   commit, which commit statuses name instead of a pull request. SessionDO
-   adds a session's rows as its agent finds pull requests.
+   commit, which commit statuses name instead of a pull request. A session
+   without its row hears nothing of the pull request: no checks or state,
+   no review findings, no follow-ups. SessionDO adds a session's rows as
+   its agent finds pull requests, from its alarm: it keeps those it hasn't
+   recorded yet (`fctl_domain::pulls::Unrecorded`) and tries again, a
+   minute later and then as long after as it has tried, up to an hour,
+   since a D1 error can fail a try and a deploy cut one short. After a day
+   it leaves them to the hourly job, which records those that sessions
+   created in the last two weeks list (`sessions.pull_requests`) but
+   `pull_request_sessions` doesn't, neither merged nor closed, of sessions
+   neither archived nor review agents' (`pull_requests::heal`): that also
+   covers a project or a workspace that reaches a repository only after
+   its agent opened a pull request there. Either way, the session then
+   gets what it would have got as its agent found them: the findings their
+   reviews kept since they went to no session, a lookup, and, where its
+   project follows up on conflicts, word of those to its agent.
 3. **A lookup.** For the pull requests sessions list that a delivery
    concerns, the control plane asks GitHub with one GraphQL query
    (`fctl_domain::webhooks::query`, with a token of the installation that
@@ -2659,8 +2673,9 @@ posts what it found on GitHub
    pull request meanwhile finds it, and whoever sends it claims it first,
    so that it goes once, and keeps it again if that session takes none.
    When a session of the review's workspace first lists a pull request
-   (SessionObject, as it applies a `git` event, `crate::reviews::listed`),
-   before the pull request is looked up, the findings of its newest review
+   (SessionObject, once it records the pull request as the session's, or
+   the hourly job, once it records one the session missed:
+   `crate::reviews::listed`), before the pull request is looked up, the findings of its newest review
    that posted go to the session that opened it, as above, if they went
    to no session and the pull request isn't merged or closed
    (`fctl_domain::reviews::owed`). A newer review that posted takes the
