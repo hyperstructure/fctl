@@ -795,4 +795,6 @@ alone, which can't start or steer sessions, or keep the plan and log.
 So the web app asks those who steer it, as they send one there, whether
 to wake it with the message, and `fctl send --wake` does: the message
 goes first, then it resumes, as people's resume does, and fctl wakes it
-in that session with what's new since it paused.
+in that session with what's new since it paused. An answer to what it
+asked waits for a resume too: those who answer choose whether it wakes
+it (`fctl autopilot answer --wake`, *Wake it and answer* on its tab).

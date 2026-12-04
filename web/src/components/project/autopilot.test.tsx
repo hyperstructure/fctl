@@ -6,19 +6,31 @@ import type * as G from "@/gen";
 import { keys, queryClient } from "@/lib/queries";
 import { AutopilotTab } from "./autopilot";
 
-const { answer, autopilot, autopilotFile, autopilotFiles, autopilotLog, put, resume, toast, upload, wake } =
-  vi.hoisted(() => ({
-    answer: vi.fn(),
-    autopilot: vi.fn(),
-    autopilotFile: vi.fn(),
-    autopilotFiles: vi.fn(),
-    autopilotLog: vi.fn(),
-    put: vi.fn(),
-    resume: vi.fn(),
-    toast: vi.fn(),
-    upload: vi.fn(),
-    wake: vi.fn(),
-  }));
+const {
+  answer,
+  autopilot,
+  autopilotFile,
+  autopilotFiles,
+  autopilotLog,
+  decline,
+  put,
+  resume,
+  toast,
+  upload,
+  wake,
+} = vi.hoisted(() => ({
+  answer: vi.fn(),
+  decline: vi.fn(),
+  autopilot: vi.fn(),
+  autopilotFile: vi.fn(),
+  autopilotFiles: vi.fn(),
+  autopilotLog: vi.fn(),
+  put: vi.fn(),
+  resume: vi.fn(),
+  toast: vi.fn(),
+  upload: vi.fn(),
+  wake: vi.fn(),
+}));
 // The autopilot, its log and files, answering, uploading, changing, resuming and waking it are
 // answered; other requests wait.
 const answered: Record<string, unknown> = {
@@ -27,6 +39,7 @@ const answered: Record<string, unknown> = {
   autopilotFiles,
   autopilotLog,
   answerAutopilot: answer,
+  declineAutopilot: decline,
   uploadAttachment: upload,
   putAutopilot: put,
   resumeAutopilot: resume,
@@ -657,6 +670,249 @@ describe("a project's Autopilot tab", () => {
     await settle();
     await click("Resume");
     expect(toast).toHaveBeenCalledWith("Resumed, on your subscription: it wakes now");
+  });
+
+  it("asks whether an answer wakes it while it's paused, and wakes it with the answer first", async () => {
+    signIn("usr_ada");
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      paused_at: Date.now() - 60_000,
+      paused_reason: "Waiting for the payment provider",
+      asks: [
+        {
+          id: "apa_1",
+          kind: "question",
+          text: "Which payment provider?",
+          options: ["Stripe", "Adyen"],
+          status: "open",
+          created_at: Date.now(),
+        },
+      ],
+    });
+    autopilot.mockResolvedValue(paused);
+    answer.mockResolvedValue(on());
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    expect(page.textContent).toContain(
+      "It's paused, so it hears your answer once resumed: sending asks whether to wake it now.",
+    );
+    await click("Stripe");
+    // Nothing went: it asks first, with waking it focused, so Enter again wakes it.
+    expect(answer).not.toHaveBeenCalled();
+    const card = page.querySelector("[role=alertdialog]");
+    expect(card?.textContent).toContain("The autopilot is paused");
+    expect(card?.textContent).toContain("It paused itself");
+    expect(card?.textContent).toContain("Waiting for the payment provider");
+    expect(card?.textContent).toContain(
+      "It resumes and takes your answer up at once, as what it waited for.",
+    );
+    expect(card?.textContent).toContain("esc back to your answer");
+    expect(document.activeElement?.textContent).toContain("Wake it and answer");
+    expect(page.querySelector("[aria-pressed=true]")?.textContent).toBe("Stripe");
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe", wake_autopilot: true });
+    expect(toast).toHaveBeenCalledWith("Answered, and woke the autopilot: it takes it up now");
+  });
+
+  it("answers a paused autopilot without waking it, or goes back to the answer", async () => {
+    signIn("usr_bo");
+    const paused = on({
+      state: "paused",
+      paused_by: { id: "usr_ada", name: "Ada" },
+      pauser: "person",
+      paused_at: Date.now() - 60_000,
+      asks: [
+        {
+          id: "apa_1",
+          kind: "question",
+          text: "Which payment provider?",
+          status: "open",
+          created_at: Date.now(),
+        },
+      ],
+    });
+    autopilot.mockResolvedValue(paused);
+    answer.mockResolvedValue(paused);
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    const box = page.querySelector<HTMLTextAreaElement>("textarea[aria-label='Your answer']");
+    expect(box).toBeTruthy();
+    if (!box) return;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const key = (init: KeyboardEventInit, on: Element) =>
+      act(() => {
+        on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+      });
+    type("Stripe");
+    await key({ key: "Enter", metaKey: true }, box);
+    const card = () => page.querySelector("[role=alertdialog]");
+    // Waking it would run it on the reader's subscription: the card says so.
+    expect(card()?.textContent).toContain("Ada paused it");
+    expect(card()?.textContent).toContain("From now on it runs on your Claude subscription.");
+    // Escape goes back to the answer, as it was.
+    const focused = document.activeElement;
+    expect(focused?.textContent).toContain("Wake it and answer");
+    if (focused) await key({ key: "Escape" }, focused);
+    expect(card()).toBeNull();
+    expect(box.value).toBe("Stripe");
+    // An answer changed while the card shows asks afresh, rather than send the one it opened for.
+    await key({ key: "Enter", metaKey: true }, box);
+    expect(card()).not.toBeNull();
+    type("Adyen");
+    expect(card()).toBeNull();
+    type("Stripe");
+    await key({ key: "Enter", metaKey: true }, box);
+    await click("Answer without waking itIt stays paused, and hears your answer once someone resumes it.");
+    expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe" });
+    expect(answer.mock.calls[0]?.[2]?.wake_autopilot).toBeUndefined();
+    expect(toast).toHaveBeenCalledWith("Answered: it hears once it's resumed");
+  });
+
+  it("keeps the card while an answer goes, and after it failed unless the answer changed meanwhile", async () => {
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      asks: [{ id: "apa_1", kind: "question", text: "Which?", status: "open", created_at: Date.now() }],
+    });
+    autopilot.mockResolvedValue(paused);
+    let refuse: (e: Error) => void = () => {};
+    answer.mockImplementation(() => new Promise((_, no) => (refuse = no)));
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    const box = page.querySelector<HTMLTextAreaElement>("textarea[aria-label='Your answer']");
+    if (!box) throw new Error("no box");
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("Stripe");
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    expect(answer).toHaveBeenCalledTimes(1);
+    // Typing while it goes leaves the card, which shows how it goes.
+    type("Stripe, please");
+    const card = () => page.querySelector("[role=alertdialog]");
+    expect(card()).not.toBeNull();
+    await act(async () => refuse(new Error("You appear to be offline.")));
+    await settle();
+    // Failed, the card goes, as the answer changed meanwhile: it would send the old one.
+    expect(card()).toBeNull();
+    expect(box.value).toBe("Stripe, please");
+    // Unchanged, a failed answer keeps its card, to try again.
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await act(async () => refuse(new Error("You appear to be offline.")));
+    await settle();
+    expect(card()).not.toBeNull();
+  });
+
+  it("says when a wake asked with an answer left it paused", async () => {
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      asks: [
+        {
+          id: "apa_1",
+          kind: "question",
+          text: "Which?",
+          options: ["Stripe"],
+          status: "open",
+          created_at: Date.now(),
+        },
+      ],
+    });
+    autopilot.mockResolvedValue(paused);
+    answer.mockResolvedValue(on({ state: "paused" }));
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    render(<AutopilotTab project={project()} />);
+    await settle();
+    await click("Stripe");
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    expect(toast).toHaveBeenCalledWith(
+      "Answered, but the autopilot is still paused: resume it to wake it",
+      "error",
+    );
+  });
+
+  it("declines what a paused autopilot asks with or without waking it", async () => {
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      asks: [{ id: "apa_1", kind: "question", text: "Which?", status: "open", created_at: Date.now() }],
+    });
+    autopilot.mockResolvedValue(paused);
+    decline.mockResolvedValue(on());
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    render(<AutopilotTab project={project()} />);
+    await settle();
+    await click("Decline…");
+    expect(document.body.textContent).toContain("It's paused, so it hears your no");
+    expect([...document.body.querySelectorAll("button")].some((b) => b.textContent === "Cancel")).toBe(false);
+    await click("Wake it and decline");
+    expect(decline).toHaveBeenCalledWith("prj_1", "apa_1", { wake_autopilot: true });
+    expect(toast).toHaveBeenCalledWith("Declined, and woke the autopilot: it takes it up now");
+  });
+
+  it("asks whether a secret saved while it's paused wakes it", async () => {
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      asks: [
+        {
+          id: "apa_2",
+          kind: "secret",
+          text: "To charge cards in tests",
+          secret: { name: "STRIPE_KEY", project_id: "prj_1", project_slug: "shop", exists: false },
+          status: "open",
+          created_at: Date.now(),
+        },
+      ],
+    });
+    autopilot.mockResolvedValue(paused);
+    answer.mockResolvedValue(paused);
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    const field = page.querySelector<HTMLInputElement>("input[aria-label='The value of STRIPE_KEY']");
+    if (!field) throw new Error("no field");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "sk_test_1");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save secret");
+    expect(answer).not.toHaveBeenCalled();
+    expect(page.querySelector("[role=alertdialog]")?.textContent).toContain(
+      "The secret is saved either way.",
+    );
+    // Cleared while the card shows, the card goes, and nothing empty is sent.
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(page.querySelector("[role=alertdialog]")).toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "sk_test_1");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save secret");
+    await click(
+      "Save without waking itThe secret is saved, and it stays paused: it hears that it's set once someone resumes it.",
+    );
+    expect(answer).toHaveBeenCalledWith("prj_1", "apa_2", { secret: "sk_test_1" });
+    expect(toast).toHaveBeenCalledWith("STRIPE_KEY is set: it hears once it's resumed");
   });
 
   it("shows its plan's progress, and that it's paused, and by whom", async () => {

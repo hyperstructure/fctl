@@ -993,6 +993,14 @@ pub struct AnswerAutopilotAskRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<crate::AttachmentId>>", optional))]
     pub attachments: Vec<crate::AttachmentId>,
+    /// While the autopilot is paused: resume it with the answer, for those
+    /// who steer it, as `POST …/autopilot/resume` does (on the caller's
+    /// subscription from then on, unless its owner keeps it). Checked
+    /// before anything goes; the answer goes first, and the autopilot
+    /// wakes with it. Without it, a paused autopilot hears the answer once
+    /// someone resumes it. One that is on hears it as it is. Control planes
+    /// from before it ignore it.
+    pub wake_autopilot: Option<bool>,
 }
 
 /// `POST …/autopilot/asks/{ask}/decline`.
@@ -1001,6 +1009,9 @@ pub struct AnswerAutopilotAskRequest {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 pub struct DeclineAutopilotAskRequest {
     pub reason: Option<String>,
+    /// While the autopilot is paused: resume it as it hears the no, as
+    /// `AnswerAutopilotAskRequest::wake_autopilot` does with an answer.
+    pub wake_autopilot: Option<bool>,
 }
 
 /// `POST …/autopilot/log`: the autopilot writes down what it did, decided
