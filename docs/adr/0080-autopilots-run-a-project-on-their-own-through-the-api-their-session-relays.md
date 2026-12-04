@@ -114,7 +114,12 @@ agent that manages a project needs most of the API besides.
   those who steer it whether to wake it with the message, and the API
   takes `wake_autopilot` with it: the message goes first, then the
   autopilot resumes, and its wake, which finds the session about to take
-  the message up, reaches it there rather than in a fresh session.
+  the message up, reaches it there rather than in a fresh session. An
+  answer to what it asked, a secret or a no, given while it's paused,
+  likewise waits for a resume: those who answer choose whether it wakes
+  it (`wake_autopilot` on the answer, *Wake it and answer* on its tab),
+  rather than have every answer resume it, as a resume may move it to
+  their Claude subscription.
 - **What it does shows where people look**: its tab (where it stands,
   what it asks, notes, direction, plan, its sessions live, its log), its
   own transcript (a card for each wake, a live card for each session it

@@ -697,25 +697,30 @@ pub async fn send_message(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResu
     // here: a failure is no refusal, which people would send again.
     let (woke_autopilot, not_woken) = match &waking {
         None => (false, None),
-        Some((r, _)) => match crate::api::autopilots::resumed(ctx, r, true).await {
-            Ok(Ok(())) => (true, None),
-            // Resumed, or taken off, by someone else meanwhile: the
-            // message went as it is.
-            Ok(Err(crate::api::autopilots::NotResumed::NotPaused)) => (false, None),
-            Ok(Err(why)) => (false, Some(why.message().to_owned())),
-            Err(e) => {
-                worker::console_error!(
-                    "session {id}: resuming its autopilot after a message: {}",
-                    e.0.message
-                );
-                (
-                    false,
-                    Some(
-                        "Resuming it failed: resume it on its project's Autopilot tab.".to_owned(),
-                    ),
-                )
+        Some((r, _)) => {
+            match crate::api::autopilots::resumed(ctx, r, crate::api::autopilots::With::Message)
+                .await
+            {
+                Ok(Ok(())) => (true, None),
+                // Resumed, or taken off, by someone else meanwhile: the
+                // message went as it is.
+                Ok(Err(crate::api::autopilots::NotResumed::NotPaused)) => (false, None),
+                Ok(Err(why)) => (false, Some(why.message().to_owned())),
+                Err(e) => {
+                    worker::console_error!(
+                        "session {id}: resuming its autopilot after a message: {}",
+                        e.0.message
+                    );
+                    (
+                        false,
+                        Some(
+                            "Resuming it failed: resume it on its project's Autopilot tab."
+                                .to_owned(),
+                        ),
+                    )
+                }
             }
-        },
+        }
     };
     http::ok(&SendMessageResponse {
         delivery_id,

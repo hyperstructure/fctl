@@ -3,4 +3,9 @@
 /**
  * `POST …/autopilot/asks/{ask}/decline`.
  */
-export type DeclineAutopilotAskRequest = { reason?: string, };
+export type DeclineAutopilotAskRequest = { reason?: string, 
+/**
+ * While the autopilot is paused: resume it as it hears the no, as
+ * `AnswerAutopilotAskRequest::wake_autopilot` does with an answer.
+ */
+wake_autopilot?: boolean, };

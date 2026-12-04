@@ -173,6 +173,7 @@ pub enum AutopilotCmd {
     /// none, its own session that asked keeps them for it.
     #[command(after_help = "Examples:
   fctl autopilot answer apa_… \"Stripe\"
+  fctl autopilot answer apa_… --wake \"Stripe\"   # resumes it, paused, with the answer
   fctl autopilot answer apa_… --attach hotdog.3mf --attach hotdog-v2.3mf \"The v2 one is newer\"")]
     Answer {
         /// What it asked (its id, apa_…).
@@ -183,6 +184,12 @@ pub enum AutopilotCmd {
         /// to 10).
         #[arg(short, long = "attach", value_name = "FILE")]
         attach: Vec<PathBuf>,
+        /// While the autopilot is paused, resume it with this: it takes it
+        /// up at once, as fctl autopilot resume does (on your Claude
+        /// subscription from then on, unless its owner keeps it on theirs).
+        /// Without it, a paused autopilot hears it once someone resumes it.
+        #[arg(long)]
+        wake: bool,
     },
     /// Give it the secret it asked for: asked without showing what you
     /// type, or read from stdin. It goes into the project's secrets; the
@@ -190,6 +197,12 @@ pub enum AutopilotCmd {
     Secret {
         /// What it asked (its id, apa_…).
         ask: String,
+        /// While the autopilot is paused, resume it with this: it takes it
+        /// up at once, as fctl autopilot resume does (on your Claude
+        /// subscription from then on, unless its owner keeps it on theirs).
+        /// Without it, a paused autopilot hears it once someone resumes it.
+        #[arg(long)]
+        wake: bool,
     },
     /// Decline what it asked.
     Decline {
@@ -198,6 +211,12 @@ pub enum AutopilotCmd {
         /// Why, for the autopilot.
         #[arg(long)]
         reason: Option<String>,
+        /// While the autopilot is paused, resume it with this: it takes it
+        /// up at once, as fctl autopilot resume does (on your Claude
+        /// subscription from then on, unless its owner keeps it on theirs).
+        /// Without it, a paused autopilot hears it once someone resumes it.
+        #[arg(long)]
+        wake: bool,
     },
     /// Its log, newest first. In its sandbox, with text (`-` to read it
     /// from stdin), the autopilot writes down what it did, decided or plans.
@@ -570,6 +589,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
             ask,
             answer,
             attach,
+            wake,
         } => {
             let text = match attach.is_empty() {
                 true => words_or_stdin(
@@ -580,6 +600,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
             };
             // Files go to the session it asks about, or else to its own
             // session that asked, which keeps them for it.
+            let was = paused_before(&api, p, wake).await?;
             let (attachments, to) = match attach.is_empty() {
                 true => (Vec::new(), None),
                 false => {
@@ -619,26 +640,23 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                         answer: Some(text).filter(|t| !t.is_empty()),
                         secret: None,
                         attachments,
+                        wake_autopilot: wake.then_some(true),
                     },
                 )
                 .await?;
             if json {
                 return style::print_json(&a);
             }
-            match to {
-                Some(Some(to)) => println!(
-                    "{} Answered, and sent {to} the files: the autopilot hears now",
-                    style::accent("✓")
-                ),
-                Some(None) => println!(
-                    "{} Answered, with the files: the autopilot hears now",
-                    style::accent("✓")
-                ),
-                None => println!("{} Answered: it hears now", style::accent("✓")),
-            }
+            let done = match to {
+                Some(Some(to)) => format!("Answered, and sent {to} the files"),
+                Some(None) => "Answered, with the files".to_owned(),
+                None => "Answered".to_owned(),
+            };
+            say_heard(&a, &done, "", wake, was);
         }
-        AutopilotCmd::Secret { ask } => {
+        AutopilotCmd::Secret { ask, wake } => {
             let a = api.autopilot(p).await?;
+            let was = a.state == AutopilotState::Paused;
             let Some(asked) = a.asks.iter().find(|x| x.id == ask) else {
                 bail!("It asks nothing by that id: fctl autopilot asks -p {p} lists what it asks");
             };
@@ -654,27 +672,41 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                         answer: None,
                         secret: Some(value),
                         attachments: Vec::new(),
+                        wake_autopilot: wake.then_some(true),
                     },
                 )
                 .await?;
             if json {
                 return style::print_json(&a);
             }
-            println!(
-                "{} Set {} in {}'s secrets: the autopilot hears it's set, and sessions that start from now on have it",
-                style::accent("✓"),
-                style::bold(&secret.name),
-                secret.project_slug
+            say_heard(
+                &a,
+                &format!(
+                    "Set {} in {}'s secrets",
+                    style::bold(&secret.name),
+                    secret.project_slug
+                ),
+                ", and sessions that start from now on have it",
+                wake,
+                was,
             );
         }
-        AutopilotCmd::Decline { ask, reason } => {
+        AutopilotCmd::Decline { ask, reason, wake } => {
+            let was = paused_before(&api, p, wake).await?;
             let a = api
-                .decline_ask(p, &ask, &DeclineAutopilotAskRequest { reason })
+                .decline_ask(
+                    p,
+                    &ask,
+                    &DeclineAutopilotAskRequest {
+                        reason,
+                        wake_autopilot: wake.then_some(true),
+                    },
+                )
                 .await?;
             if json {
                 return style::print_json(&a);
             }
-            println!("{} Declined: it hears now", style::accent("✓"));
+            say_heard(&a, "Declined", "", wake, was);
         }
         AutopilotCmd::Log { text, limit } => {
             // Text writes an entry (`-` reads it from stdin); none lists them.
@@ -1054,6 +1086,53 @@ fn write_file(to: &std::path::Path, content: &str) -> Result<()> {
 }
 
 /// Whether this runs in an autopilot's own session's sandbox.
+/// Whether the autopilot of `p` is paused before an answer that would
+/// wake it (`wake`) goes, to say whether the answer resumed it.
+async fn paused_before(api: &fctl_client::Api, p: &str, wake: bool) -> Result<bool> {
+    Ok(wake && api.autopilot(p).await?.state == AutopilotState::Paused)
+}
+
+/// Says what an answer to what the autopilot asked did (`done`, then
+/// `and`), as the autopilot `a` it came back with stands: whether it hears
+/// it now, and how it will while paused. `wake` asked to resume it, and it
+/// was paused before when `was`.
+fn say_heard(a: &Autopilot, done: &str, and: &str, wake: bool, was: bool) {
+    let p = &a.project_slug;
+    match a.state {
+        AutopilotState::On if wake && was => println!(
+            "{} {done}, and resumed the autopilot: it takes it up now{and}",
+            style::accent("✓")
+        ),
+        AutopilotState::On => println!(
+            "{} {done}: the autopilot hears now{and}",
+            style::accent("✓")
+        ),
+        AutopilotState::Paused => {
+            println!("{} {done}{and}", style::accent("✓"));
+            if wake {
+                eprintln!(
+                    "{} The autopilot is still paused: it hears once resumed (fctl autopilot resume -p {p})",
+                    style::amber("!")
+                );
+            } else {
+                eprintln!(
+                    "{}",
+                    style::dim(&format!(
+                        "The autopilot is paused: it hears once someone resumes it (fctl autopilot resume -p {p}). --wake resumes it with what you send."
+                    ))
+                );
+            }
+        }
+        AutopilotState::Off => {
+            println!("{} {done}{and}", style::accent("✓"));
+            eprintln!(
+                "{}",
+                style::dim("The project is off autopilot: it hears if someone puts it on again.")
+            );
+        }
+    }
+}
+
 fn in_its_sandbox() -> bool {
     std::env::var(AUTOPILOT_ENV).is_ok_and(|p| !p.is_empty())
 }
@@ -1643,6 +1722,7 @@ mod tests {
             ask,
             answer,
             attach,
+            wake,
         }) = parse(&["answer", "apa_1", "-a", "a.3mf", "--attach", "b.3mf"])
         else {
             panic!("parses");
@@ -1650,6 +1730,26 @@ mod tests {
         assert_eq!(ask, "apa_1");
         assert!(answer.is_empty());
         assert_eq!(attach, [PathBuf::from("a.3mf"), PathBuf::from("b.3mf")]);
+        assert!(!wake);
+    }
+
+    #[test]
+    fn answers_wake_a_paused_autopilot_when_asked() {
+        let Some(AutopilotCmd::Answer { answer, wake, .. }) =
+            parse(&["answer", "apa_1", "--wake", "Stripe"])
+        else {
+            panic!("parses");
+        };
+        assert_eq!(answer, ["Stripe"]);
+        assert!(wake);
+        assert!(matches!(
+            parse(&["secret", "apa_1", "--wake"]),
+            Some(AutopilotCmd::Secret { wake: true, .. })
+        ));
+        assert!(matches!(
+            parse(&["decline", "apa_1", "--wake", "--reason", "Not now"]),
+            Some(AutopilotCmd::Decline { wake: true, .. })
+        ));
     }
 
     #[test]

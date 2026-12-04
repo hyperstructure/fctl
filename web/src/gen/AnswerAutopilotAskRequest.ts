@@ -20,4 +20,14 @@ answer?: string, secret?: string,
  * which keeps them, without a message: the autopilot hears of them
  * with the answer, and downloads them from there.
  */
-attachments?: Array<AttachmentId>, };
+attachments?: Array<AttachmentId>, 
+/**
+ * While the autopilot is paused: resume it with the answer, for those
+ * who steer it, as `POST …/autopilot/resume` does (on the caller's
+ * subscription from then on, unless its owner keeps it). Checked
+ * before anything goes; the answer goes first, and the autopilot
+ * wakes with it. Without it, a paused autopilot hears the answer once
+ * someone resumes it. One that is on hears it as it is. Control planes
+ * from before it ignore it.
+ */
+wake_autopilot?: boolean, };

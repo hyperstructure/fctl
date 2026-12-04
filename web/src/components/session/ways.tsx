@@ -1,6 +1,7 @@
 // A card over the message box that asks where, or how, a message goes before it does: an earlier
 // session of an autopilot's own (moved-on.tsx), or the session of an autopilot that is paused
-// (paused-pilot.tsx). Its ways are full-width rows, each what it does over a line of what follows,
+// (paused-pilot.tsx); and under an answer to what a paused autopilot asks, whether it wakes it
+// (project/paused-answer.tsx). Its ways are full-width rows, each what it does over a line of what follows,
 // with a round send arrow at its end. The first way that can go takes the focus as it opens and as
 // people send again, so Enter, then Enter again, takes it; ↑↓ move between the ways, and Escape,
 // or ×, goes back to the message as it was.
@@ -49,6 +50,7 @@ export function WaysCard({
   children,
   ways,
   nudge,
+  back = "your message",
   onClose,
 }: {
   tone: keyof typeof TONES;
@@ -61,6 +63,8 @@ export function WaysCard({
   ways: Way[];
   /** Changes as people send again while it asks: the focus comes back to it. */
   nudge?: number;
+  /** What Escape goes back to: "your message", "your answer". */
+  back?: string;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -126,7 +130,7 @@ export function WaysCard({
         ))}
       </div>
       <p className="mt-2.5 text-[11.5px] text-ink-4 max-sm:hidden md:pl-10">
-        ↑↓ choose · ↵ send · esc back to your message
+        ↑↓ choose · ↵ send · esc back to {back}
       </p>
     </section>
   );

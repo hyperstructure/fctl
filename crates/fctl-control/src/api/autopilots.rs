@@ -1406,7 +1406,7 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
 /// subscription from now on when it ran on someone else's.
 pub async fn resume(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     if let Some(r) = resuming(ctx, id).await?
-        && let Err(why) = resumed(ctx, &r, false).await?
+        && let Err(why) = resumed(ctx, &r, With::Nothing).await?
     {
         return Err(conflict(why.message()));
     }
@@ -1502,11 +1502,24 @@ pub async fn resuming(ctx: &Ctx, id: &str) -> AppResult<Option<Resuming>> {
     }))
 }
 
-/// Resumes the autopilot [`resuming`] checked: it wakes at once, with
-/// `message` for one a person's message to its own session resumed
-/// (`SendMessageRequest::wake_autopilot`), which went to it first. Not
-/// when it changed meanwhile, and why.
-pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<Result<(), NotResumed>> {
+/// What resumed the autopilot, besides the resume: what went to it first,
+/// which its log and audit say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum With {
+    /// A resume alone.
+    Nothing,
+    /// A person's message to its own session
+    /// (`SendMessageRequest::wake_autopilot`).
+    Message,
+    /// A person's answer to what it asked, or their no
+    /// (`AnswerAutopilotAskRequest::wake_autopilot`).
+    Answer,
+}
+
+/// Resumes the autopilot [`resuming`] checked: it wakes at once, after
+/// what `with` says went to it first. Not when it changed meanwhile, and
+/// why.
+pub async fn resumed(ctx: &Ctx, r: &Resuming, with: With) -> AppResult<Result<(), NotResumed>> {
     let Resuming {
         p,
         row,
@@ -1544,10 +1557,11 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<Result
             },
         ));
     }
-    let with = if message {
-        " with a message to its session"
-    } else {
-        ""
+    let (message, answer) = (with == With::Message, with == With::Answer);
+    let with = match with {
+        With::Nothing => "",
+        With::Message => " with a message to its session",
+        With::Answer => " with their answer",
     };
     engine::log(
         &ctx.db,
@@ -1576,7 +1590,7 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, message: bool) -> AppResult<Result
         Some(p.workspace_id()),
         "autopilot.resumed",
         Some(&row.project_id),
-        Some(serde_json::json!({ "taken_over": take_over, "message": message })),
+        Some(serde_json::json!({ "taken_over": take_over, "message": message, "answer": answer })),
     );
     crate::schedules::wake(&ctx.env).await;
     Ok(Ok(()))
@@ -2045,7 +2059,9 @@ pub async fn remove_note(ctx: &mut Ctx, id: &str, note: &str) -> AppResult<Respo
 /// the answer as its text, before the answer is theirs: when they can't,
 /// the ask stays open. For a question about no session, the autopilot's
 /// own session that asked keeps them, without a message: it hears of them
-/// with the answer, and downloads them from there.
+/// with the answer, and downloads them from there. While it's paused, it
+/// hears the answer once resumed, or at once with `wake_autopilot`, which
+/// resumes it ([`waking`]).
 pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> AppResult<Response> {
     let body: AnswerAutopilotAskRequest = http::body(req).await?;
     let l = load(ctx, id).await?;
@@ -2066,6 +2082,7 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
     }
     let me = ctx.user()?.clone();
     let files = fctl_domain::validate::attachment_ids(&body.attachments)?;
+    let waking = waking(ctx, id, &row, body.wake_autopilot).await?;
     // A secret, and where it goes; else the answer.
     let (answer, secret) = match (found.kind(), &found.secret_name, &found.secret_project_id) {
         (AutopilotAskKind::Secret, Some(name), Some(project)) => {
@@ -2191,7 +2208,71 @@ pub async fn answer(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> Ap
         .about(about.as_deref());
     entry.other_project = elsewhere.as_deref();
     engine::log(&ctx.db, &row.project_id, entry, ctx.now).await;
-    if row.state() == AutopilotState::On {
+    heard(ctx, id, &row, waking).await
+}
+
+/// The resume an answer to an ask, or a no, asks for with
+/// `wake_autopilot` while the autopilot is paused: checked before anything
+/// goes, as `POST …/autopilot/resume` checks it, so that an answer it
+/// refuses stays unsent. `None` when none was asked, or it is on already
+/// and hears the answer as it is.
+async fn waking(
+    ctx: &Ctx,
+    id: &str,
+    row: &AutopilotRow,
+    wake: Option<bool>,
+) -> AppResult<Option<Resuming>> {
+    if wake != Some(true) {
+        return Ok(None);
+    }
+    if row.state() == AutopilotState::Off {
+        return Err(conflict(
+            "This project is off autopilot: answer without waking it, or put the project on autopilot again.",
+        ));
+    }
+    let Some(r) = resuming(ctx, id).await? else {
+        return Ok(None);
+    };
+    // One that couldn't run would pause again at its wake, the answer
+    // unheard.
+    r.runs_on(ctx).await?.map_err(|why| conflict(&why))?;
+    Ok(Some(r))
+}
+
+/// After an answer or a no went: resumes the paused autopilot when
+/// `waking`, then wakes it with what people answered while it's on, and
+/// answers with it as it now stands. The answer went whatever happens
+/// here: a failed resume is no refusal, which people would answer again
+/// (they can't: it's closed), so the autopilot comes back paused, and
+/// people resume it.
+async fn heard(
+    ctx: &mut Ctx,
+    id: &str,
+    row: &AutopilotRow,
+    waking: Option<Resuming>,
+) -> AppResult<Response> {
+    let mut on = row.state() == AutopilotState::On;
+    if let Some(r) = &waking {
+        match resumed(ctx, r, With::Answer).await {
+            Ok(Ok(())) => on = true,
+            // Someone resumed it meanwhile, which the nudge finds on, or
+            // took it off.
+            Ok(Err(NotResumed::NotPaused)) => on = true,
+            Ok(Err(why)) => worker::console_log!(
+                "autopilot {}: not resumed with an answer: {}",
+                row.project_id,
+                why.message()
+            ),
+            Err(e) => worker::console_error!(
+                "autopilot {}: resuming it with an answer: {}",
+                row.project_id,
+                e.0.message
+            ),
+        }
+    }
+    // Only one that is on moves: the resume woke it at once, and the
+    // reason joins it.
+    if on {
         engine::nudge(
             &ctx.env,
             &ctx.db,
@@ -2380,6 +2461,7 @@ pub async fn decline(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> A
     require_steer(&l)?;
     let reason = ap::reason(body.reason.as_deref()).map_err(AppError)?;
     let me = ctx.user()?.clone();
+    let waking = waking(ctx, id, &row, body.wake_autopilot).await?;
     let done = q(
         &ctx.db,
         "UPDATE autopilot_asks SET status = 'declined', answer = ?, answered_by = ?, answered_at = ? WHERE id = ? \
@@ -2407,17 +2489,7 @@ pub async fn decline(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> A
         ctx.now,
     )
     .await;
-    if row.state() == AutopilotState::On {
-        engine::nudge(
-            &ctx.env,
-            &ctx.db,
-            &row.project_id,
-            AutopilotWakeReason::Answered,
-            ctx.now + ap::PEOPLE_GATHER_MS,
-        )
-        .await?;
-    }
-    get(ctx, id).await
+    heard(ctx, id, &row, waking).await
 }
 
 /// At most a line of what someone wrote, for the log.

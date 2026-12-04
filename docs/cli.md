@@ -921,6 +921,7 @@ fctl autopilot steer -p crm "Focus on the pipeline board this week."
 fctl autopilot asks --all                      # what autopilots ask you, across your workspaces
 fctl autopilot answer -p crm apa_01JC… "Stripe"
 fctl autopilot answer -p crm apa_01JC… --attach logo.svg "The dark one"   # files go to the session it asks about, else to it
+fctl autopilot answer -p crm apa_01JC… --wake "Stripe"   # paused, it resumes with the answer
 fctl autopilot secret -p crm apa_01JC…         # the value it asked for, without showing it (or from stdin)
 fctl autopilot decline -p crm apa_01JC… --reason "Not yet: after launch"
 fctl autopilot log -p crm --limit 100
@@ -969,7 +970,11 @@ itself. An autopilot often pauses itself to wait for people, and what they
 send next is what it waited for: `fctl send <session> --wake "…"` resumes
 it with the message, as `fctl autopilot resume` does, which goes first,
 and fctl then wakes it there with what's new. `fctl send` without
-`--wake` says when the autopilot is paused.
+`--wake` says when the autopilot is paused. An answer to what it asked
+waits the same way: a paused autopilot hears it once someone resumes it,
+and `fctl autopilot answer --wake` (`secret --wake`, `decline --wake`)
+resumes it with the answer, which goes first; the web app asks, as you
+answer on its tab, whether to wake it.
 
 In its own session's sandbox, the autopilot's `fctl` reaches the API as
 the person it acts for, without signing in (`FCTL_AUTOPILOT` names its

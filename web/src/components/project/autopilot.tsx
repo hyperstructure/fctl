@@ -50,10 +50,12 @@ import {
 } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
+import { asksToWake, PausedHint, sayHeard, WakeOrNot } from "@/components/project/paused-answer";
 import { ProjectMark } from "@/components/project/project-icon";
 import { AttachButton, DraftTray, DropHint, useAttachments } from "@/components/session/attachments";
 import { ScheduleNamed } from "@/components/session/autopilot";
 import { ON_RUNNER, useMoveOff } from "@/components/session/move-off";
+import { runsOnWhenWoken } from "@/components/session/paused-pilot";
 import {
   AutopilotIcon,
   Avatar,
@@ -1677,9 +1679,14 @@ function AskDetail({ text }: { text: string }) {
 
 function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const [text, setText] = useState("");
-  // What is on its way: the option clicked, or what was typed.
-  const [sending, setSending] = useState<{ value: string }>();
+  // What is on its way, and whether it wakes it: the option clicked, or what was typed.
+  const [sending, setSending] = useState<{ value: string; wake?: boolean }>();
+  // While it's paused, what waits for the reader to choose whether it wakes it; `nudge` brings the
+  // focus back to the card as they send again.
+  const [choosing, setChoosing] = useState<{ value: string; nudge: number }>();
   const [declining, setDeclining] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const asks = asksToWake(a);
   // Files go with the answer: to the session it asks about, in a message from you, or else to its
   // own session that asked, which keeps them for it. Asked about a session that is gone since,
   // the answer takes words alone.
@@ -1687,10 +1694,15 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const to = about ?? (ask.about_gone ? undefined : ask.session);
   const files = useAttachments(to ? { session: to.id } : undefined);
   const drop = useCardDrop(files.add, !!to);
-  const send = async (value: string) => {
+  const send = async (value: string, wake?: boolean) => {
     const answer = value.trim();
     if (sending || (!answer && !files.drafts.length)) return;
-    setSending({ value });
+    // Paused, it asks first whether the answer wakes it.
+    if (asks && wake === undefined) {
+      setChoosing((c) => ({ value, nudge: (c?.nudge ?? 0) + 1 }));
+      return;
+    }
+    setSending({ value, wake });
     let restore: (() => void) | undefined;
     try {
       // Waits for files still uploading.
@@ -1700,16 +1712,20 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
       const x = await api.answerAutopilot(a.project_id, ask.id, {
         answer: answer || undefined,
         attachments: attachments.length ? attachments : undefined,
+        wake_autopilot: wake || undefined,
       });
       for (const url of Object.values(taken.files.previews)) URL.revokeObjectURL(url);
+      setChoosing(undefined);
       patched(x);
       const these = attachments.length === 1 ? "the file" : `the ${attachments.length} files`;
-      toast(
+      sayHeard(
+        x,
+        !!wake,
         !attachments.length
-          ? "Answered: it hears now"
+          ? "Answered"
           : about
-            ? `Sent ${aboutRef(about)} ${these}: it hears now`
-            : `Answered, with ${these}: it hears now`,
+            ? `Sent ${aboutRef(about)} ${these}`
+            : `Answered, with ${these}`,
       );
     } catch (e) {
       restore?.();
@@ -1730,9 +1746,10 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
               type="button"
               disabled={!!sending}
               onClick={() => void send(o)}
+              aria-pressed={choosing ? choosing.value === o : undefined}
               className={cn(
                 "inline-flex min-h-8 max-w-full items-center gap-2 rounded-full border px-3.5 py-1 text-left text-[13px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]",
-                sending?.value === o
+                (sending ?? choosing)?.value === o
                   ? "border-blue/50 bg-blue-soft text-ink"
                   : "border-line-strong bg-raised text-ink-2 hover:border-blue/45 hover:bg-blue-soft hover:text-ink disabled:opacity-60",
               )}
@@ -1752,6 +1769,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         }}
       >
         <Textarea
+          ref={box}
           value={text}
           onChange={(e) => setText(e.target.value)}
           minRows={1}
@@ -1763,6 +1781,9 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               void send(text);
+            } else if (e.key === "Escape" && choosing) {
+              e.preventDefault();
+              setChoosing(undefined);
             }
           }}
           onPaste={(e) => {
@@ -1784,14 +1805,43 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
           <span className="sr-only">Send</span>
         </Button>
       </form>
+      {choosing && (
+        <WakeOrNot
+          a={a}
+          reply="answer"
+          nudge={choosing.nudge}
+          sending={sending ? (sending.wake ? "wake" : "not") : undefined}
+          onWake={() => void send(choosing.value, true)}
+          onNot={() => void send(choosing.value, false)}
+          onClose={() => {
+            setChoosing(undefined);
+            box.current?.focus();
+          }}
+        />
+      )}
       <div className="mt-2 flex items-start gap-3 text-[12px] leading-snug text-ink-4">
-        <span>
-          {about
-            ? `It goes on with what it can meanwhile. Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
-            : to
-              ? "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach."
-              : "It goes on with what it can meanwhile, and hears your answer at once."}
-        </span>
+        {asks ? (
+          // The card, while it shows, says it all.
+          !choosing && (
+            <PausedHint
+              more={
+                about
+                  ? `Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
+                  : to
+                    ? "It hears of any files you attach with it."
+                    : undefined
+              }
+            />
+          )
+        ) : (
+          <span>
+            {about
+              ? `It goes on with what it can meanwhile. Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
+              : to
+                ? "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach."
+                : "It goes on with what it can meanwhile, and hears your answer at once."}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setDeclining(true)}
@@ -1848,16 +1898,29 @@ function useCardDrop(onFiles: (files: File[]) => void, enabled: boolean) {
 function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk; secret: G.AskedSecret }) {
   const [value, setValue] = useState("");
   const [declining, setDeclining] = useState(false);
+  // While it's paused, whether saving it wakes it waits for the reader; `nudge` brings the focus
+  // back to the card as they save again.
+  const [choosing, setChoosing] = useState<number>();
+  const field = useRef<HTMLInputElement>(null);
+  const asks = asksToWake(a);
   const give = useMutation({
-    mutationFn: () => api.answerAutopilot(a.project_id, ask.id, { secret: value }),
-    onSuccess: (x) => {
+    mutationFn: (wake?: boolean) =>
+      api.answerAutopilot(a.project_id, ask.id, { secret: value, wake_autopilot: wake || undefined }),
+    onSuccess: (x, wake) => {
       setValue("");
+      setChoosing(undefined);
       patched(x);
       void queryClient.invalidateQueries({ queryKey: keys.secrets(secret.project_id) });
-      toast(`${secret.name} is set: it hears it's there, never what it is`);
+      sayHeard(x, !!wake, `${secret.name} is set`, "it hears it's there, never what it is");
     },
     onError: (e) => failed(e, "Not set"),
   });
+  // Paused, it asks first whether saving it wakes it.
+  const save = () => {
+    if (!value || give.isPending) return;
+    if (asks) setChoosing((n) => (n ?? 0) + 1);
+    else give.mutate(undefined);
+  };
   if (!a.can.secrets)
     return (
       <p className="mt-2.5 text-[12px] text-ink-4">
@@ -1870,12 +1933,19 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
         className="flex flex-col gap-2 sm:flex-row sm:items-start"
         onSubmit={(e) => {
           e.preventDefault();
-          if (value) give.mutate();
+          save();
         }}
       >
         <SecretInput
+          ref={field}
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && choosing !== undefined) {
+              e.preventDefault();
+              setChoosing(undefined);
+            }
+          }}
           aria-label={`The value of ${secret.name}`}
           placeholder={`The value of ${secret.name}`}
           className="font-mono text-[13px]"
@@ -1885,16 +1955,31 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
           size="field"
           variant="primary"
           disabled={!value}
-          loading={give.isPending}
+          loading={give.isPending && choosing === undefined}
           icon={<ShieldCheck className="size-3.5" />}
         >
           Save secret
         </Button>
       </form>
+      {choosing !== undefined && (
+        <WakeOrNot
+          a={a}
+          reply="secret"
+          nudge={choosing}
+          sending={give.isPending ? (give.variables ? "wake" : "not") : undefined}
+          onWake={() => give.mutate(true)}
+          onNot={() => give.mutate(false)}
+          onClose={() => {
+            setChoosing(undefined);
+            field.current?.focus();
+          }}
+        />
+      )}
       <p className="mt-2 text-[12px] leading-snug text-ink-4">
         It goes into {secret.project_slug}'s secrets, encrypted
         {secret.exists ? `, in place of the ${secret.name} it has` : ""}. The autopilot hears only that it's
         set; sessions that start from now on have it as ${secret.name}.
+        {asks && " It's paused: saving asks whether to wake it now."}
         <button type="button" onClick={() => setDeclining(true)} className="ml-2 text-ink-3 hover:text-ink">
           Decline…
         </button>
@@ -1916,11 +2001,17 @@ function DeclineDialog({
   onClose: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const asks = asksToWake(a);
+  const runsOn = runsOnWhenWoken(a, useMe().data?.user.id);
   const decline = useMutation({
-    mutationFn: () => api.declineAutopilot(a.project_id, ask.id, { reason: reason.trim() || undefined }),
-    onSuccess: (x) => {
+    mutationFn: (wake?: boolean) =>
+      api.declineAutopilot(a.project_id, ask.id, {
+        reason: reason.trim() || undefined,
+        wake_autopilot: wake || undefined,
+      }),
+    onSuccess: (x, wake) => {
       patched(x);
-      toast("Declined: it hears now");
+      sayHeard(x, !!wake, "Declined");
       onClose();
     },
     onError: (e) => failed(e, "Not declined"),
@@ -1930,7 +2021,11 @@ function DeclineDialog({
       open={open}
       onClose={onClose}
       title="Decline what it asks?"
-      description="It hears at once, with why if you say, and finds another way or leaves that part."
+      description={
+        asks
+          ? "It's paused, so it hears your no, with why if you say, once someone resumes it, or now if you wake it. Then it finds another way or leaves that part."
+          : "It hears at once, with why if you say, and finds another way or leaves that part."
+      }
     >
       <Textarea
         value={reason}
@@ -1940,14 +2035,38 @@ function DeclineDialog({
         placeholder="Why, for the autopilot (optional)"
         aria-label="Why"
       />
-      <div className="mt-5 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" loading={decline.isPending} onClick={() => decline.mutate()}>
-          Decline
-        </Button>
-      </div>
+      {asks && runsOn && <p className="mt-2 text-[12.5px] text-ink-3">If you wake it: {runsOn}</p>}
+      {asks ? (
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            disabled={decline.isPending}
+            loading={decline.isPending && !decline.variables}
+            onClick={() => decline.mutate(false)}
+            title="It stays paused, and hears your no once someone resumes it"
+          >
+            Decline without waking it
+          </Button>
+          <Button
+            variant="primary"
+            disabled={decline.isPending}
+            loading={decline.isPending && !!decline.variables}
+            icon={<Play className="size-3.5" />}
+            onClick={() => decline.mutate(true)}
+            title="It resumes and hears your no at once"
+          >
+            Wake it and decline
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={decline.isPending} onClick={() => decline.mutate(undefined)}>
+            Decline
+          </Button>
+        </div>
+      )}
     </Dialog>
   );
 }
