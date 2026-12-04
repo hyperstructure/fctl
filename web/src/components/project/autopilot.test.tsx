@@ -775,6 +775,41 @@ describe("a project's Autopilot tab", () => {
     expect(toast).toHaveBeenCalledWith("Answered: it hears once it's resumed");
   });
 
+  it("keeps the card while an answer is on its way, and after it failed, to try again", async () => {
+    const paused = on({
+      state: "paused",
+      pauser: "itself",
+      asks: [{ id: "apa_1", kind: "question", text: "Which?", status: "open", created_at: Date.now() }],
+    });
+    autopilot.mockResolvedValue(paused);
+    let refuse: (e: Error) => void = () => {};
+    answer.mockImplementation(() => new Promise((_, no) => (refuse = no)));
+    queryClient.setQueryData(keys.autopilot("prj_1"), paused);
+    const page = render(<AutopilotTab project={project()} />);
+    await settle();
+    const box = page.querySelector<HTMLTextAreaElement>("textarea[aria-label='Your answer']");
+    if (!box) throw new Error("no box");
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("Stripe");
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    expect(answer).toHaveBeenCalledTimes(1);
+    // Typing while it goes leaves the card, which shows how it goes.
+    type("Stripe, please");
+    const card = () => page.querySelector("[role=alertdialog]");
+    expect(card()).not.toBeNull();
+    await act(async () => refuse(new Error("You appear to be offline.")));
+    await settle();
+    // Failed, the card stays to try again.
+    expect(card()).not.toBeNull();
+  });
+
   it("says when a wake asked with an answer left it paused", async () => {
     const paused = on({
       state: "paused",

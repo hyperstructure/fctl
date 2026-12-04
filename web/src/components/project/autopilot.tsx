@@ -1693,14 +1693,21 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const about = ask.about;
   const to = about ?? (ask.about_gone ? undefined : ask.session);
   const files = useAttachments(to ? { session: to.id } : undefined);
-  // Files added or removed change the answer too: it asks afresh, unless they went with it.
-  const drafts = files.drafts.length;
-  const sendingNow = !!sending;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: drafts is what closes it.
-  useEffect(() => {
-    if (!sendingNow) setChoosing(undefined);
-  }, [drafts]);
-  const drop = useCardDrop(files.add, !!to);
+  // What the reader changes in the answer, its words or files, asks afresh as it goes: the card
+  // would send the answer it opened for. Not while one is on its way, whose card shows how it goes;
+  // nor as a failed send puts its files back, which the card then sends again.
+  const changed = () => {
+    if (!sending) setChoosing(undefined);
+  };
+  const addFiles = (added: File[], opts?: { pasted?: boolean }) => {
+    changed();
+    files.add(added, opts);
+  };
+  const removeFile = (key: string) => {
+    changed();
+    files.remove(key);
+  };
+  const drop = useCardDrop(addFiles, !!to);
   const send = async (value: string, wake?: boolean) => {
     const answer = value.trim();
     if (sending || (!answer && !files.drafts.length)) return;
@@ -1767,7 +1774,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
           ))}
         </div>
       )}
-      <DraftTray drafts={files.drafts} onRemove={files.remove} onRetry={files.retry} className="mt-2.5" />
+      <DraftTray drafts={files.drafts} onRemove={removeFile} onRetry={files.retry} className="mt-2.5" />
       <form
         className="mt-2.5 flex items-end gap-2"
         onSubmit={(e) => {
@@ -1780,8 +1787,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
           value={text}
           onChange={(e) => {
             setText(e.target.value);
-            // A changed answer asks afresh as it goes: the card would send the one it opened for.
-            setChoosing(undefined);
+            changed();
           }}
           minRows={1}
           maxRows={8}
@@ -1802,10 +1808,10 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
             const pasted = filesFromPaste(e.clipboardData);
             if (!pasted.length) return;
             e.preventDefault();
-            files.add(pasted, { pasted: true });
+            addFiles(pasted, { pasted: true });
           }}
         />
-        {to && <AttachButton field onFiles={files.add} disabled={!!sending} />}
+        {to && <AttachButton field onFiles={addFiles} disabled={!!sending} />}
         <Button
           type="submit"
           size="field"
@@ -1952,8 +1958,8 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
-            // A changed secret asks afresh as it's saved.
-            setChoosing(undefined);
+            // A changed secret asks afresh as it's saved; not while one is on its way.
+            if (!give.isPending) setChoosing(undefined);
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape" && choosing !== undefined) {
