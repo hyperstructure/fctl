@@ -29,7 +29,7 @@ export function ConnectionName({
 }: {
   credential: G.ClaudeCredentialInfo;
   invite?: boolean;
-  /** What goes after the name, such as a tag. */
+  /** What goes after the name, before the pencil, such as a tag. */
   children?: React.ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -91,31 +91,29 @@ export function ConnectionName({
       </form>
     );
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <button
-        type="button"
-        className="group flex min-w-0 items-center gap-2 rounded text-left"
-        onClick={() => {
-          setDraft(c.label ?? "");
-          setEditing(true);
-        }}
-        title={c.label ? "Rename it" : "Name it"}
-        aria-label={`${claudeName(c)}: ${c.label ? "rename it" : "name it"}`}
-      >
-        <span className="truncate">{claudeName(c)}</span>
-        <Pencil
-          aria-hidden="true"
-          className={cn(
-            "size-3 shrink-0 text-ink-4 transition-opacity group-hover:text-ink-2",
-            invite
-              ? "opacity-100"
-              : // Touch screens have no hover to show it on.
-                "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100",
-          )}
-        />
-      </button>
+    <button
+      type="button"
+      className="group flex max-w-full min-w-0 items-center gap-2 rounded text-left"
+      onClick={() => {
+        setDraft(c.label ?? "");
+        setEditing(true);
+      }}
+      title={c.label ? "Rename it" : "Name it"}
+    >
+      <span className="truncate">{claudeName(c)}</span>
       {children}
-    </div>
+      <Pencil
+        aria-hidden="true"
+        className={cn(
+          "size-3 shrink-0 text-ink-4 transition-opacity group-hover:text-ink-2",
+          invite
+            ? "opacity-100"
+            : // Touch screens have no hover to show it on.
+              "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100",
+        )}
+      />
+      <span className="sr-only">{c.label ? ": rename it" : ": name it"}</span>
+    </button>
   );
 }
 

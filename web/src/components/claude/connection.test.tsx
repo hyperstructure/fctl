@@ -68,8 +68,7 @@ describe("naming a Claude connection", () => {
   it("goes by its account until it's named, and invites a name where several need telling apart", () => {
     const view = render(<ConnectionName credential={seat} invite />);
     const button = view.querySelector("button");
-    expect(button?.textContent).toBe("ada@romanesco.example");
-    expect(button?.getAttribute("aria-label")).toBe("ada@romanesco.example: name it");
+    expect(button?.textContent).toBe("ada@romanesco.example: name it");
     expect(view.querySelector("svg")?.getAttribute("class")).toContain("opacity-100");
   });
 
@@ -98,7 +97,7 @@ describe("naming a Claude connection", () => {
       input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(claudeRename).not.toHaveBeenCalled();
-    expect(view.querySelector("button")?.textContent).toBe("Romanesco seat");
+    expect(view.querySelector("button")?.textContent).toBe("Romanesco seat: rename it");
     act(() => view.querySelector("button")?.click());
     type(view.querySelector("input"), "");
     act(() => view.querySelector("form")?.requestSubmit());
