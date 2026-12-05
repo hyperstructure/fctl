@@ -4,7 +4,13 @@ import type { CredentialId } from "./CredentialId";
 import type { CredentialStatus } from "./CredentialStatus";
 import type { PlanLimit } from "./PlanLimit";
 
-export type ClaudeCredentialInfo = { id: CredentialId, kind: ClaudeCredentialKind, label?: string, account_email?: string, subscription_type?: string, 
+export type ClaudeCredentialInfo = { id: CredentialId, kind: ClaudeCredentialKind, 
+/**
+ * The name its person gave it, which says what it is for ("Work
+ * seat"): it goes before its account and its kind wherever it is
+ * named. Absent until they name it.
+ */
+label?: string, account_email?: string, subscription_type?: string, 
 /**
  * The login's rate limit tier (`default_claude_max_20x` is Ultra, which
  * was Max 20x), from `claude auth login`. Absent for long-lived tokens

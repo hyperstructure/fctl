@@ -512,6 +512,7 @@ export type { TwoFactor } from "./TwoFactor";
 export type { TwoFactorChallenge } from "./TwoFactorChallenge";
 export type { TwoFactorCodeRequest } from "./TwoFactorCodeRequest";
 export type { UnheardEvent } from "./UnheardEvent";
+export type { UpdateClaudeCredentialRequest } from "./UpdateClaudeCredentialRequest";
 export type { UpdateEmailRequest } from "./UpdateEmailRequest";
 export type { UpdateEnrollmentTokenRequest } from "./UpdateEnrollmentTokenRequest";
 export type { UpdateInstanceSettingsRequest } from "./UpdateInstanceSettingsRequest";

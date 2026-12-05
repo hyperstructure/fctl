@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type * as G from "@/gen";
-import { connectionIn, tokenOnRunnersIn, tokenRunnersIn, tokenState, yourRunnerTokens } from "./claude";
+import {
+  claudeName,
+  connectionIn,
+  tokenOnRunnersIn,
+  tokenRunnersIn,
+  tokenState,
+  workspacesOn,
+  yourRunnerTokens,
+} from "./claude";
 
 const cred = (c: Partial<G.ClaudeCredentialInfo> & { id: string }): G.ClaudeCredentialInfo => ({
   kind: "setup_token",
@@ -46,6 +54,40 @@ describe("connectionIn", () => {
     expect(connectionIn(me(noDefault), {})?.id).toBe("crd_newer");
     expect(connectionIn(me([]), {})).toBeUndefined();
     expect(connectionIn(undefined, {})).toBeUndefined();
+  });
+});
+
+describe("claudeName", () => {
+  it("goes by the name you gave it, else its account, else its kind", () => {
+    const login = cred({ id: "crd_1", kind: "oauth", account_email: "ada@example.com" });
+    expect(claudeName(login)).toBe("ada@example.com");
+    expect(claudeName({ ...login, label: "Romanesco seat" })).toBe("Romanesco seat");
+    expect(claudeName(cred({ id: "crd_2" }))).toBe("Long-lived token");
+    expect(claudeName(cred({ id: "crd_3", kind: "oauth" }))).toBe("Claude login");
+    expect(claudeName(cred({ id: "crd_4", on_runners: true }))).toBe("Token on your runners");
+  });
+});
+
+describe("workspacesOn", () => {
+  const seat = cred({ id: "crd_seat", label: "Romanesco seat" });
+  const own = cred({ id: "crd_own", is_default: true });
+  const old = cred({ id: "crd_old", status: "invalid" });
+  const romanesco = { id: "wsp_r", claude: "crd_seat" };
+  const personal = { id: "wsp_p" };
+  const shop = { id: "wsp_s", claude: "crd_old" };
+  const all = [romanesco, personal, shop];
+  const ids = (ws: { id: string }[]) => ws.map((w) => w.id);
+
+  it("finds the workspaces that chose it, and those that fall back on the default", () => {
+    expect(ids(workspacesOn(seat, me([seat, own, old]), all).runs)).toEqual(["wsp_r"]);
+    // The shop chose one that ended: its sessions run on the default meanwhile.
+    expect(ids(workspacesOn(own, me([seat, own, old]), all).runs)).toEqual(["wsp_p", "wsp_s"]);
+  });
+
+  it("says which workspaces wait for one that ended", () => {
+    const on = workspacesOn(old, me([seat, own, old]), all);
+    expect(on.runs).toEqual([]);
+    expect(ids(on.waits)).toEqual(["wsp_s"]);
   });
 });
 

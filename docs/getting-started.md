@@ -172,9 +172,12 @@ report it as they work, so it is as recent as your latest session. From
 90 %; sessions pause when one is used up, until it resets.
 
 With more than one connection, say your own plan and a seat your company
-pays for, choose which one each workspace's sessions run on in **Settings
-→ Workspaces** (`fctl workspaces claude <connection> -w acme`, with the
-name or id `fctl claude status` shows).
+pays for, name each for what it's for: click its name in **Settings →
+Claude** (`fctl claude rename <connection> "Romanesco seat"`). Then choose
+which one each workspace's sessions run on in **Settings → Workspaces**
+(`fctl workspaces claude <connection> -w acme`, with the name or id `fctl
+claude status` shows). Settings → Claude lists under each connection the
+workspaces whose sessions run on it.
 
 ## 5. Bring a machine online
 

@@ -721,6 +721,7 @@ async fn dispatch_rest(
         // Linear accounts
         (Get, ["me", "linear"]) => api::linear::mine(ctx).await,
         (Delete, ["me", "linear", organization]) => api::linear::unlink(ctx, organization).await,
+        (Patch, ["me", "claude", id]) => api::claude::update(ctx, req, id).await,
         (Delete, ["me", "claude", id]) => api::claude::remove(ctx, id).await,
         // Notifications
         (Get, ["me", "notifications"]) => api::notifications::get(ctx).await,

@@ -323,7 +323,7 @@ fctl workspaces order side-project acme    # yours in this order, in lists and t
 fctl workspaces join side-project          # an invitation (or decline it)
 fctl workspaces leave side-project         # your sessions there stop
 fctl workspaces claude crd_01… -w acme     # your sessions there run on this Claude connection
-fctl workspaces claude ada@acme.example -w acme   # …named by its account or label
+fctl workspaces claude "Romanesco seat" -w acme   # …by its name or its account
 fctl workspaces claude on-runners -w acme  # …on the token you keep on your runners
 fctl workspaces claude default -w acme     # …or on your default one
 fctl workspaces own-runners on -w acme     # your sessions there run only on runners you registered
@@ -1160,6 +1160,9 @@ fctl claude connect --token sk-ant-oat01-…
 fctl claude connect --login      # full sign-in, on one of your runners (Remote Control), until Claude ends it
 fctl claude connect --on-runners # run on the token your runners keep, which you never give to fctl
 fctl claude connect --made-at 2026-01-14   # …a token `claude setup-token` made that day: it runs out a year on
+fctl claude connect --name "Romanesco seat" # …named for what it's for, to tell it from your others
+fctl claude rename crd_01… "Romanesco seat" # name one (by its id, account or name): only you see it
+fctl claude rename "Romanesco seat" --clear # …or take its name away: it goes by its account or kind again
 fctl claude status               # your connections, their ids, when Claude last answered each, when a token runs out, how much of each plan is used, and which runners keep your token
 ```
 

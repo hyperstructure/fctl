@@ -39,6 +39,37 @@ describe("claudeOptions", () => {
     expect(options[3]?.label).toBe("old@company.example (reconnect it)");
   });
 
+  it("names each by the name you gave it, with its account and kind under it", () => {
+    const named = cred({ id: "crd_named", label: "Romanesco seat", account_email: "ada@company.example" });
+    const options = claudeOptions(me([named, { ...own, label: "Personal" }]), undefined, "Claude: ");
+    expect(options[0]?.label).toBe("Claude: your default (Personal)");
+    expect(options[1]).toMatchObject({
+      label: "Claude: Romanesco seat",
+      description: "ada@company.example · Claude login",
+    });
+  });
+
+  it("tells unnamed tokens apart by when they were added", () => {
+    const a = cred({
+      id: "crd_a",
+      kind: "setup_token",
+      remote_control: false,
+      created_at: Date.UTC(2026, 0, 5),
+    });
+    const b = cred({
+      id: "crd_b",
+      kind: "setup_token",
+      remote_control: false,
+      created_at: Date.UTC(2026, 5, 9),
+    });
+    const options = claudeOptions(me([a, b]), undefined);
+    expect(options.map((o) => o.label)).toEqual(["Your default", "Long-lived token", "Long-lived token"]);
+    expect(options[1]?.description).toMatch(/^added /);
+    expect(options[1]?.description).not.toBe(options[2]?.description);
+    // Alone, it needs no date, and its name says the rest.
+    expect(claudeOptions(me([a]), undefined)[1]?.description).toBeUndefined();
+  });
+
   it("names one that was removed instead of showing its id", () => {
     const options = claudeOptions(me([own]), "crd_gone", "Claude: ");
     expect(options.at(-1)).toMatchObject({ value: "crd_gone", label: "Claude: A connection you removed" });

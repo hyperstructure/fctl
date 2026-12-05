@@ -11,6 +11,7 @@ import { createContext, type ReactNode, useContext, useId, useState } from "reac
 import { ConnectClaude, type Way } from "@/components/claude/connect";
 import { Button, Dialog } from "@/components/ui";
 import type * as G from "@/gen";
+import { claudeName, kindName, namedConnection } from "@/lib/claude";
 import { runsOutWords } from "@/lib/claude-oversight";
 import type { Fix, Refusal, RefusedKind } from "@/lib/claude-refused";
 import { cn } from "@/lib/cn";
@@ -93,23 +94,14 @@ export function refusedText(fix: Fix, why: Refusal): string {
   return `${lead}${because} Messages to the agent fail the same way until the session moves to a connection that works.`;
 }
 
-/** What kind of connection it is, as Settings → Claude names one without a name of its own. */
-const kindName = (c: G.ClaudeCredentialInfo) =>
-  c.on_runners ? "Token on your runners" : c.kind === "oauth" ? "Claude login" : "Long-lived token";
-
-/** A connection by what people know it as: its account, its label, else its kind. */
-function connectionName(c: G.ClaudeCredentialInfo): string {
-  return c.account_email ?? c.label ?? kindName(c);
-}
-
 /**
  * What else there is to know of a connection, beside its name: its kind when the name isn't it,
  * whether new sessions run on it, and when a token runs out.
  */
 function connectionDetails(c: G.ClaudeCredentialInfo): string {
-  const named = !!(c.account_email ?? c.label);
   const facts = [
-    named && kindName(c),
+    c.label && c.account_email,
+    namedConnection(c) && kindName(c),
     c.is_default && "used for new sessions",
     c.kind !== "oauth" && c.expires_at && runsOutWords(c.expires_at, c.expiry_estimated),
   ].filter((f): f is string => !!f);
@@ -337,7 +329,7 @@ function ConnectionLine({ connection: c }: { connection: G.ClaudeCredentialInfo 
         {c.on_runners ? <ShieldCheck /> : c.kind === "oauth" ? <Radio /> : <KeyRound />}
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[13px] text-ink">{connectionName(c)}</span>
+        <span className="block truncate text-[13px] text-ink">{claudeName(c)}</span>
         {details && <span className="block truncate text-[12px] text-ink-4">{details}</span>}
       </span>
     </span>

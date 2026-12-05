@@ -314,6 +314,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
         api::PlanLimit,
         api::AddClaudeTokenRequest,
         api::AddClaudeOnRunnersRequest,
+        api::UpdateClaudeCredentialRequest,
         api::ClaudeLoginJob,
         api::ClaudeLoginState,
         api::ClaudeLoginCodeRequest,

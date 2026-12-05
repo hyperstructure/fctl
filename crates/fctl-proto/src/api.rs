@@ -5495,6 +5495,9 @@ pub enum CredentialStatus {
 pub struct ClaudeCredentialInfo {
     pub id: CredentialId,
     pub kind: ClaudeCredentialKind,
+    /// The name its person gave it, which says what it is for ("Work
+    /// seat"): it goes before its account and its kind wherever it is
+    /// named. Absent until they name it.
     pub label: Option<String>,
     pub account_email: Option<String>,
     pub subscription_type: Option<String>,
@@ -5827,6 +5830,20 @@ pub struct AddClaudeTokenRequest {
     /// out around then ([`ClaudeCredentialInfo::expiry_estimated`]). The
     /// same token connected again keeps the date it had.
     pub made_at: Option<Millis>,
+}
+
+/// `PATCH /api/v1/me/claude/{id}`: changes one of the caller's Claude
+/// connections.
+#[skip_serializing_none]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
+pub struct UpdateClaudeCredentialRequest {
+    /// Its name, which says what it is for ("Work seat"): `null` or `""`
+    /// for none, so that it goes by its account or its kind. Left out, it
+    /// stays. Its person sees it, never their workspaces' admins.
+    #[serde(default, with = "::serde_with::rust::double_option")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
+    pub label: Option<Option<String>>,
 }
 
 /// `POST /api/v1/me/claude/on-runners`: connects the Claude token the
