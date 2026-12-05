@@ -418,16 +418,36 @@ pub async fn update(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Res
             .filter(|l| !l.is_empty())
             .map(|l| fctl_domain::validate::name("label", l))
             .transpose()?;
-        let changed = q(
+        #[derive(serde::Deserialize)]
+        struct Owned {
+            #[serde(deserialize_with = "crate::db::int_bool", default)]
+            provisioned: bool,
+        }
+        let owned: Option<Owned> = q(
+            &ctx.db,
+            "SELECT provisioned FROM claude_credentials WHERE id = ? AND user_id = ?",
+            &[s(id), s(&user.id)],
+        )?
+        .first()
+        .await?;
+        let Some(owned) = owned else {
+            return Err(not_found("Credential"));
+        };
+        // Its admins named it, read its name (`api::provision::read`) and
+        // name the next one: a name of the person's would reach them.
+        if owned.provisioned {
+            return Err(validation(
+                "label",
+                "Your admins set this token, and its name: they rename it",
+            ));
+        }
+        q(
             &ctx.db,
             "UPDATE claude_credentials SET label = ?, updated_at = ? WHERE id = ? AND user_id = ?",
             &[os(label.as_deref()), n(ctx.now), s(id), s(&user.id)],
         )?
         .run()
         .await?;
-        if changed == 0 {
-            return Err(not_found("Credential"));
-        }
         // Not the name: admins read the log, and never see it.
         ctx.audit("claude.renamed", Some(id), None);
     }

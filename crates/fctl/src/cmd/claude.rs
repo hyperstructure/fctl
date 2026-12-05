@@ -450,13 +450,15 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             name: new,
             clear,
         } => {
-            let me = super::auth::account(&api).await?;
-            let c = find_connection(&me.claude, &connection, style::now_ms())?;
+            // A blank name (an unset variable, say) takes nothing away:
+            // only --clear does.
             let label = if clear {
                 None
             } else {
-                new.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty())
+                Some(checked_name(new.as_deref())?)
             };
+            let me = super::auth::account(&api).await?;
+            let c = find_connection(&me.claude, &connection, style::now_ms())?;
             let me = api.rename_claude(c.id.as_str(), label).await?;
             if json {
                 return style::print_json(&me);
@@ -474,6 +476,11 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
                 );
             }
             Ok(())
+        }
+        // Before anything connects, so that a name the control plane would
+        // refuse doesn't leave a connection behind an error.
+        ClaudeCmd::Connect { name: Some(n), .. } if checked_name(Some(&n)).is_err() => {
+            checked_name(Some(&n)).map(|_| ())
         }
         ClaudeCmd::Connect {
             on_runners: true,
@@ -616,13 +623,22 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
                     }
                     ClaudeLoginState::Succeeded { credential_id } => {
                         // A sign-in takes no name: the connection it made
-                        // gets it once it's there.
-                        if let Some(label) = label.as_ref().filter(|l| !l.trim().is_empty()) {
-                            api.rename_claude(
-                                credential_id.as_str(),
-                                Some(label.trim().to_owned()),
-                            )
-                            .await?;
+                        // gets it once it's there. It's connected whatever
+                        // the name does, so a failed rename only warns.
+                        if let Some(label) = &label
+                            && let Err(e) = api
+                                .rename_claude(
+                                    credential_id.as_str(),
+                                    Some(label.trim().to_owned()),
+                                )
+                                .await
+                        {
+                            eprintln!(
+                                "{}",
+                                style::amber(&format!(
+                                    "Connected, but not named: {e}. Name it with `fctl claude rename {credential_id} <name>`."
+                                ))
+                            );
                         }
                         if json {
                             return style::print_json(&job);
@@ -642,6 +658,16 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             bail!("The sign-in timed out")
         }
     }
+}
+
+/// A connection's new name, as the control plane takes it: trimmed, not
+/// blank, at most 80 characters.
+fn checked_name(name: Option<&str>) -> Result<String> {
+    let name = name.unwrap_or_default();
+    if name.trim().is_empty() {
+        bail!("Give it a name, or take its name away with --clear");
+    }
+    fctl_domain::validate::name("label", name).map_err(|e| anyhow::anyhow!(e.message))
 }
 
 /// What `fctl claude connect --login` says of the runner its sign-in runs
@@ -766,6 +792,20 @@ mod tests {
         );
         assert!(picked(&mine, "old seat").is_err_and(|e| e.contains("needs reconnecting")));
         Ok(())
+    }
+
+    #[test]
+    fn a_blank_or_long_name_is_refused_before_anything_changes() {
+        assert_eq!(
+            checked_name(Some("  Romanesco   seat ")).ok(),
+            Some("Romanesco seat".into())
+        );
+        assert!(checked_name(Some("  ")).is_err_and(|e| e.to_string().contains("--clear")));
+        assert!(checked_name(None).is_err());
+        assert!(
+            checked_name(Some(&"x".repeat(81)))
+                .is_err_and(|e| e.to_string() == "Use at most 80 characters")
+        );
     }
 
     #[test]

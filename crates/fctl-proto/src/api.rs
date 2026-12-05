@@ -5840,7 +5840,9 @@ pub struct AddClaudeTokenRequest {
 pub struct UpdateClaudeCredentialRequest {
     /// Its name, which says what it is for ("Work seat"): `null` or `""`
     /// for none, so that it goes by its account or its kind. Left out, it
-    /// stays. Its person sees it, never their workspaces' admins.
+    /// stays. Its person sees it, never their workspaces' admins. A
+    /// connection an admin token set (`provisioned`) keeps the name its
+    /// admins gave it: renaming it is refused.
     #[serde(default, with = "::serde_with::rust::double_option")]
     #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
     pub label: Option<Option<String>>,

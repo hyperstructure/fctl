@@ -104,6 +104,13 @@ describe("naming a Claude connection", () => {
     await flush();
     expect(claudeRename).toHaveBeenCalledWith("crd_seat", null);
   });
+  it("leaves the name of a token its admins set to them", () => {
+    const view = render(
+      <ConnectionName credential={{ ...seat, provisioned: true, label: "Acme seat" }} invite />,
+    );
+    expect(view.querySelector("button")).toBeNull();
+    expect(view.textContent).toBe("Acme seat");
+  });
 });
 
 describe("the workspaces a Claude connection runs", () => {

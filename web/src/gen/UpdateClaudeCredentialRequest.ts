@@ -8,6 +8,8 @@ export type UpdateClaudeCredentialRequest = {
 /**
  * Its name, which says what it is for ("Work seat"): `null` or `""`
  * for none, so that it goes by its account or its kind. Left out, it
- * stays. Its person sees it, never their workspaces' admins.
+ * stays. Its person sees it, never their workspaces' admins. A
+ * connection an admin token set (`provisioned`) keeps the name its
+ * admins gave it: renaming it is refused.
  */
 label?: string | null, };

@@ -20,7 +20,8 @@ const unnamed = (c: G.ClaudeCredentialInfo) => c.account_email ?? kindName(c);
  * A connection's name, which its person changes in place: Enter or leaving the field saves, Escape
  * cancels, and an empty name takes it away, so that it goes by its account or its kind again. The
  * pencil shows on hover and focus, and always on touch; where `invite` (more connections than one,
- * and this one has no name of its own), it always shows, as naming is what tells them apart.
+ * and this one has no name of its own), it always shows, as naming is what tells them apart. A token
+ * an admin token set keeps the name its admins gave it, which they read: it doesn't rename here.
  */
 export function ConnectionName({
   credential: c,
@@ -57,6 +58,14 @@ export function ConnectionName({
     if (next === (c.label ?? "")) stop();
     else rename.mutate(next || null);
   };
+  // Its admins named it, and read the name: it stays theirs to change.
+  if (c.provisioned)
+    return (
+      <div className="flex min-w-0 items-center gap-2" title="Your admins set this token, and its name">
+        <span className="truncate">{claudeName(c)}</span>
+        {children}
+      </div>
+    );
   if (editing)
     return (
       <form
