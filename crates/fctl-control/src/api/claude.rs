@@ -406,6 +406,57 @@ async fn stop_running(ctx: &Ctx, running: &[(&str, Option<&str>)]) {
     }
 }
 
+/// `PATCH /api/v1/me/claude/{id}`: names one of the caller's connections,
+/// or takes its name away.
+pub async fn update(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Response> {
+    let body: UpdateClaudeCredentialRequest = http::body(req).await?;
+    let user = ctx.user()?.clone();
+    if let Some(label) = body.label {
+        let label = label
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| fctl_domain::validate::name("label", l))
+            .transpose()?;
+        #[derive(serde::Deserialize)]
+        struct Owned {
+            #[serde(deserialize_with = "crate::db::int_bool", default)]
+            provisioned: bool,
+        }
+        let owned: Option<Owned> = q(
+            &ctx.db,
+            "SELECT provisioned FROM claude_credentials WHERE id = ? AND user_id = ?",
+            &[s(id), s(&user.id)],
+        )?
+        .first()
+        .await?;
+        let Some(owned) = owned else {
+            return Err(not_found("Credential"));
+        };
+        // Its admins named it, read its name (`api::provision::read`) and
+        // name the next one: a name of the person's would reach them.
+        if owned.provisioned {
+            return Err(validation(
+                "label",
+                "Your admins set this token, and its name: they rename it",
+            ));
+        }
+        q(
+            &ctx.db,
+            "UPDATE claude_credentials SET label = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+            &[os(label.as_deref()), n(ctx.now), s(id), s(&user.id)],
+        )?
+        .run()
+        .await?;
+        // Not the name: admins read the log, and never see it.
+        ctx.audit("claude.renamed", Some(id), None);
+    }
+    let user = auth::user_by_id(ctx, &user.id)
+        .await?
+        .ok_or_else(|| not_found("User"))?;
+    http::ok(&auth::me(ctx, &user).await?)
+}
+
 pub async fn set_default(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     let user = ctx.user()?.clone();
     let owned: Option<crate::db::Count> = q(

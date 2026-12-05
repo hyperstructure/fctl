@@ -615,7 +615,7 @@ state (`none`, `unused`, `works`, `ended`), when their long-lived token
 runs out (`runs_out_at`, `runs_out_estimated`), whether their sessions
 wait for a usage limit to reset (`paused_until`), and, as much as they
 see, the connection's kind, plan and last answer and the limit pauses of
-7 and 30 days; never a token, its account or its label. They choose how
+7 and 30 days; never a token, its account or a name its person gave it. They choose how
 much they see and how they hear by email (`claude_oversight`,
 `claude_limit_pauses`, `claude_admin_email` in `PATCH
 /api/v1/workspaces/{id}`), within what the instance's admins let them
@@ -624,7 +624,11 @@ much they see and how they hear by email (`claude_oversight`,
 /api/v1/admin/claude` to them, and `claude_refusals`)
 ([Claude seats](organizations.md#claude-seats)). People connect a
 long-lived token with `POST /api/v1/me/claude/token`, `{"token", "label",
-"made_at"}`.
+"made_at"}`, and name a connection, or take its name away, with `PATCH
+/api/v1/me/claude/{id}`, `{"label": "Romanesco seat"}` (`null` or `""`
+for none, so that it goes by its account or its kind). A token an admin
+token set keeps the name its admins gave it, which the admin API reads:
+renaming it is refused.
 
 ## Sign-in rules
 

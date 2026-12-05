@@ -19,6 +19,35 @@ export function connectionIn(
   return chosen ?? working.find((c) => c.is_default) ?? newest;
 }
 
+/** What kind of connection it is, as one without a name of its own goes by. */
+export function kindName(c: Pick<G.ClaudeCredentialInfo, "kind" | "on_runners">): string {
+  return c.on_runners ? "Token on your runners" : c.kind === "oauth" ? "Claude login" : "Long-lived token";
+}
+
+/** A connection as you know it: the name you gave it, else its account, else its kind. */
+export function claudeName(c: G.ClaudeCredentialInfo): string {
+  return c.label ?? c.account_email ?? kindName(c);
+}
+
+/** Whether it goes by a name or an account, rather than by its kind. */
+export const namedConnection = (c: G.ClaudeCredentialInfo): boolean => !!(c.label ?? c.account_email);
+
+/**
+ * Where a connection serves: `runs`, the workspaces whose sessions run on it (those that chose it,
+ * and those that chose none while it is the one they fall back on); `waits`, those that chose it
+ * after it stopped working, whose sessions run on another until it's reconnected.
+ */
+export function workspacesOn<W extends Pick<G.Workspace, "id" | "claude">>(
+  c: G.ClaudeCredentialInfo,
+  me: Pick<G.Me, "claude"> | null | undefined,
+  workspaces: readonly W[],
+): { runs: W[]; waits: W[] } {
+  return {
+    runs: workspaces.filter((w) => connectionIn(me, w)?.id === c.id),
+    waits: c.status === "active" ? [] : workspaces.filter((w) => w.claude === c.id),
+  };
+}
+
 /** Whether your sessions in `w` run on the token you keep on your runners. */
 export function tokenOnRunnersIn(
   me: Pick<G.Me, "claude"> | null | undefined,

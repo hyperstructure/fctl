@@ -2085,6 +2085,16 @@ impl Api {
         .await
     }
 
+    /// Names one of your Claude connections, or, with `None`, takes its
+    /// name away, so that it goes by its account or its kind.
+    pub async fn rename_claude(&self, id: &str, label: Option<String>) -> Result<Me> {
+        self.patch(
+            &format!("/me/claude/{}", enc(id)),
+            &UpdateClaudeCredentialRequest { label: Some(label) },
+        )
+        .await
+    }
+
     pub async fn start_claude_login(&self) -> Result<ClaudeLoginJob> {
         self.post("/me/claude/login", &serde_json::json!({})).await
     }

@@ -519,6 +519,8 @@ function sentence(e: G.AuditEntry, names: AuditNames): AuditPart[] {
       return ["connected a Claude subscription"];
     case "claude.removed":
       return ["removed a Claude connection"];
+    case "claude.renamed":
+      return ["renamed a Claude connection"];
     case "claude.token_set":
       return ["set the Claude token of ", user(t)];
     case "claude.token_removed":

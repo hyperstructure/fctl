@@ -2,9 +2,9 @@
 // each, which one an address opens, and what the list of them on a phone says about each.
 
 import type * as G from "@/gen";
+import { claudeName } from "./claude";
 import { daysLeft, yourClaude } from "./claude-oversight";
 import { FEW_RECOVERY_CODES } from "./two-factor";
-import { claudeName } from "./workspaces";
 
 export const SETTINGS_TABS = [
   "profile",

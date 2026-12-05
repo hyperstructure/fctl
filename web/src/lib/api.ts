@@ -575,6 +575,9 @@ export const api = {
     request<G.ClaudeLoginJob>("POST", `/me/claude/login/${enc(id)}/code`, { code }),
   claudeDefault: (id: string) => request<G.Me>("POST", `/me/claude/${enc(id)}/default`, {}),
   claudeRemove: (id: string) => request<G.Me>("DELETE", `/me/claude/${enc(id)}`),
+  /** Names a connection; `null` takes its name away. */
+  claudeRename: (id: string, label: string | null) =>
+    request<G.Me>("PATCH", `/me/claude/${enc(id)}`, { label } satisfies G.UpdateClaudeCredentialRequest),
 
   runners: () => request<G.RunnerList>("GET", "/runners"),
   createRunner: (b: G.CreateRunnerRequest) => request<G.RunnerRegistration>("POST", "/runners", b),

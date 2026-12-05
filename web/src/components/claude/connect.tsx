@@ -7,7 +7,17 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Info, KeyRound, Minus, Radio } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { Banner, Button, buttonClass, CodeBox, Input, SecretInput, Spinner, toast } from "@/components/ui";
+import {
+  Banner,
+  Button,
+  buttonClass,
+  CodeBox,
+  Field,
+  Input,
+  SecretInput,
+  Spinner,
+  toast,
+} from "@/components/ui";
 import type * as G from "@/gen";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -80,7 +90,11 @@ export function ConnectClaude({
           recommended
           facts={TOKEN_FACTS}
         >
-          <TokenFlow onRunners={me.claude.some((c) => c.on_runners)} onConnected={() => onWay(null)} />
+          <TokenFlow
+            onRunners={me.claude.some((c) => c.on_runners)}
+            others={!first}
+            onConnected={() => onWay(null)}
+          />
         </WayCard>
         <WayCard
           name={name}
@@ -219,7 +233,16 @@ const PLACES: { value: Place; label: string; hint: string }[] = [
 ];
 
 /** A long-lived token: who keeps it, then the steps for that. */
-function TokenFlow({ onRunners, onConnected }: { onRunners: boolean; onConnected: () => void }) {
+function TokenFlow({
+  onRunners,
+  others,
+  onConnected,
+}: {
+  onRunners: boolean;
+  /** You have other connections: it can take a name that tells it apart. */
+  others: boolean;
+  onConnected: () => void;
+}) {
   const [place, setPlace] = useState<Place>("fctl");
   const name = useId();
   // You keep one on your runners already: what is left is giving fctl one.
@@ -259,7 +282,7 @@ function TokenFlow({ onRunners, onConnected }: { onRunners: boolean; onConnected
       )}
       {/* Both stay, one hidden, so that a pasted token is still there after a look at the other. */}
       <div hidden={runners}>
-        <PasteSteps onConnected={onConnected} />
+        <PasteSteps others={others} onConnected={onConnected} />
       </div>
       {!onRunners && (
         <div hidden={!runners}>
@@ -312,20 +335,28 @@ function madeHint(made: Made, day: number | undefined, now: number): string {
 }
 
 /** Making a long-lived token and giving it to fctl, and when it was made, which says when it runs out. */
-function PasteSteps({ onConnected }: { onConnected: () => void }) {
+function PasteSteps({ others, onConnected }: { others: boolean; onConnected: () => void }) {
   const [token, setToken] = useState("");
   const [made, setMade] = useState<Made>("now");
   const [day, setDay] = useState("");
+  const [label, setLabel] = useState("");
   const name = useId();
+  const form = useId();
   const now = Date.now();
   const madeAt = made === "now" ? now : made === "earlier" ? dayStart(day) : undefined;
   const add = useMutation({
-    mutationFn: () => api.claudeToken({ token: token.trim(), made_at: made === "now" ? Date.now() : madeAt }),
+    mutationFn: () =>
+      api.claudeToken({
+        token: token.trim(),
+        made_at: made === "now" ? Date.now() : madeAt,
+        label: (others && label.trim()) || undefined,
+      }),
     onSuccess: (m) => {
       queryClient.setQueryData(keys.me, m);
       setToken("");
       setMade("now");
       setDay("");
+      setLabel("");
       toast("Claude connected: new sessions run on the token");
       onConnected();
     },
@@ -341,6 +372,7 @@ function PasteSteps({ onConnected }: { onConnected: () => void }) {
       </Step>
       <Step n={2} done={false} title="Paste it here">
         <form
+          id={form}
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
@@ -404,6 +436,25 @@ function PasteSteps({ onConnected }: { onConnected: () => void }) {
           </div>
           <p className="text-[12.5px] leading-relaxed text-ink-3">{madeHint(made, madeAt, now)}</p>
         </fieldset>
+        {others && (
+          <Field
+            label="Name"
+            hint="Optional. Say what it's for, such as a team or a plan: your workspaces' pickers show it. Only you see it."
+          >
+            {(id) => (
+              // Enter here connects too.
+              <Input
+                id={id}
+                form={form}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Work seat"
+                maxLength={80}
+                autoComplete="off"
+              />
+            )}
+          </Field>
+        )}
         {add.error && (
           <p className="text-[12.5px] text-danger" role="alert">
             {add.error.message}

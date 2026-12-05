@@ -253,7 +253,7 @@ describe("your Claude connections, as they run out and end", () => {
       }),
     ]);
     expect(page.textContent).toMatch(
-      /Inference only · no Remote Control · Claude answered 2 hours ago · runs out around /,
+      /Personal.*Long-lived token · inference only · no Remote Control · Claude answered 2 hours ago · runs out around /,
     );
     expect(page.textContent).not.toContain("Connect a new token");
   });
@@ -279,7 +279,7 @@ describe("your Claude connections, as they run out and end", () => {
 
   it("sends people to their admins for the next token an admin token set", () => {
     const page = claudePage([token({ provisioned: true, expires_at: Date.now() + 5 * day })]);
-    expect(page.textContent).toContain("Set by your admins · inference only");
+    expect(page.textContent).toContain("Long-lived token · set by your admins · inference only");
     expect(page.textContent).toContain(
       "Your admins set this token, and set the next one: ask them if it doesn't come before then, or connect one of your own here.",
     );

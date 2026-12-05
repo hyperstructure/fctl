@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CONNECT_ID, ConnectClaude, EndedLogin, EndedToken, type Way } from "@/components/claude/connect";
+import { ConnectionName, ConnectionWorkspaces } from "@/components/claude/connection";
 import { OnRunnersDetails } from "@/components/claude/on-runners";
 import { KeepTokenOut } from "@/components/claude/stand-in";
 import { PasskeySettings } from "@/components/passkeys/settings";
@@ -73,7 +74,7 @@ import type * as G from "@/gen";
 import { api, clickConfirmed, confirmFirst, emails, linearLinkUrl, workspaces as wsApi } from "@/lib/api";
 import { forgetLog } from "@/lib/app-log";
 import { avatarImage } from "@/lib/avatar-image";
-import { tokenOnRunnersIn } from "@/lib/claude";
+import { kindName, namedConnection, tokenOnRunnersIn } from "@/lib/claude";
 import { fullDay, runsOutWords, SOON_DAYS, within } from "@/lib/claude-oversight";
 import { cn } from "@/lib/cn";
 import { withAlpha } from "@/lib/color";
@@ -815,6 +816,8 @@ function Workspaces({ me }: { me: G.Me }) {
 function Claude({ me }: { me: G.Me }) {
   // Which way to connect is open: the recommended one until you have a connection.
   const [way, setWay] = useState<Way | null>(() => (me.claude.length === 0 ? "token" : null));
+  // Which of them runs your sessions where.
+  const workspaces = useWorkspaces();
   const remove = useMutation({
     mutationFn: (id: string) => api.claudeRemove(id),
     onSuccess: (m) => queryClient.setQueryData(keys.me, m),
@@ -868,28 +871,17 @@ function Claude({ me }: { me: G.Me }) {
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13.5px] text-ink">
-                      {c.account_email ??
-                        c.label ??
-                        (c.on_runners
-                          ? "Token on your runners"
-                          : c.kind === "oauth"
-                            ? "Claude login"
-                            : "Long-lived token")}
-                      {c.is_default && (
-                        <span className="ml-2 rounded-full bg-raised px-1.5 py-0.5 text-[10.5px] text-ink-3">
-                          used for new sessions
-                        </span>
-                      )}
+                    <div className="text-[13.5px] text-ink">
+                      <ConnectionName credential={c} invite={me.claude.length > 1 && !c.label}>
+                        {c.is_default && (
+                          <span className="shrink-0 rounded-full bg-raised px-1.5 py-0.5 text-[10.5px] text-ink-3">
+                            used for new sessions
+                          </span>
+                        )}
+                      </ConnectionName>
                     </div>
                     <div className="text-[12px] text-ink-4">
-                      {c.on_runners
-                        ? "Kept on your runners · never given to fctl · no Remote Control"
-                        : c.kind === "oauth"
-                          ? "Full login · Remote Control"
-                          : c.provisioned
-                            ? "Set by your admins · inference only · no Remote Control"
-                            : "Inference only · no Remote Control"}
+                      {connectionKind(c)}
                       {planOf(c) && ` · ${planOf(c)}`}
                       {c.status === "invalid" && <span className="text-danger"> · needs reconnecting</span>}
                       {c.status !== "invalid" && c.answered_at
@@ -913,6 +905,9 @@ function Claude({ me }: { me: G.Me }) {
                   </button>
                 </div>
                 <div className="mt-3 flex flex-col gap-4 pl-11">
+                  {workspaces.data && (
+                    <ConnectionWorkspaces credential={c} me={me} workspaces={workspaces.data.workspaces} />
+                  )}
                   {c.status === "invalid" && c.kind === "oauth" && !c.on_runners && (
                     <EndedLogin onReconnect={reconnect} />
                   )}
@@ -943,6 +938,24 @@ function Claude({ me }: { me: G.Me }) {
       </div>
     </Section>
   );
+}
+
+/**
+ * What kind of connection it is, first in its line of facts: its account where a name of yours goes
+ * before it, and its kind where its name isn't that.
+ */
+function connectionKind(c: G.ClaudeCredentialInfo): string {
+  const facts = c.on_runners
+    ? ["never given to fctl", "no Remote Control"]
+    : c.kind === "oauth"
+      ? ["Remote Control"]
+      : [c.provisioned && "set by your admins", "inference only", "no Remote Control"];
+  // Without a name, the title is the kind, or the account a full login signed in with.
+  const head = namedConnection(c)
+    ? [c.label && c.account_email, kindName(c)]
+    : [c.on_runners ? "Kept on your runners" : c.kind === "oauth" ? "Full login" : undefined];
+  const line = [...head, ...facts].filter((f): f is string => !!f).join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 /** A long-lived token fctl keeps, which runs out a year after it was made: it has a date. */

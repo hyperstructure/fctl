@@ -39,6 +39,29 @@ pub enum ClaudeCmd {
         /// the year from today and says it runs out around then.
         #[arg(long, value_name = "DAY", conflicts_with_all = ["login", "on_runners"], value_parser = super::claude_overview::made_at)]
         made_at: Option<i64>,
+        /// A name that says what it is for ("Work seat"), which you tell
+        /// your connections apart by here, in the web app and in each
+        /// workspace's choice of connection. `fctl claude rename` changes it.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+    },
+    /// Name one of your connections, or take its name away, so that you
+    /// can tell them apart: the name goes before its account and its kind
+    /// wherever it is shown. Only you see it, never your workspaces'
+    /// admins.
+    #[command(
+        after_help = "Examples:\n  fctl claude rename crd_01KF… \"Romanesco seat\"\n  fctl claude rename ada@example.com Personal\n  fctl claude rename Personal --clear"
+    )]
+    Rename {
+        /// The connection: its id (`fctl claude status` lists them), its
+        /// account, its name, or `on-runners`.
+        connection: String,
+        /// Its new name, at most 80 characters.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        name: Option<String>,
+        /// Take its name away: it goes by its account, else its kind.
+        #[arg(long)]
+        clear: bool,
     },
     /// Show connected subscriptions, when Claude last answered each, when a
     /// long-lived token runs out, and how much of each plan's limits is used.
@@ -78,11 +101,12 @@ pub(crate) const ON_RUNNERS: &str = "on-runners";
 pub(crate) const NO_CONNECTION: &str =
     "You have no Claude connection yet: connect one with `fctl claude connect`.";
 
-/// How a connection reads in lists: its account, else its label, else its kind.
+/// How a connection reads in lists: the name its person gave it, else its
+/// account, else its kind.
 fn name(c: &ClaudeCredentialInfo) -> String {
-    c.account_email
+    c.label
         .clone()
-        .or_else(|| c.label.clone())
+        .or_else(|| c.account_email.clone())
         .unwrap_or_else(|| {
             if c.on_runners {
                 "On your runners".into()
@@ -121,10 +145,28 @@ fn about(c: &ClaudeCredentialInfo) -> String {
     about
 }
 
-/// One of your connections that sessions can run on: the one whose id is
-/// `which`, the one you keep on your runners for `on-runners`, else the
-/// working one whose account or label it is.
+/// One of your connections that sessions can run on: the one
+/// [`find_connection`] finds, while it works.
 pub(crate) fn pick_connection<'a>(
+    mine: &'a [ClaudeCredentialInfo],
+    which: &str,
+    now: i64,
+) -> Result<&'a ClaudeCredentialInfo> {
+    let c = find_connection(mine, which, now)?;
+    if c.status != CredentialStatus::Active {
+        bail!(
+            "{} ({}) needs reconnecting, so sessions can't run on it: `fctl claude connect` adds a new connection",
+            name(c),
+            c.id
+        );
+    }
+    Ok(c)
+}
+
+/// One of your connections: the one whose id is `which`, the one you keep
+/// on your runners for `on-runners`, else the one whose name or account it
+/// is, the working one where several are.
+fn find_connection<'a>(
     mine: &'a [ClaudeCredentialInfo],
     which: &str,
     now: i64,
@@ -145,7 +187,7 @@ pub(crate) fn pick_connection<'a>(
             let named: Vec<&ClaudeCredentialInfo> = mine
                 .iter()
                 .filter(|c| {
-                    [&c.account_email, &c.label]
+                    [&c.label, &c.account_email]
                         .into_iter()
                         .flatten()
                         .any(|n| n.eq_ignore_ascii_case(which))
@@ -158,7 +200,7 @@ pub(crate) fn pick_connection<'a>(
                 .collect();
             match (working.as_slice(), named.first().copied()) {
                 ([c], _) => *c,
-                // It needs reconnecting, which is said below.
+                // It needs reconnecting, which pick_connection says.
                 ([], Some(c)) => c,
                 ([], None) if mine.is_empty() => bail!(NO_CONNECTION),
                 ([], None) => bail!(
@@ -179,13 +221,6 @@ pub(crate) fn pick_connection<'a>(
             }
         }
     };
-    if c.status != CredentialStatus::Active {
-        bail!(
-            "{} ({}) needs reconnecting, so sessions can't run on it: `fctl claude connect` adds a new connection",
-            name(c),
-            c.id
-        );
-    }
     Ok(c)
 }
 
@@ -356,13 +391,19 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             };
             for c in &me.claude {
                 println!(
-                    "{} {} · {}{}{}",
+                    "{} {} · {}{}{}{}",
                     if c.is_default {
                         style::accent("●")
                     } else {
                         style::dim("○")
                     },
-                    name(c),
+                    style::terminal_safe(&name(c)),
+                    // A named login says its account too.
+                    c.label
+                        .as_ref()
+                        .and(c.account_email.as_ref())
+                        .map(|a| format!("{a} · "))
+                        .unwrap_or_default(),
                     about(c),
                     if c.status == CredentialStatus::Active {
                         String::new()
@@ -404,10 +445,49 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             );
             Ok(())
         }
-        ClaudeCmd::Connect {
-            on_runners: true, ..
+        ClaudeCmd::Rename {
+            connection,
+            name: new,
+            clear,
         } => {
-            let me = api.add_claude_on_runners(None).await?;
+            // A blank name (an unset variable, say) takes nothing away:
+            // only --clear does.
+            let label = if clear {
+                None
+            } else {
+                Some(checked_name(new.as_deref())?)
+            };
+            let me = super::auth::account(&api).await?;
+            let c = find_connection(&me.claude, &connection, style::now_ms())?;
+            let me = api.rename_claude(c.id.as_str(), label).await?;
+            if json {
+                return style::print_json(&me);
+            }
+            if let Some(c) = me.claude.iter().find(|r| r.id == c.id) {
+                println!(
+                    "{} {} {}",
+                    style::accent("✓"),
+                    if c.label.is_some() {
+                        "Named it"
+                    } else {
+                        "It goes by its account or its kind again:"
+                    },
+                    style::terminal_safe(&name(c))
+                );
+            }
+            Ok(())
+        }
+        // Before anything connects, so that a name the control plane would
+        // refuse doesn't leave a connection behind an error.
+        ClaudeCmd::Connect { name: Some(n), .. } if checked_name(Some(&n)).is_err() => {
+            checked_name(Some(&n)).map(|_| ())
+        }
+        ClaudeCmd::Connect {
+            on_runners: true,
+            name: label,
+            ..
+        } => {
+            let me = api.add_claude_on_runners(label).await?;
             if json {
                 return style::print_json(&me);
             }
@@ -434,6 +514,7 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             token,
             login: false,
             made_at,
+            name: label,
             ..
         } => {
             // Before the token is asked for: a day it can't be is said now.
@@ -456,7 +537,7 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
                     crate::prompt::read_secret("Paste the token (input hidden): ")?
                 }
             };
-            let me = api.add_claude_token(&token, None, made_at).await?;
+            let me = api.add_claude_token(&token, label, made_at).await?;
             if json {
                 return style::print_json(&me);
             }
@@ -494,7 +575,11 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             );
             Ok(())
         }
-        ClaudeCmd::Connect { login: true, .. } => {
+        ClaudeCmd::Connect {
+            login: true,
+            name: label,
+            ..
+        } => {
             let mut job = api.start_claude_login().await?;
             match &job.runner {
                 Some(r) if r.yours => println!(
@@ -536,7 +621,25 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
                         job = api.submit_claude_code(&job.id.0, &code).await?;
                         continue;
                     }
-                    ClaudeLoginState::Succeeded { .. } => {
+                    ClaudeLoginState::Succeeded { credential_id } => {
+                        // A sign-in takes no name: the connection it made
+                        // gets it once it's there. It's connected whatever
+                        // the name does, so a failed rename only warns.
+                        if let Some(label) = &label
+                            && let Err(e) = api
+                                .rename_claude(
+                                    credential_id.as_str(),
+                                    Some(label.trim().to_owned()),
+                                )
+                                .await
+                        {
+                            eprintln!(
+                                "{}",
+                                style::amber(&format!(
+                                    "Connected, but not named: {e}. Name it with `fctl claude rename {credential_id} <name>`."
+                                ))
+                            );
+                        }
                         if json {
                             return style::print_json(&job);
                         }
@@ -555,6 +658,16 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
             bail!("The sign-in timed out")
         }
     }
+}
+
+/// A connection's new name, as the control plane takes it: trimmed, not
+/// blank, at most 80 characters.
+fn checked_name(name: Option<&str>) -> Result<String> {
+    let name = name.unwrap_or_default();
+    if name.trim().is_empty() {
+        bail!("Give it a name, or take its name away with --clear");
+    }
+    fctl_domain::validate::name("label", name).map_err(|e| anyhow::anyhow!(e.message))
 }
 
 /// What `fctl claude connect --login` says of the runner its sign-in runs
@@ -655,6 +768,44 @@ mod tests {
         );
         assert_eq!(picked(&[], "ada@example.com"), Err(NO_CONNECTION.into()));
         Ok(())
+    }
+
+    #[test]
+    fn a_connection_goes_by_its_name_before_its_account() -> Result<()> {
+        let mut login = connection("crd_01ADA", "oauth", Some("ada@example.com"), "active", 0)?;
+        assert_eq!(name(&login), "ada@example.com");
+        login.label = Some("Romanesco seat".into());
+        assert_eq!(name(&login), "Romanesco seat");
+        assert_eq!(
+            name(&connection("crd_01T", "setup_token", None, "active", 0)?),
+            "setup_token"
+        );
+        // One that ended can still be renamed, but sessions can't take it.
+        let mut ended = connection("crd_01OLD", "setup_token", None, "invalid", 0)?;
+        ended.label = Some("Old seat".into());
+        let mine = [login, ended];
+        assert_eq!(
+            find_connection(&mine, "old seat", NOW)
+                .map(|c| c.id.to_string())
+                .ok(),
+            Some("crd_01OLD".into())
+        );
+        assert!(picked(&mine, "old seat").is_err_and(|e| e.contains("needs reconnecting")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_or_long_name_is_refused_before_anything_changes() {
+        assert_eq!(
+            checked_name(Some("  Romanesco   seat ")).ok(),
+            Some("Romanesco seat".into())
+        );
+        assert!(checked_name(Some("  ")).is_err_and(|e| e.to_string().contains("--clear")));
+        assert!(checked_name(None).is_err());
+        assert!(
+            checked_name(Some(&"x".repeat(81)))
+                .is_err_and(|e| e.to_string() == "Use at most 80 characters")
+        );
     }
 
     #[test]

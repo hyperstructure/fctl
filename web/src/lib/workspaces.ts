@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type * as G from "@/gen";
 import { workspaces as workspacesApi } from "./api";
+import { claudeName, kindName, namedConnection } from "./claude";
+import { shortDay } from "./claude-oversight";
 import { pending, withPendingProjects, withPendingWorkspaces } from "./order";
 import { keys, queryClient, useMe, useWorkspaces } from "./queries";
 import { planOf } from "./usage";
@@ -278,22 +280,43 @@ export function useFactorsWatch() {
   }, [factors]);
 }
 
-/** How a Claude connection reads in lists: its account, else its label. */
-export const claudeName = (c: G.ClaudeCredentialInfo) =>
-  c.account_email ?? c.label ?? (c.on_runners ? "Token on your runners" : "Claude");
+/**
+ * What a picker says under a working connection: its account where a name of yours stands for it,
+ * its kind where its name isn't that, and its plan; and when it was connected, where another goes by
+ * the same name.
+ */
+function aboutConnection(
+  c: G.ClaudeCredentialInfo,
+  all: readonly G.ClaudeCredentialInfo[],
+): string | undefined {
+  if (c.on_runners) return "Kept on your runners: sessions run only on yours that keep it";
+  const twin = all.some((o) => o.id !== c.id && o.status === "active" && claudeName(o) === claudeName(c));
+  return (
+    [
+      c.label && c.account_email,
+      namedConnection(c) && kindName(c),
+      planOf(c),
+      twin && `added ${shortDay(c.created_at)}`,
+    ]
+      .filter((f): f is string => !!f)
+      .join(" · ") || undefined
+  );
+}
 
 /**
  * The Claude connections someone's sessions in a workspace can run on:
  * their default, then each working one, and the one chosen there even
  * when it stopped working, so the picker says so instead of showing an id.
- * `prefix` goes before each label (in a row of other things).
+ * Each goes by its name ([`claudeName`]). `prefix` goes before each label
+ * (in a row of other things).
  */
 export function claudeOptions(
   me: G.Me | null | undefined,
   current: string | undefined,
   prefix = "",
 ): { value: string; label: string; description?: string }[] {
-  const fallback = me?.claude.find((c) => c.is_default);
+  const mine = me?.claude ?? [];
+  const fallback = mine.find((c) => c.is_default);
   const options: { value: string; label: string; description?: string }[] = [
     {
       value: "default",
@@ -302,14 +325,12 @@ export function claudeOptions(
       description: "The one Settings → Claude marks as default",
     },
   ];
-  for (const c of me?.claude ?? []) {
+  for (const c of mine) {
     if (c.status === "active")
       options.push({
         value: c.id,
         label: `${prefix}${claudeName(c)}`,
-        description: c.on_runners
-          ? "Kept on your runners: sessions run only on yours that keep it"
-          : (planOf(c) ?? c.kind),
+        description: aboutConnection(c, mine),
       });
     else if (c.id === current)
       options.push({
