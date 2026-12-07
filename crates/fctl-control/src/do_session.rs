@@ -1378,6 +1378,7 @@ impl SessionObject {
                 },
             );
             self.keep_held_reviews(&kept, now).await;
+            self.findings_held_wake(now).await;
             return Ok(held(in_a_row));
         }
         // Counted before the message waits for a resume, so that another
@@ -1535,6 +1536,33 @@ impl SessionObject {
         kept.retain(|h| h.review != b.review);
         self.keep_held_reviews(&kept, now).await;
         Ok(delivered)
+    }
+
+    /// fctl held back a review's findings from the agent: the autopilot
+    /// that started the session, or manages it, hears of it now while the
+    /// session rests (`fctl_domain::autopilot::held_findings_wake`), its
+    /// pull request marked (`ReviewCheck::held_after`), as nothing else
+    /// would bring the agent back to them before a person did. One at work
+    /// wakes it as its turn ends.
+    async fn findings_held_wake(&self, now: i64) {
+        let Some(mut s) = self.summary() else { return };
+        let messaged = s.messaged_at.is_some_and(|m| m >= s.updated_at);
+        if !heard_by_autopilot(&s)
+            || !fctl_domain::autopilot::held_findings_wake(
+                s.status,
+                s.status_reason.as_deref(),
+                messaged,
+            )
+            || !self.managed(&s).await
+        {
+            return;
+        }
+        // It changed for its autopilot's wake, which lists those that did
+        // since it last woke.
+        s.updated_at = now;
+        self.save_summary(&s);
+        self.mark_dirty(now).await;
+        self.wake_autopilot(&s, now);
     }
 
     /// The reviews whose findings fctl holds back from the agent, one for

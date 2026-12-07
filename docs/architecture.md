@@ -2661,7 +2661,10 @@ posts what it found on GitHub
    (`crate::reviews::rounds_of`), and the count starts again with it. Only a review its pull request
    shows as held passes on (`shows_held`), not one a newer review of it
    took the place of. A person's message, here or on
-   GitHub, ends the pause too, and drops what was held. The review's `PostedReview.sent_to` names the session,
+   GitHub, ends the pause too, and drops what was held. An autopilot that
+   started the session, or manages it, hears of the pause and passes the
+   findings on itself ([Autopilots](#autopilots), point 3), and the
+   transcript names it then (`shop's autopilot passed on …`). The review's `PostedReview.sent_to` names the session,
    and its transcript links it
    ([ADR 0041](adr/0041-review-agents-findings-go-to-the-agent-that-opened-the-pull-request.md)).
    Findings that go to no session aren't dropped: no session may list
@@ -3240,7 +3243,18 @@ sessions to do it, and sets up what the work needs, as far as they let it
    the wake lists it with its pull requests
    (`fctl_domain::autopilot::pull_wakes`; one at work, or one that ended
    its turn and was just messaged, which counts among those at work by
-   `messaged_at`, wakes it as its turn ends instead); a minute after the
+   `messaged_at`, wakes it as its turn ends instead); likewise as fctl
+   holds back the findings of a review of its pull request from one that
+   rests, its agent having had those of as many reviews in a row as the
+   project's review agents pass on ([Review agents](#review-agents), point 7;
+   `SessionObject::findings_held_wake`,
+   `fctl_domain::autopilot::held_findings_wake`): its line marks the pull
+   request "review findings held back" (`open_pull`, by
+   `ReviewCheck::held_after`), and it passes them on with
+   `fctl review pass-on` (`Gate::Steer`, which counts it as a resume
+   against its limit, and `steers_theirs`, which leaves one its people
+   stopped to them) while its agent's fixes get somewhere, or asks people;
+   a minute after the
    checks on the base branch end after a pull request of one merged
    (below); and at once when someone wakes it. A
    session that ends its turn only to wait for its background work (checks
