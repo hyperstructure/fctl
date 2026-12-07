@@ -2,6 +2,16 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.4 (2026-12-07)
+
+### Features
+
+- **claude:** Name Claude connections ([#683](https://github.com/hyperstructure/fctl/pull/683))
+
+### Fixes
+
+- **agent:** Keep subagents from speaking for their session ([#685](https://github.com/hyperstructure/fctl/pull/685))
+
 ## 0.40.3 (2026-12-04)
 
 ### Features
