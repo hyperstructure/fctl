@@ -652,8 +652,9 @@ fctl id-token -a https://api.acme.dev        # an identity token, to prove to a 
   them to leave the session to it, and fctl-agent's hook sets
   `FCTL_SUBAGENT` in their commands' shells, where `fctl` refuses to name
   the session, keep memory, record or update retrospectives, ask, publish,
-  resolve threads, post in Slack or post a review; it still reads, and
-  runs `fctl ticket` and `fctl id-token`.
+  resolve threads, read or post in its Slack thread (reading it marks
+  what's new as read) or post a review; it still reads the rest, and runs
+  `fctl ticket` and `fctl id-token`.
 - The repository is at `~/workspace`, on the session's branch; other
   repositories go in `~/repos/<owner>/<name>`; attached files are in
   `~/attachments/`. `FCTL_SESSION_ID`, `FCTL_SESSION_URL`,

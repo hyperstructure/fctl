@@ -457,9 +457,11 @@ impl SessionRequest {
     /// started ([`SUBAGENT_ENV`]): it says what the session is (its title
     /// and description), speaks for it to people (a question, a reply in
     /// its Slack thread, a published screenshot, a review or a pull
-    /// request's summary, a resolved thread), or records what it learned
-    /// (memory notes, retrospectives). Reads, tickets, the autopilot's API
-    /// and identity tokens serve a subagent's work as much as the agent's.
+    /// request's summary, a resolved thread), records what it learned
+    /// (memory notes, retrospectives), or reads its Slack thread, which
+    /// marks what it read so that the agent wouldn't hear of it. Other
+    /// reads, tickets, the autopilot's API and identity tokens serve a
+    /// subagent's work as much as the agent's.
     pub fn speaks_for_session(&self) -> bool {
         use crate::api::AgentCall;
         match self {
@@ -474,8 +476,10 @@ impl SessionRequest {
                 | AgentCall::SummarizePullRequest { .. }
                 | AgentCall::Ask { .. } => true,
                 AgentCall::Slack { request } => {
-                    serde_json::from_value::<crate::slack::SlackRequest>(request.clone())
-                        .map_or(true, |r| !r.reads())
+                    use crate::slack::SlackRequest;
+                    serde_json::from_value::<SlackRequest>(request.clone()).map_or(true, |r| {
+                        !r.reads() || matches!(r, SlackRequest::Thread { .. })
+                    })
                 }
                 AgentCall::Memories { .. }
                 | AgentCall::Retrospectives
@@ -560,6 +564,9 @@ mod tests {
             r#"{"type":"call","call":{"type":"submit_review"}}"#,
             r#"{"type":"call","call":{"type":"ask","question":"Which?"}}"#,
             r#"{"type":"call","call":{"type":"slack","request":{"op":"reply","text":"Done"}}}"#,
+            // Reading the session's thread moves what's new for the agent.
+            r#"{"type":"call","call":{"type":"slack","request":{"op":"thread"}}}"#,
+            r#"{"type":"call","call":{"type":"slack","request":{"op":"thread","all":true}}}"#,
             // A Slack request this fctl doesn't know may post.
             r#"{"type":"call","call":{"type":"slack","request":{"op":"react"}}}"#,
         ] {

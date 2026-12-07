@@ -31,9 +31,10 @@ subagent's `agent_id` for its tool calls, and none for the agent's own.
   permission, and leaves every other call as it is.
 - **`fctl` refuses there what speaks for the session**
   (`SessionRequest::speaks_for_session`): naming it, publishing, memory
-  notes, retrospectives, questions, resolving threads, posting in its
-  Slack thread, a review and its summary. Reads, tickets, the autopilot's
-  API and identity tokens serve a subagent's work, and go on.
+  notes, retrospectives, questions, resolving threads, reading or posting
+  in its Slack thread (`fctl slack thread` marks what's new as read, for
+  the agent), a review and its summary. Other reads, tickets, the
+  autopilot's API and identity tokens serve a subagent's work, and go on.
 
 ## Consequences
 

@@ -5914,7 +5914,8 @@ hook in Claude's user settings (`fctl-agent subagent-hook`,
 subagent's `agent_id` only for that subagent's tool calls, and the hook
 starts each of its Bash commands with `export FCTL_SUBAGENT=<agent_id>`.
 There `fctl` refuses the requests that name the session, speak for it or
-record what it learned (`SessionRequest::speaks_for_session`), and sends
+record what it learned, or read its Slack thread, which marks what's new
+there as read (`SessionRequest::speaks_for_session`), and sends other
 reads, tickets, the autopilot's API calls and identity tokens as before.
 It guards against subagents that follow the agent's instructions, not
 against one that sets out to get around it, and an fctl older than the

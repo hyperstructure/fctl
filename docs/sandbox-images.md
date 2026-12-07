@@ -596,7 +596,13 @@ keeps it so. It writes:
   the auto-updater, and removes `apiKeyHelper`, `ANTHROPIC_*` and provider
   variables from `env`, and `permissions.disableBypassPermissionsMode`.
   Plugins, marketplaces, hooks, permission rules and other variables stay,
-  and so do skills in `~/.claude/skills`.
+  and so do skills in `~/.claude/skills`. After the image's own PreToolUse
+  hooks, fctl adds one for Bash, `fctl-agent subagent-hook`, written again
+  each time Claude starts: for a subagent's command it returns
+  `updatedInput`, the command after `export FCTL_SUBAGENT=<agent id>`
+  ([ADR 0109](adr/0109-subagents-leave-the-session-to-its-agent.md)). An
+  image's own hook that rewrites Bash commands with `updatedInput` too may
+  take the place of that mark, or lose its own.
 - **`~/.claude/CLAUDE.md`**: a line that imports `~/AGENTS.md`, fctl's
   instructions for agents, after whatever the image has there.
 - **`~/workspace`**, the project's repository, on the session's branch;

@@ -12,7 +12,7 @@
 use fctl_proto::agent::SUBAGENT_ENV;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// fctl-agent's command that Claude Code runs as the hook.
 pub const HOOK_COMMAND: &str = "subagent-hook";
@@ -47,6 +47,17 @@ pub fn add_hook(settings: &mut Value, agent_bin: &Path) {
             "timeout": 10
         }]
     }));
+}
+
+/// Where fctl-agent, running from `exe` (`std::env::current_exe`), is
+/// installed: once the host put a newer one in its place, Linux names the
+/// running binary `… (deleted)`, a path where nothing is. The new one is at
+/// the path without it.
+pub fn installed(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(path) => PathBuf::from(path),
+        None => exe,
+    }
 }
 
 /// Whether a PreToolUse group is the one [`add_hook`] puts there.
@@ -159,6 +170,18 @@ mod tests {
         // An id that isn't one never reaches the shell.
         assert_eq!(mark(&bash(Some("a; rm -rf ~"), "ls")), None);
         assert_eq!(mark(&bash(Some(""), "ls")), None);
+    }
+
+    #[test]
+    fn the_hook_runs_the_installed_fctl_agent() {
+        assert_eq!(
+            installed(PathBuf::from("/opt/fctl/bin/fctl-agent (deleted)")),
+            PathBuf::from("/opt/fctl/bin/fctl-agent")
+        );
+        assert_eq!(
+            installed(PathBuf::from("/opt/fctl/bin/fctl-agent")),
+            PathBuf::from("/opt/fctl/bin/fctl-agent")
+        );
     }
 
     #[test]
