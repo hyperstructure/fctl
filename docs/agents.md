@@ -760,6 +760,21 @@ script to wait for the base branch to go green either before it deploys
 or tells people what shipped. A push straight to the base branch, or a
 pull request none of its sessions opened, doesn't wake it so.
 
+Where review agents review its sessions' pull requests, fctl passes their
+findings on to a session for as many reviews in a row as the project's
+owners chose (five by default) while nobody writes to its agent, then
+holds the next ones back. That wakes the autopilot too, as it happens to
+one that rests or once its turn ends, with the pull request marked
+`review findings held back`. While the agent's fixes get somewhere, the
+autopilot passes them on, for as many reviews in a row again:
+
+```sh
+fctl review pass-on crm#12   # the findings fctl held back go to crm#12's agent
+```
+
+When the agent and the review agent go round in circles over the same
+findings, it asks people instead.
+
 It looks after the sessions people start themselves too: its brief lists
 those at work and those whose pull requests are still open, with their
 checks. Once one looks ready or stuck, it asks people whether to help get
@@ -771,8 +786,9 @@ Where people give it the power to manage them (`--powers …,others`), it
 manages those sessions as its own instead: fctl wakes it as one ends its
 turn, asks something or fails, its wakes and brief list them with who
 started each, what each said and what people wrote to it, and it messages
-them (`fctl send crm#9 "…"`) and resumes one that failed, to see each
-pull request up to date, passing, merged and shipped, but leaves one its
+them (`fctl send crm#9 "…"`), resumes one that failed and passes on the
+review findings fctl held back from one (`fctl review pass-on crm#9`), to
+see each pull request up to date, passing, merged and shipped, but leaves one its
 people stopped to them. They stay their
 people's: they run on their Claude subscriptions, don't count toward how
 many of its own work at once, and it can't interrupt, stop or rename one.

@@ -59,7 +59,8 @@ pub enum ReviewCmd {
     /// person, and those of reviews of its pull requests that went to no
     /// session: it gets them now, and those of the reviews after them, as
     /// many in a row again with these, before fctl holds them back again
-    /// (people who may message the agent).
+    /// (people who may message the agent, and the autopilot that started
+    /// the session or manages it, unless its people stopped it).
     #[command(
         after_help = "A message to the agent ends the reviews in a row too, without passing the held findings on. A review's findings go to no session when one of fctl's agents opened its pull request but no session listed it yet as the review posted; fctl passes them on by itself as the session that opened it lists it.\n\nExamples:\n  fctl review pass-on my-app#12\n  fctl show my-app#12        # says which findings fctl holds back, or sent to no session"
     )]

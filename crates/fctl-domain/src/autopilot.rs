@@ -1063,17 +1063,37 @@ pub fn pull_wakes(
     after: &[PullRequestRef],
 ) -> bool {
     let ended = |pr: &PullRequestRef| matches!(pr.state.as_deref(), Some("merged" | "closed"));
-    let rests = match status {
-        SessionStatus::Idle => !waits_for_background(reason) && !messaged,
-        SessionStatus::Stopped | SessionStatus::Failed => true,
-        _ => false,
-    };
-    rests
+    rests(status, reason, messaged)
         && after.iter().filter(|pr| ended(pr)).any(|pr| {
             !before
                 .iter()
                 .any(|b| b.url.eq_ignore_ascii_case(&pr.url) && ended(b))
         })
+}
+
+/// Whether one of its sessions rests, for what happens to its pull requests
+/// meanwhile ([`pull_wakes`], [`held_findings_wake`]): it ended its turn,
+/// not only to wait for its background work, and no message came since it
+/// last changed (`messaged`), which sets it working before its status says
+/// so; or it stopped or failed.
+fn rests(status: SessionStatus, reason: Option<&str>, messaged: bool) -> bool {
+    match status {
+        SessionStatus::Idle => !waits_for_background(reason) && !messaged,
+        SessionStatus::Stopped | SessionStatus::Failed => true,
+        _ => false,
+    }
+}
+
+/// Whether one of its sessions wakes it as fctl holds back the findings of
+/// a review of its pull request from its agent, which got those of as many
+/// reviews in a row as the project's review agents pass on, with no
+/// message from a person since (`crate::reviews::held_back`): while the
+/// session rests ([`rests`]), as nothing else would bring the agent back
+/// to them, and nothing would tell the autopilot before its check-in. One
+/// at work wakes it as its turn ends, its pull request marked then
+/// ([`open_pull`]).
+pub fn held_findings_wake(status: SessionStatus, reason: Option<&str>, messaged: bool) -> bool {
+    rests(status, reason, messaged)
 }
 
 // ───────────────────────────── its held messages ─────────────────────────────
@@ -1320,6 +1340,9 @@ pub fn allows(caller: Caller<'_>, method: &str, segs: &[&str]) -> Result<Gate> {
         ("POST", ["sessions", id, "messages" | "resume" | "attachments"]) => {
             Ok(Gate::Steer((*id).to_owned()))
         }
+        // Passing on the findings of a review that fctl held back from the
+        // agent (`fctl review pass-on`), as a message would steer it.
+        ("POST", ["sessions", id, "reviews", _, "pass-on"]) => Ok(Gate::Steer((*id).to_owned())),
         ("POST", ["sessions", id, "interrupt" | "stop"]) | ("PATCH", ["sessions", id]) => {
             Ok(Gate::Crew((*id).to_owned()))
         }
@@ -1358,7 +1381,7 @@ pub fn allows(caller: Caller<'_>, method: &str, segs: &[&str]) -> Result<Gate> {
 /// resume only for one that failed, which no message reaches. One that
 /// stopped otherwise resumes for a message, as for anyone.
 pub fn steers_theirs(action: &str, status: SessionStatus, reason: Option<&str>) -> Result<()> {
-    if stopped_by_people(status, reason) && matches!(action, "messages" | "resume") {
+    if stopped_by_people(status, reason) && matches!(action, "messages" | "resume" | "reviews") {
         return Err(ApiError::forbidden(
             "Its people stopped this session: an autopilot leaves it to them, as a message would start it again. Ask them (fctl autopilot ask) if its work should go on.",
         ));
@@ -1453,6 +1476,9 @@ pub fn describe(
         ("POST", ["sessions", _, "interrupt"]) => (K::Steered, "Interrupted".to_owned()),
         ("POST", ["sessions", _, "stop"]) => (K::Steered, "Stopped".to_owned()),
         ("POST", ["sessions", _, "resume"]) => (K::Steered, "Resumed".to_owned()),
+        ("POST", ["sessions", _, "reviews", _, "pass-on"]) => {
+            (K::Steered, "Passed on held review findings to".to_owned())
+        }
         ("PATCH", ["sessions", _]) => {
             if body.get("archived").and_then(Value::as_bool) == Some(true) {
                 (K::Steered, "Archived".to_owned())
@@ -1640,6 +1666,7 @@ pub fn briefing(place: Place<'_>, rules: Rules<'_>, direction: &str) -> String {
         }
     ));
     s.push_str("- Follow them with `fctl autopilot` (its Sessions), `fctl show <project>#<n>` and `fctl logs <project>#<n>`. Wakes and `fctl autopilot brief` say what each said as its turn ended (the start of it) and what people wrote to it; `fctl logs <project>#<n> --last-turn` prints its last turn whole. Answer what one asks, or steer it, with `fctl send <project>#<n> \"…\"`, naming it as your brief or a wake does (or by its `ses_…` id), never with a placeholder or a number you guess: a wrong one reaches another of your sessions; stop one with `fctl stop <project>#<n>`. One that failed waits until you resume it with `fctl resume <project>#<n> \"…\"` (the message is optional), where it left off: resume it once what failed it has passed (an error on fctl's side, a runner that went away) or is fixed, or start a new one instead. Keep this session for planning, steering and setting things up: work that changes code goes to a session of its own.\n");
+    s.push_str(&format!("- {}\n", held_findings_line(rules.powers)));
     s.push_str(if rules.powers.contains(&AutopilotPower::Merge) {
         "- Your sessions merge their own pull requests once their checks pass and the work is done (fctl's note on their task asks them to), so each piece of work lands before the next builds on it. Tell one to wait (`fctl send …`) when you want to look first; where a repository's rules don't let them merge, they say so, and you ask people to (`fctl autopilot ask`). A pull request of your sessions that merges or closes wakes you, whoever merged it: as it does, or once that session's turn ends if it is at work. Once it merged, the checks on its base branch wake you again as they end.\n"
     } else {
@@ -1670,6 +1697,25 @@ pub fn briefing(place: Place<'_>, rules: Rules<'_>, direction: &str) -> String {
     }
     s.push_str("\nStart by running `fctl autopilot brief`: it shows where things stand, with your plan, people's notes and answers, your sessions and theirs, your files and your log.\n");
     s
+}
+
+/// What it does when fctl holds back the findings of a review from one of
+/// its sessions, or one it manages, as a line of the briefing: fctl passes
+/// a review agent's findings on to the agent that opened the pull request
+/// for as many reviews in a row as the project's people chose, while
+/// nobody writes to it, then holds them back
+/// (`crate::reviews::held_back`) and wakes it ([`held_findings_wake`]).
+/// It passes them on while the agent's fixes get somewhere, and asks
+/// people once the two go round in circles.
+fn held_findings_line(powers: &[AutopilotPower]) -> String {
+    let whose = if powers.contains(&AutopilotPower::Others) {
+        "one of your sessions, or one people started that you manage"
+    } else {
+        "one of your sessions"
+    };
+    format!(
+        "Where a project has review agents, fctl passes their findings on each new commit of a pull request to the session that opened it, but only for as many reviews in a row as the project's people chose (five unless they chose otherwise) while nobody writes to its agent, so that it and the review agent don't go back and forth for good: then it holds the next findings back, and the agent stops there. When it holds them back from {whose}, fctl wakes you as it does (or once that session's turn ends, if it is at work), and wakes and `fctl autopilot brief` mark its pull request \"review findings held back\". Look at what the review found (`fctl show <project>#<n>`, `fctl logs <project>#<n>`) and at what the agent made of the earlier findings: while they are worth fixing and its fixes get somewhere, pass them on with `fctl review pass-on <project>#<n>`, which sends the agent those findings and lets as many reviews in a row through again; when the two go round in circles over the same findings, or one needs a decision only people can make, ask people (`fctl autopilot ask`) rather than pass them on again. A message (`fctl send`) lets the next reviews' findings through too, but not the ones held back."
+    )
 }
 
 /// How it looks after the sessions people start themselves in its
@@ -2188,8 +2234,11 @@ pub struct OtherView<'a> {
 
 /// A pull request still open (or a draft, or in a merge queue), with how
 /// its checks stand, for what fctl tells an autopilot: "#67 (open, checks
-/// pass)". `None` once it is merged or closed. One nobody looked up yet
-/// counts as open, as the pull requests page counts it.
+/// pass)", and "review findings held back" where fctl holds its review's
+/// findings back from the session's agent (`ReviewCheck::held_after`),
+/// which `fctl review pass-on` passes on. `None` once it is merged or
+/// closed. One nobody looked up yet counts as open, as the pull requests
+/// page counts it.
 pub fn open_pull(pr: &PullRequestRef) -> Option<String> {
     let state = match pr.state.as_deref().unwrap_or("open") {
         "open" => "open",
@@ -2207,10 +2256,17 @@ pub fn open_pull(pr: &PullRequestRef) -> Option<String> {
             (0, 0, p) if p > 0 => Some("checks pass".to_owned()),
             _ => None,
         });
-    Some(match checks {
-        Some(checks) => format!("#{} ({state}, {checks})", pr.number),
-        None => format!("#{} ({state})", pr.number),
-    })
+    let held = pr
+        .checks
+        .as_ref()
+        .and_then(|c| c.review.as_ref())
+        .is_some_and(|r| r.held_after.is_some())
+        .then_some("review findings held back");
+    let about: Vec<&str> = [Some(state), checks.as_deref(), held]
+        .into_iter()
+        .flatten()
+        .collect();
+    Some(format!("#{} ({})", pr.number, about.join(", ")))
 }
 
 /// One of its sessions' pull requests, for what fctl tells it: while it
@@ -3241,6 +3297,16 @@ mod tests {
                 "{action}"
             );
         }
+        // It passes on the review findings fctl held back from one.
+        assert_eq!(
+            allows(
+                c,
+                "POST",
+                &["sessions", "ses_9", "reviews", "ses_r", "pass-on"]
+            )
+            .ok(),
+            Some(Gate::Steer("ses_9".into()))
+        );
         for action in ["interrupt", "stop"] {
             assert_eq!(
                 allows(c, "POST", &["sessions", "ses_9", action]).ok(),
@@ -4262,6 +4328,24 @@ mod tests {
     }
 
     #[test]
+    fn review_findings_fctl_holds_back_wake_it_while_its_session_rests() {
+        use SessionStatus::*;
+        for status in [Idle, Stopped, Failed] {
+            assert!(held_findings_wake(status, None, false), "{status:?}");
+        }
+        // Its turn's end, to come, wakes it instead, its pull request marked.
+        for status in [Queued, Preparing, Running, Paused, Stopping] {
+            assert!(!held_findings_wake(status, None, false), "{status:?}");
+        }
+        assert!(!held_findings_wake(
+            Idle,
+            Some("Waiting for a background task"),
+            false
+        ));
+        assert!(!held_findings_wake(Idle, None, true));
+    }
+
+    #[test]
     fn a_pull_request_that_merges_or_closes_wakes_it_while_its_session_rests() {
         use SessionStatus::*;
         let pr = |number: u64, state: &str| PullRequestRef {
@@ -4417,6 +4501,20 @@ mod tests {
         assert_eq!(
             sent(serde_json::json!({"delivery_id": "dlv_1", "held": {"id": "aph_1"}})),
             Some((AutopilotEntryKind::Steered, HELD_LINE.into()))
+        );
+        assert_eq!(
+            describe(
+                "POST",
+                &["sessions", "ses_1", "reviews", "ses_r", "pass-on"],
+                &Value::Null,
+                &serde_json::json!({"delivery_id": "dlv_1"}),
+                None,
+                None,
+            ),
+            Some((
+                AutopilotEntryKind::Steered,
+                "Passed on held review findings to".into()
+            ))
         );
         let settings = describe(
             "PATCH",
@@ -4676,6 +4774,11 @@ mod tests {
             "ask with `--session <ref>` naming it: people attach the files to their answer"
         ));
         assert!(b.contains("Don't use `fctl ask`"));
+        // Review findings fctl holds back from one of its sessions.
+        assert!(b.contains(
+            "When it holds them back from one of your sessions, fctl wakes you as it does"
+        ));
+        assert!(b.contains("pass them on with `fctl review pass-on <project>#<n>`"));
         assert!(b.ends_with("your sessions and theirs, your files and your log.\n"));
         // People's own sessions are theirs, but their pull requests its
         // concern: it asks before it helps, with a session of its own.
@@ -4740,6 +4843,9 @@ mod tests {
         ));
         // Its own line, not among what it may change.
         assert!(!asking.contains("You may also"));
+        assert!(asking.contains(
+            "When it holds them back from one of your sessions, or one people started that you manage, fctl wakes you"
+        ));
         // What earlier autopilots learned, in a section of its own.
         assert!(b.contains(
             "\n## Getting good work from your sessions\n\n- A session knows only its task"
@@ -5705,6 +5811,30 @@ mod tests {
         );
         assert_eq!(open_pull(&pr(Some("merged"), Some((5, 0, 0)))), None);
         assert_eq!(open_pull(&pr(Some("closed"), None)), None);
+        // fctl holds its review's findings back from the session's agent.
+        let review = |held_after: Option<u32>| fctl_proto::session::ReviewCheck {
+            state: fctl_proto::api::ReviewState::Commented,
+            waiting: false,
+            findings: 2,
+            still_open: 0,
+            session_id: None,
+            url: None,
+            project_id: None,
+            held_after,
+            unsent: false,
+        };
+        let mut held = pr(Some("open"), Some((5, 0, 0)));
+        if let Some(c) = held.checks.as_mut() {
+            c.review = Some(review(Some(5)));
+        }
+        assert_eq!(
+            open_pull(&held).as_deref(),
+            Some("#67 (open, checks pass, review findings held back)")
+        );
+        if let Some(c) = held.checks.as_mut() {
+            c.review = Some(review(None));
+        }
+        assert_eq!(open_pull(&held).as_deref(), Some("#67 (open, checks pass)"));
         // Its own sessions' pull requests, open or not.
         assert_eq!(
             pull_line(&pr(Some("open"), Some((4, 1, 1)))),
@@ -6131,6 +6261,9 @@ mod tests {
         assert!(steers_theirs("resume", Failed, Some("Its runner went away")).is_ok());
         assert!(steers_theirs("messages", Stopped, Some("Stopped")).is_err());
         assert!(steers_theirs("resume", Stopped, Some("Stopped")).is_err());
+        assert!(steers_theirs("reviews", Stopped, Some("Stopped")).is_err());
+        assert!(steers_theirs("reviews", Idle, None).is_ok());
+        assert!(steers_theirs("reviews", Stopped, Some("Stopped after being idle")).is_ok());
         // A stopped one resumes for a message instead.
         assert!(steers_theirs("resume", Stopped, Some("Stopped after being idle")).is_err());
         assert!(steers_theirs("attachments", Stopped, Some("Stopped")).is_ok());

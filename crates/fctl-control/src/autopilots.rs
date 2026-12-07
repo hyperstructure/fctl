@@ -2696,17 +2696,19 @@ const CREW_WORKING: &str = "(status IN ('queued','provisioning','preparing','run
 /// people allow work at once, and fewer than [`ap::CREW_PER_HOUR`] started
 /// in the last hour.
 pub async fn crew_room(db: &D1Database, caller: &AutopilotCaller, now: i64) -> AppResult<()> {
-    crew_room_for(db, caller, now, true).await
+    crew_room_for(db, caller, now, true, "start this one then").await
 }
 
-/// [`crew_room`], for a session of its own that a resume sets working
-/// again (`new` false): only the room at once counts, as it starts nothing
-/// new.
+/// [`crew_room`], for a session of its own that a resume, or review
+/// findings it passes on, set working again (`new` false): only the room
+/// at once counts, as it starts nothing new. `then` says what to do once
+/// there is room.
 async fn crew_room_for(
     db: &D1Database,
     caller: &AutopilotCaller,
     now: i64,
     new: bool,
+    then: &str,
 ) -> AppResult<()> {
     let Some(row) = row(db, &caller.project_id).await? else {
         return Err(forbidden("This autopilot is gone."));
@@ -2734,11 +2736,6 @@ async fn crew_room_for(
         lately: 0,
     });
     if counts.working >= row.crew_max {
-        let then = if new {
-            "start this one then"
-        } else {
-            "resume this one then (a message to one that rests waits for room by itself)"
-        };
         return Err(AppError(ApiError::new(
             fctl_proto::ErrorCode::Conflict,
             format!(
@@ -4081,12 +4078,23 @@ pub async fn gate(ctx: &Ctx, method: &str, segs: &[&str], body: Option<&Value>) 
                     )),
                 };
             };
-            // A resume sets one that stopped working again: only with room
-            // for it, as many at once as its people allow. A message waits
-            // for room instead (`hold`).
-            let resumes = method == "POST" && segs.get(2) == Some(&"resume");
-            if resumes && !found.working {
-                crew_room_for(&ctx.db, caller, ctx.now, false).await?;
+            // A resume sets one that stopped working again, as review
+            // findings it passes on set one that rests working: only with
+            // room for it, as many at once as its people allow. A message
+            // waits for room instead (`hold`).
+            let then = match (method, segs.get(2).copied()) {
+                ("POST", Some("resume")) => Some(
+                    "resume this one then (a message to one that rests waits for room by itself)",
+                ),
+                ("POST", Some("reviews")) => Some(
+                    "pass on its findings then (a message to one that rests waits for room by itself, and lets the next reviews' findings through, but not those held back)",
+                ),
+                _ => None,
+            };
+            if let Some(then) = then
+                && !found.working
+            {
+                crew_room_for(&ctx.db, caller, ctx.now, false, then).await?;
             }
             Ok(())
         }

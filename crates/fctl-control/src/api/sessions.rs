@@ -889,7 +889,8 @@ pub async fn interrupt(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
 /// resumes a stopped session on the subscription it ran on, and those of as
 /// many reviews in a row as the review's project's review agents pass on,
 /// these included, before fctl holds them back again. For those who may
-/// message the agent.
+/// message the agent, and the autopilot that started the session or
+/// manages it, which the transcript names (`autopilots::gate`).
 pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Response> {
     let a = access::session(ctx, id).await?;
     a.require_editor()?;
@@ -901,7 +902,12 @@ pub async fn pass_on(ctx: &mut Ctx, id: &str, review: &str) -> AppResult<Respons
     if !status.accepts_messages() && !status.resumes_for_messages() {
         return Err(conflict("The session failed. Resume it to continue."));
     }
-    let by = ctx.user()?.to_ref();
+    let mut by = ctx.user()?.to_ref();
+    // The transcript says who passed them on: an autopilot acts as its
+    // owner, but its owner didn't.
+    if let Some(caller) = ctx.autopilot() {
+        by.name = format!("{}'s autopilot", caller.project_slug);
+    }
     if let Some(out) = crate::reviews::pass_on_unsent(ctx, &a.row, &review, &by).await? {
         ctx.audit_in(
             Some(a.workspace_id()),
