@@ -5906,6 +5906,22 @@ tokens ([Identity tokens](#identity-tokens)), with no fctl credentials in
 the sandbox. fctl-agents of fctl 0.38.1 and earlier give the setup script
 neither variable, so `fctl` there can't reach the socket.
 
+Only the session's own agent speaks for the session there, not a subagent
+it starts with Claude Code's Agent tool, which reads the same `~/AGENTS.md`
+and runs commands in the same environment. fctl-agent puts a PreToolUse
+hook in Claude's user settings (`fctl-agent subagent-hook`,
+`crates/fctl-agent/src/subagents.rs`): Claude Code gives hooks a
+subagent's `agent_id` only for that subagent's tool calls, and the hook
+starts each of its Bash commands with `export FCTL_SUBAGENT=<agent_id>`.
+There `fctl` refuses the requests that name the session, speak for it or
+record what it learned, or read its Slack thread, which marks what's new
+there as read (`SessionRequest::speaks_for_session`), and sends other
+reads, tickets, the autopilot's API calls and identity tokens as before.
+It guards against subagents that follow the agent's instructions, not
+against one that sets out to get around it, and an fctl older than the
+hook in a custom image doesn't check
+([ADR 0109](adr/0109-subagents-leave-the-session-to-its-agent.md)).
+
 Docker sandboxes don't reach cloud metadata services
 (`fctl_domain::metadata`), which hand out the machine's own credentials,
 unless the host lets them (`allow_cloud_metadata`, [ADR

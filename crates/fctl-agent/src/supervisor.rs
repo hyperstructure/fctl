@@ -1708,8 +1708,14 @@ impl Supervisor {
             }),
             Err(_) => Value::Null,
         };
-        let settings =
+        let mut settings =
             claude::merge_user_settings(&image, &claude::user_settings(project, co_authors));
+        match std::env::current_exe() {
+            Ok(agent_bin) => {
+                crate::subagents::add_hook(&mut settings, &crate::subagents::installed(agent_bin))
+            }
+            Err(e) => tracing::warn!("no hook marks subagents' commands: {e}"),
+        }
         std::fs::write(&settings_path, serde_json::to_string_pretty(&settings)?)?;
         Ok(())
     }

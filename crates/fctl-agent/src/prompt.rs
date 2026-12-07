@@ -320,6 +320,13 @@ fctl edit --title "Retry failed uploads in the sync worker" \
   both when it now covers both ("Fix the login redirect; export audit
   logs"), and update the description.
 - If `fctl edit` fails, carry on with the task.
+
+If another agent started you, with Claude Code's Agent tool, these
+instructions are that agent's: do the task it gave you, and leave the
+session to it. Don't name the session, record retrospectives or memory
+notes, ask people, publish screenshots or post for the session with
+`fctl`, which refuses them in a subagent; say in your report what you would
+have done.
 "#;
 
 const REVIEW_THREADS_MD: &str = r#"
@@ -864,6 +871,10 @@ pull request it reviews: leave its title as it is.
 - `fctl review summarize summary.json` puts your summary of the pull request
   at the end of its description, before you review it in depth, where the
   system prompt asks for one.
+
+If another agent started you, with Claude Code's Agent tool, leave the
+review to it: don't run `fctl review submit` or `fctl review summarize`,
+which refuse in a subagent, and put what you found in your report.
 "#;
 
 /// What a review agent that ended its turn without posting is told.
@@ -2108,6 +2119,22 @@ mod tests {
             !system_prompt(&none, "/work", &paths(), None, None, false, false, false)
                 .contains("only read on GitHub")
         );
+    }
+
+    #[test]
+    fn subagents_leave_the_session_to_the_agent_that_started_them() {
+        let all = Extras {
+            screenshot_days: Some(60),
+            memory: Some("\n## Project memory\n"),
+            retrospectives: true,
+            update_retrospectives: true,
+            ..Extras::default()
+        };
+        for md in [agents_md(&Extras::default()), agents_md(&all)] {
+            assert!(md.contains("If another agent started you, with Claude Code's Agent tool"));
+            assert!(md.contains("Don't name the session, record retrospectives"));
+        }
+        assert!(REVIEW_AGENTS_MD.contains("leave the\nreview to it"));
     }
 
     #[test]

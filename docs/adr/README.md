@@ -112,3 +112,6 @@ supersede an earlier one. Copy the newest record to start a new one.
 | [0104](0104-workspaces-start-and-steer-agents-from-slack-through-fctls-app.md) | Workspaces start and steer agents from Slack through fctl's app |
 | [0105](0105-autopilots-manage-the-sessions-people-start-once-people-let-them.md) | Autopilots manage the sessions people start, once people let them (experimental) |
 | [0106](0106-runners-run-sessions-in-aws-lambda-microvms.md) | Runners run sessions in AWS Lambda microVMs |
+| [0107](0107-sessions-a-runner-cant-start-move-to-another.md) | Sessions a runner can't start move to another |
+| [0108](0108-sessions-dont-wait-for-a-runner-that-went-silent.md) | Sessions don't wait for a runner that went silent |
+| [0109](0109-subagents-leave-the-session-to-its-agent.md) | Subagents leave the session to its agent |
