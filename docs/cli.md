@@ -219,6 +219,10 @@ command: in a sandbox, `fctl edit --title … --description …` without a
 session edits the one the sandbox runs, through fctl-agent and without a
 sign-in. The sandbox's `~/AGENTS.md` asks them to do it once they
 understand the task, and again when the work turns to something else.
+Subagents that an agent starts with Claude Code's Agent tool leave it to
+that agent: `fctl edit` refuses in their commands, as do the other
+commands that speak for the session (`fctl retro`, `fctl memory add`,
+`fctl ask`, `fctl publish` and the like).
 
 `--attach` (`-a`) sends files with the task or message (`run`, `send`,
 `resume`): up to 10, of at most 20 MB each. The agent finds them in

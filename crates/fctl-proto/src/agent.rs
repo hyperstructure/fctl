@@ -399,6 +399,15 @@ pub const SESSION_SOCKET_ENV: &str = "FCTL_SESSION_SOCKET";
 /// that project's autopilot.
 pub const AUTOPILOT_ENV: &str = "FCTL_AUTOPILOT";
 
+/// Set to a subagent's id in the shell of each Bash command a subagent of
+/// the session's agent runs (one it started with Claude Code's Agent tool):
+/// fctl-agent's PreToolUse hook adds it, from the `agent_id` Claude Code
+/// gives hooks only for a subagent's tool calls. The sandbox's `fctl`
+/// refuses there what [`SessionRequest::speaks_for_session`]: a subagent
+/// reads the same `~/AGENTS.md` as the agent, and would otherwise rename
+/// the session for its own task and record retrospectives of it.
+pub const SUBAGENT_ENV: &str = "FCTL_SUBAGENT";
+
 /// Longest request the session socket accepts: a screenshot to publish, or
 /// a file an autopilot uploads (at most `fctl_domain::files::MAX_FILE_BYTES`,
 /// 20 MB), in base64. fctl-agents from before files took 8 MiB.
@@ -441,6 +450,43 @@ pub enum SessionRequest {
         session_id: Option<SessionId>,
         call: AgentCall,
     },
+}
+
+impl SessionRequest {
+    /// Whether only the session's own agent may ask it, not a subagent it
+    /// started ([`SUBAGENT_ENV`]): it says what the session is (its title
+    /// and description), speaks for it to people (a question, a reply in
+    /// its Slack thread, a published screenshot, a review or a pull
+    /// request's summary, a resolved thread), or records what it learned
+    /// (memory notes, retrospectives). Reads, tickets, the autopilot's API
+    /// and identity tokens serve a subagent's work as much as the agent's.
+    pub fn speaks_for_session(&self) -> bool {
+        use crate::api::AgentCall;
+        match self {
+            Self::Edit { .. } | Self::Publish { .. } => true,
+            Self::Call { call, .. } => match call {
+                AgentCall::Remember { .. }
+                | AgentCall::MarkStale { .. }
+                | AgentCall::Retrospective { .. }
+                | AgentCall::UpdateRetrospective { .. }
+                | AgentCall::ResolveThread { .. }
+                | AgentCall::SubmitReview { .. }
+                | AgentCall::SummarizePullRequest { .. }
+                | AgentCall::Ask { .. } => true,
+                AgentCall::Slack { request } => {
+                    serde_json::from_value::<crate::slack::SlackRequest>(request.clone())
+                        .map_or(true, |r| !r.reads())
+                }
+                AgentCall::Memories { .. }
+                | AgentCall::Retrospectives
+                | AgentCall::ReviewThreads
+                | AgentCall::Ticket { .. }
+                | AgentCall::Api { .. }
+                | AgentCall::ApiBytes { .. }
+                | AgentCall::IdToken { .. } => false,
+            },
+        }
+    }
 }
 
 /// fctl-agent's answer on the session socket.
@@ -497,6 +543,39 @@ mod tests {
         assert_eq!(reply["type"], "edited");
         assert_eq!(reply["id"], "ses_1");
         assert!(reply.get("description").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_sessions_agent_speaks_for_it() -> Result<(), serde_json::Error> {
+        let request = |json: &str| serde_json::from_str::<SessionRequest>(json);
+        for json in [
+            r#"{"type":"edit","title":"Build a task tracker API"}"#,
+            r#"{"type":"publish","name":"after.png","data":""}"#,
+            r#"{"type":"call","call":{"type":"remember","text":"x"}}"#,
+            r#"{"type":"call","call":{"type":"mark_stale","id":"mem_1","reason":"x"}}"#,
+            r#"{"type":"call","call":{"type":"retrospective","outcome":"completed","worked_on":"x"}}"#,
+            r#"{"type":"call","call":{"type":"update_retrospective","id":"rtr_1"}}"#,
+            r#"{"type":"call","call":{"type":"resolve_thread","thread":"PRRT_1"}}"#,
+            r#"{"type":"call","call":{"type":"submit_review"}}"#,
+            r#"{"type":"call","call":{"type":"ask","question":"Which?"}}"#,
+            r#"{"type":"call","call":{"type":"slack","request":{"op":"reply","text":"Done"}}}"#,
+            // A Slack request this fctl doesn't know may post.
+            r#"{"type":"call","call":{"type":"slack","request":{"op":"react"}}}"#,
+        ] {
+            assert!(request(json)?.speaks_for_session(), "{json}");
+        }
+        for json in [
+            r#"{"type":"call","call":{"type":"memories"}}"#,
+            r#"{"type":"call","call":{"type":"retrospectives"}}"#,
+            r#"{"type":"call","call":{"type":"review_threads"}}"#,
+            r#"{"type":"call","call":{"type":"slack","request":{"op":"search","query":"deploy"}}}"#,
+            r#"{"type":"call","call":{"type":"ticket","request":{"op":"view","id":"ENG-1"}}}"#,
+            r#"{"type":"call","call":{"type":"api","method":"GET","path":"/api/v1/me"}}"#,
+            r#"{"type":"call","call":{"type":"id_token","audience":"sts.amazonaws.com"}}"#,
+        ] {
+            assert!(!request(json)?.speaks_for_session(), "{json}");
+        }
         Ok(())
     }
 

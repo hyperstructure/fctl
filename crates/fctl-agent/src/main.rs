@@ -18,6 +18,8 @@
 //!   (src/net_filter.rs), and `keep-off-metadata`, in a helper container
 //!   beside a Docker sandbox, makes them unreachable from the sandbox's
 //!   network (src/metadata.rs).
+//! - `fctl-agent subagent-hook` is Claude Code's PreToolUse hook that marks
+//!   the commands subagents run (src/subagents.rs).
 //! - `fctl-agent reach` says whether the sandbox reaches the network, for
 //!   the host, which restarts Apple's `container` when its sandboxes don't
 //!   (src/reach.rs).
@@ -51,6 +53,7 @@ mod relay;
 #[cfg(target_os = "linux")]
 mod share;
 mod snapshot;
+mod subagents;
 mod supervisor;
 mod tasks;
 mod user;
@@ -135,6 +138,10 @@ enum Command {
         #[arg(long)]
         socket: PathBuf,
     },
+    /// Claude Code's PreToolUse hook: marks the shell of a Bash command a
+    /// subagent runs, for `fctl` there (reads the hook's input on stdin).
+    #[command(hide = true)]
+    SubagentHook,
     /// Say whether this sandbox reaches HOST:PORT: its name resolves, and
     /// a TCP connection to it opens (for the host, which asks).
     #[command(hide = true)]
@@ -232,6 +239,10 @@ fn main() -> anyhow::Result<()> {
             r
         }
         Command::Attach { socket } => runtime()?.block_on(link::attach(&socket)),
+        Command::SubagentHook => {
+            subagents::run();
+            Ok(())
+        }
         Command::Reach { target, within } => reach::run(&target, Duration::from_secs(within)),
         #[cfg(target_os = "linux")]
         Command::VmServe => {

@@ -1053,6 +1053,7 @@ pub(crate) fn older_agent(message: &str) -> bool {
 }
 
 pub(crate) async fn ask_agent(socket: &Path, request: &SessionRequest) -> Result<SessionReply> {
+    refuse_subagent(std::env::var(fctl_proto::agent::SUBAGENT_ENV).ok(), request)?;
     let stream = UnixStream::connect(socket)
         .await
         .with_context(|| format!("fctl-agent is not answering on {}", socket.display()))?;
@@ -1070,6 +1071,19 @@ pub(crate) async fn ask_agent(socket: &Path, request: &SessionRequest) -> Result
         read?;
     }
     serde_json::from_str(reply.trim()).context("reading fctl-agent's answer")
+}
+
+/// Refuses, in a subagent of the session's agent (`subagent`, from
+/// [`fctl_proto::agent::SUBAGENT_ENV`]), what only the session's agent may
+/// ask: a subagent that follows `~/AGENTS.md` would name the session after
+/// its own task and record retrospectives of it.
+fn refuse_subagent(subagent: Option<String>, request: &SessionRequest) -> Result<()> {
+    match subagent.filter(|s| !s.is_empty()) {
+        Some(_) if request.speaks_for_session() => bail!(
+            "This runs in a subagent, and only the session's own agent names the session, records retrospectives and memory notes, asks people, publishes and posts for it. Leave it to the agent that started you: say in your report to it what you would have done."
+        ),
+        _ => Ok(()),
+    }
 }
 
 fn print_edited(reference: &str, title: &str, description: Option<&str>) {
@@ -2180,6 +2194,26 @@ mod tests {
             sandbox_session(Some("/s.sock".into()), Some(String::new()), None),
             None
         );
+    }
+
+    #[test]
+    fn subagents_leave_the_session_to_its_agent() {
+        let edit = SessionRequest::Edit {
+            session_id: None,
+            title: Some("Build a task tracker API (agent trial)".into()),
+            description: None,
+        };
+        let memories = SessionRequest::Call {
+            session_id: None,
+            call: fctl_proto::api::AgentCall::Memories { stale: false },
+        };
+        let subagent = || Some("af7edac778d315e1b".to_owned());
+        let refused = refuse_subagent(subagent(), &edit).map_err(|e| e.to_string());
+        assert!(refused.is_err_and(|e| e.contains("only the session's own agent")));
+        assert!(refuse_subagent(subagent(), &memories).is_ok());
+        // The session's own agent, and a shell that set it empty.
+        assert!(refuse_subagent(None, &edit).is_ok());
+        assert!(refuse_subagent(Some(String::new()), &edit).is_ok());
     }
 
     #[test]
