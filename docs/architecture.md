@@ -3341,8 +3341,10 @@ sessions to do it, and sets up what the work needs, as far as they let it
    sessions, schedules, repositories, secrets' names and memory; start
    sessions, which are its crew (`autopilot_role = 'crew'`), as are the
    runs of schedules it asks for ([Schedules](#schedules)), and message,
-   interrupt, stop, resume or archive only those, but for messaging and
-   resuming people's sessions it manages too (`Gate::Steer`, point 8);
+   interrupt, stop, resume, archive or pass held review findings on to
+   only those, but for messaging, resuming and passing held review
+   findings on to people's sessions it manages too (`Gate::Steer`, point
+   8);
    keep the memory, and
    delete its notes stale for over a day ([Project memory](#project-memory));
    and as
@@ -3504,11 +3506,13 @@ sessions to do it, and sets up what the work needs, as far as they let it
    said as its turn ended, why it said nothing and what people wrote to it
    (`autopilots::managed`: at work, waiting, with a pull request open or
    changed in the last two days, at most 15), and they leave the list of
-   those it doesn't manage. It messages them (`fctl send`, with files) and
-   resumes one that failed, as its owner, marked as the autopilot's, but
-   never interrupts, stops, renames or archives one
-   (`fctl_domain::autopilot::Gate::Steer`), nor writes to or resumes one
-   its people stopped, which a message would start again
+   those it doesn't manage. It messages them (`fctl send`, with files),
+   resumes one that failed and passes on the review findings fctl held
+   back from one (`fctl review pass-on`, point 3), as its owner, marked as
+   the autopilot's, but never interrupts, stops, renames or archives one
+   (`fctl_domain::autopilot::Gate::Steer`), nor writes to, resumes or
+   passes findings on to one its people stopped, which a message would
+   start again
    (`fctl_domain::autopilot::steers_theirs`, `stopped_by_people`: fctl's
    reason for a person's stop, or its own as their Claude connection or
    place went). One it resumes carries on on its own Claude connection,
