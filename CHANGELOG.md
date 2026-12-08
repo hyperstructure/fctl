@@ -2,6 +2,20 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.5 (2026-12-08)
+
+### Features
+
+- **autopilot:** Wake the autopilot when fctl holds back review findings ([#686](https://github.com/hyperstructure/fctl/pull/686))
+
+### Fixes
+
+- **host:** Name Lambda microVM images by their ARN, as Lambda asks ([#687](https://github.com/hyperstructure/fctl/pull/687))
+- **web:** Grant Lambda's unscoped microVM actions on any resource ([#688](https://github.com/hyperstructure/fctl/pull/688))
+- **agent:** Run as the user where the kernel refuses setgroups ([#689](https://github.com/hyperstructure/fctl/pull/689))
+- **agent:** Start run-as as root where no_new_privs is set ([#690](https://github.com/hyperstructure/fctl/pull/690))
+- **control:** End review checks left queued when fctl lost their id ([#691](https://github.com/hyperstructure/fctl/pull/691))
+
 ## 0.40.4 (2026-12-07)
 
 ### Features
