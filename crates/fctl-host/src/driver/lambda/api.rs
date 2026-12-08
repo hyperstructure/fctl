@@ -4,8 +4,9 @@
 //! Only what the driver uses: microVMs (run, get, list, suspend, resume,
 //! terminate, auth tokens) and images (get, versions, create, update).
 //!
-//! Paths name images by name and microVMs by id, which need no escaping:
-//! SigV4 would encode an ARN in a path twice.
+//! Paths name microVMs by id, and images by ARN, which Lambda takes there
+//! (not a name) escaped once, as the AWS SDKs send it: SigV4 escapes the
+//! path again for the canonical request, as Lambda checks it.
 
 use crate::aws::Keys;
 use fctl_client::http::HttpClient;
@@ -655,22 +656,23 @@ impl Api {
         .map(drop)
     }
 
-    /// An image, by its name.
-    pub async fn image(&self, name: &str) -> Result<Image, Error> {
+    /// An image, by its ARN.
+    pub async fn image(&self, id: &str) -> Result<Image, Error> {
         self.call(
             Method::GET,
-            &format!("/{VERSION}/microvm-images/{name}"),
+            &format!("/{VERSION}/microvm-images/{}", sigv4::encode(id, false)),
             &[],
             None,
         )
         .await
     }
 
-    pub async fn image_version(&self, name: &str, version: &str) -> Result<ImageVersion, Error> {
+    pub async fn image_version(&self, id: &str, version: &str) -> Result<ImageVersion, Error> {
         self.call(
             Method::GET,
             &format!(
-                "/{VERSION}/microvm-images/{name}/versions/{}",
+                "/{VERSION}/microvm-images/{}/versions/{}",
+                sigv4::encode(id, false),
                 sigv4::encode(version, false)
             ),
             &[],
@@ -690,11 +692,11 @@ impl Api {
         .await
     }
 
-    pub async fn update_image(&self, name: &str, req: &ImageRequest) -> Result<Image, Error> {
+    pub async fn update_image(&self, id: &str, req: &ImageRequest) -> Result<Image, Error> {
         let body = serde_json::to_value(req).map_err(Error::unreachable)?;
         self.call(
             Method::PUT,
-            &format!("/{VERSION}/microvm-images/{name}"),
+            &format!("/{VERSION}/microvm-images/{}", sigv4::encode(id, false)),
             &[],
             Some(&body),
         )
@@ -898,6 +900,49 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("its answer doesn't read"))?;
         assert_eq!(e.code, "Decode");
         assert!(e.may_have_happened(), "{e:?}");
+        Ok(())
+    }
+
+    /// Lambda takes an image's ARN in its path, escaped once as the AWS SDKs
+    /// send it, and refuses its name ("Invalid ARN format").
+    #[tokio::test]
+    async fn image_paths_carry_the_arn_escaped() -> anyhow::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut buf = [0u8; 8192];
+                let n = conn.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let _ = tx.send(head.lines().next().unwrap_or_default().to_owned());
+                let body = r#"{"imageArn":"a","imageVersion":"1","state":"SUCCESSFUL"}"#;
+                let text = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(text.as_bytes()).await;
+                let _ = conn.shutdown().await;
+            }
+        });
+        let api = api(&url).map_err(anyhow::Error::msg)?;
+        let arn = "arn:aws:lambda:us-east-1:123456789012:microvm-image:fctl-sandbox";
+        let escaped =
+            "arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Amicrovm-image%3Afctl-sandbox";
+        api.image(arn).await?;
+        api.image_version(arn, "3").await?;
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            lines.push(rx.recv().await.unwrap_or_default());
+        }
+        assert_eq!(
+            lines,
+            [
+                format!("GET /{VERSION}/microvm-images/{escaped} HTTP/1.1"),
+                format!("GET /{VERSION}/microvm-images/{escaped}/versions/3 HTTP/1.1"),
+            ]
+        );
         Ok(())
     }
 

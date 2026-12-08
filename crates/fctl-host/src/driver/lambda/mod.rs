@@ -1469,7 +1469,8 @@ impl LambdaDriver {
             MicrovmImage::Own { version, .. } => version.clone(),
             MicrovmImage::Managed { .. } => None,
         };
-        let found = image::runnable(&api, &name, pinned.as_deref()).await;
+        let id = image::identifier(&settings.image, api.region());
+        let found = image::runnable(&api, &id, pinned.as_deref()).await;
         let mut view = ImageView {
             looked_at: Some(Instant::now()),
             failed_at: view.failed_at,
@@ -1521,7 +1522,7 @@ impl LambdaDriver {
                 ));
             }
             (MicrovmImage::Managed { .. }, found) => {
-                self.keep_managed(&api, settings, &name, found, &mut view)
+                self.keep_managed(&api, settings, &name, &id, found, &mut view)
                     .await?;
             }
         }
@@ -1538,6 +1539,7 @@ impl LambdaDriver {
         api: &Api,
         settings: &MicrovmSettings,
         name: &str,
+        id: &str,
         found: Result<(api::Image, Option<api::ImageVersion>), api::Error>,
         view: &mut ImageView,
     ) -> Result<()> {
@@ -1584,7 +1586,7 @@ impl LambdaDriver {
             && for_fctl
                 == image::description(fctl, settings.memory_mb, settings.arch.unwrap_or_default())
         {
-            match api.image_version(name, &version).await {
+            match api.image_version(id, &version).await {
                 Ok(v) if v.state == "SUCCESSFUL" => {
                     view.arn = Some(v.image_arn.clone())
                         .filter(|a| !a.is_empty())
@@ -1712,7 +1714,7 @@ impl LambdaDriver {
             update: image.is_some(),
         });
         let answer = match image {
-            Some(_) => api.update_image(name, &req).await,
+            Some(_) => api.update_image(id, &req).await,
             None => api.create_image(&req).await,
         };
         let answer = match answer {

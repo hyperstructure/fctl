@@ -50,6 +50,10 @@ test("its one image has a version to run, at Lambda's default size", async () =>
   assert.equal(version.body.status, "ACTIVE");
   assert.equal(version.body.resources[0].minimumMemoryInMiB, 2048);
   assert.equal((await call("GET", "/microvm-images/other")).status, 404);
+  // As the host names it: by its ARN, escaped once in the path.
+  const byArn = await call("GET", `/microvm-images/${encodeURIComponent(IMAGE_ARN)}/versions/1.0`);
+  assert.equal(byArn.body.state, "SUCCESSFUL");
+  assert.equal((await call("GET", `/microvm-images/${encodeURIComponent(IMAGE_ARN)}`)).status, 200);
   close();
 });
 
