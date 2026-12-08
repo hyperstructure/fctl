@@ -115,6 +115,30 @@ pub fn name(image: &MicrovmImage) -> String {
     }
 }
 
+/// What Lambda's image calls name the image by, its ARN (Lambda refuses a
+/// name there: "Invalid ARN format"): an own image's, or the managed one's
+/// in `region` of the account and partition of its build role. The name
+/// when the build role's ARN names no account, for Lambda to refuse.
+pub fn identifier(image: &MicrovmImage, region: &str) -> String {
+    match image {
+        MicrovmImage::Own { arn, .. } => arn.clone(),
+        MicrovmImage::Managed { build_role_arn, .. } => {
+            // arn:PARTITION:iam::ACCOUNT:role/NAME
+            match build_role_arn.split(':').collect::<Vec<_>>()[..] {
+                ["arn", partition, "iam", "", account, _]
+                    if !partition.is_empty() && !account.is_empty() =>
+                {
+                    format!(
+                        "arn:{partition}:lambda:{region}:{account}:microvm-image:{}",
+                        name(image)
+                    )
+                }
+                _ => name(image),
+            }
+        }
+    }
+}
+
 /// The request that has Lambda build a version of the managed image.
 pub struct Build<'a> {
     pub settings: &'a MicrovmSettings,
@@ -187,15 +211,16 @@ pub fn report(
     }
 }
 
-/// The latest version of `name` that microVMs run from, and the image.
+/// The latest version of the image `id` names ([`identifier`]) that
+/// microVMs run from, and the image.
 pub async fn runnable(
     api: &Api,
-    name: &str,
+    id: &str,
     pinned: Option<&str>,
 ) -> Result<(api::Image, Option<ImageVersion>), api::Error> {
-    let image = api.image(name).await?;
+    let image = api.image(id).await?;
     let version = match pinned.or(image.latest_active_image_version.as_deref()) {
-        Some(v) => Some(api.image_version(name, v).await?),
+        Some(v) => Some(api.image_version(id, v).await?),
         None => None,
     };
     Ok((image, version))
@@ -240,6 +265,39 @@ mod tests {
             }),
             "agents"
         );
+    }
+
+    #[test]
+    fn image_calls_name_the_image_by_its_arn() {
+        let managed = |role: &str, name: Option<&str>| MicrovmImage::Managed {
+            artifacts: "s3://acme/fctl".into(),
+            build_role_arn: role.into(),
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(
+            identifier(
+                &managed(
+                    "arn:aws:iam::123456789012:role/fctl-microvm-build",
+                    Some("agents")
+                ),
+                "eu-north-1"
+            ),
+            "arn:aws:lambda:eu-north-1:123456789012:microvm-image:agents"
+        );
+        assert_eq!(
+            identifier(
+                &managed("arn:aws-cn:iam::123456789012:role/b", None),
+                "cn-north-1"
+            ),
+            "arn:aws-cn:lambda:cn-north-1:123456789012:microvm-image:fctl-sandbox"
+        );
+        assert_eq!(identifier(&managed("b", Some("x")), "eu-north-1"), "x");
+        let arn = "arn:aws:lambda:us-east-1:123456789012:microvm-image:agents";
+        let own = MicrovmImage::Own {
+            arn: arn.into(),
+            version: None,
+        };
+        assert_eq!(identifier(&own, "eu-north-1"), arn);
     }
 
     #[test]
