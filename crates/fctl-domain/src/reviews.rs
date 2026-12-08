@@ -220,9 +220,10 @@ pub fn takes_over(change: Change) -> bool {
 
 /// Whether `change` leaves a project's review agents as they were: on or
 /// off as before, reviewing as before, on the same subscription. fctl
-/// writes nothing for it, not even who changed them last, which decides
-/// whether the person they run for may turn them on again
-/// ([`theirs_to_switch`]).
+/// writes nothing for it from someone who doesn't own the project, not
+/// even who changed them last, which decides whether the person they run
+/// for may turn them on again ([`theirs_to_switch`]); an owner's makes
+/// them the one who did.
 pub fn changes_nothing(change: Change) -> bool {
     change.on == change.was_on && !change.settings && !takes_over(change)
 }

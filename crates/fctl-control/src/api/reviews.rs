@@ -189,9 +189,13 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
             }));
         }
     }
-    // A request that changes nothing writes nothing, least of all who
-    // changed them last (`rv::changes_nothing`).
-    if conf.is_some() && rv::changes_nothing(change) {
+    // A request from someone who doesn't own the project that changes
+    // nothing writes nothing, least of all who changed them last
+    // (`rv::changes_nothing`). An owner's still does: their "off" on
+    // agents already off keeps the person they run for from turning them
+    // on again.
+    if conf.is_some() && !fctl_domain::perm::can_own_project(p.role) && rv::changes_nothing(change)
+    {
         return http::ok(&agents(ctx, &p.row).await?);
     }
     let operator = if takes_over {
