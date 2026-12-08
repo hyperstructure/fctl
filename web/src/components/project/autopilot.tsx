@@ -1342,7 +1342,7 @@ function TakeOverDialog({
       open={open}
       onClose={onClose}
       title="Run the autopilot on your subscription?"
-      description={`From now on the autopilot runs on your Claude subscription and acts as you${where}: its own sessions and those it starts.${a.owner ? ` It no longer runs on ${a.owner.name}'s${a.keep_owner ? ", and you choose whether it stays on yours when others change its settings" : ""}.` : ""}`}
+      description={`From now on the autopilot runs on your Claude subscription and acts as you${where}: its own sessions and those it starts.${a.owner ? ` It no longer runs on ${a.owner.name}'s Claude subscription${a.keep_owner ? ", and you choose whether it stays on yours when others change its settings" : ""}.` : ""}`}
     >
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>

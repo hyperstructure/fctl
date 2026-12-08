@@ -653,7 +653,7 @@ describe("a project's Autopilot tab", () => {
     await click("Cancel");
     await click("More");
     await click("Run autopilot on your subscription…");
-    expect(document.body.textContent).toContain("It no longer runs on Ada's");
+    expect(document.body.textContent).toContain("It no longer runs on Ada's Claude subscription");
     put.mockResolvedValue(on({ owner: { id: "usr_bo", name: "Bo" } }));
     await click("Run on my subscription");
     expect(put).toHaveBeenCalledWith("prj_1", { take_over: true });
