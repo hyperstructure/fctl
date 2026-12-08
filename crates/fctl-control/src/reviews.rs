@@ -1450,7 +1450,9 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
                     row.session_id,
                     e.0.message
                 );
-                unsure = true;
+                // Not where the GitHub App isn't installed on the account,
+                // which lasts.
+                unsure = e.0.code != ErrorCode::Forbidden;
                 None
             }
         },
@@ -1670,30 +1672,15 @@ async fn supersede(
     new: &str,
     because: &str,
 ) -> AppResult<()> {
-    #[derive(Deserialize)]
-    struct Gone {
-        session_id: String,
-        #[serde(deserialize_with = "opt_int", default)]
-        check_run_id: Option<i64>,
-        #[serde(deserialize_with = "opt_int", default)]
-        review_installation_id: Option<i64>,
-    }
-    let gone: Vec<Gone> = q(
+    let gone = mark_superseded(
         &ctx.db,
-        "UPDATE reviews SET state = 'superseded', reason = ?, finished_at = ?, \
-         check_owed = CASE WHEN check_run_id IS NULL AND check_error IS NULL THEN 1 ELSE check_owed END \
-         WHERE project_id = ? AND repo_key = ? \
-         AND number = ? AND state = 'running' AND session_id != ? RETURNING session_id, check_run_id, review_installation_id",
-        &[
-            s(because),
-            n(ctx.now),
-            s(&project.id),
-            s(&pr.repo.full_name().to_ascii_lowercase()),
-            n(pr.number as i64),
-            s(new),
-        ],
-    )?
-    .all()
+        &project.id,
+        &pr.repo.full_name().to_ascii_lowercase(),
+        pr.number,
+        new,
+        because,
+        ctx.now,
+    )
     .await?;
     if gone.is_empty() {
         return Ok(());
@@ -1800,6 +1787,49 @@ async fn supersede(
         Ok(())
     });
     Ok(())
+}
+
+/// A review that a newer one took the place of ([`mark_superseded`]).
+#[derive(Deserialize)]
+struct Gone {
+    session_id: String,
+    #[serde(deserialize_with = "opt_int", default)]
+    check_run_id: Option<i64>,
+    #[serde(deserialize_with = "opt_int", default)]
+    review_installation_id: Option<i64>,
+}
+
+/// Marks the reviews of pull request `number` of `repo_key` in project
+/// `project_id` that are still under way, but `new`, superseded, for
+/// `because`, at `now`. Those whose check fctl has no id of, nor why GitHub
+/// has none, owe it (`check_owed`): `announce` may not have kept it yet, or
+/// ever.
+async fn mark_superseded(
+    db: &D1Database,
+    project_id: &str,
+    repo_key: &str,
+    number: u64,
+    new: &str,
+    because: &str,
+    now: i64,
+) -> AppResult<Vec<Gone>> {
+    q(
+        db,
+        "UPDATE reviews SET state = 'superseded', reason = ?, finished_at = ?, \
+         check_owed = CASE WHEN check_run_id IS NULL AND check_error IS NULL THEN 1 ELSE check_owed END \
+         WHERE project_id = ? AND repo_key = ? \
+         AND number = ? AND state = 'running' AND session_id != ? RETURNING session_id, check_run_id, review_installation_id",
+        &[
+            s(because),
+            n(now),
+            s(project_id),
+            s(repo_key),
+            n(number as i64),
+            s(new),
+        ],
+    )?
+    .all()
+    .await
 }
 
 // ───────────────────────────── the session's course ─────────────────────────────
@@ -2228,12 +2258,26 @@ pub async fn sweep(env: &Env, db: &D1Database) -> AppResult<usize> {
             Err(err) => worker::console_error!("ending review {}: {}", e.session_id, err.0.message),
         }
     }
-    // Reviews that ended while their checks may still say they run: for two
-    // days, then they stay as GitHub has them.
+    let owed = owed_checks(db, now_ms()).await?;
+    let cfg = Config::from_env(env);
+    for id in owed {
+        match settle(env, &cfg, db, &id).await {
+            Ok(()) => done += 1,
+            Err(err) => worker::console_error!("ending review {id}'s check: {}", err.0.message),
+        }
+    }
+    Ok(done)
+}
+
+/// The reviews that ended while their checks may still say they run
+/// (`check_owed`), newest first, 50 at most; those that ended over two
+/// days before `now` owe nothing any more: their checks stay as GitHub
+/// has them.
+async fn owed_checks(db: &D1Database, now: i64) -> AppResult<Vec<String>> {
     q(
         db,
         "UPDATE reviews SET check_owed = 0 WHERE check_owed = 1 AND finished_at < ?",
-        &[n(now_ms() - 2 * 24 * 60 * 60 * 1000)],
+        &[n(now - 2 * 24 * 60 * 60 * 1000)],
     )?
     .run()
     .await?;
@@ -2249,16 +2293,7 @@ pub async fn sweep(env: &Env, db: &D1Database) -> AppResult<usize> {
     )?
     .all()
     .await?;
-    let cfg = Config::from_env(env);
-    for o in owed {
-        match settle(env, &cfg, db, &o.session_id).await {
-            Ok(()) => done += 1,
-            Err(err) => {
-                worker::console_error!("ending review {}'s check: {}", o.session_id, err.0.message)
-            }
-        }
-    }
-    Ok(done)
+    Ok(owed.into_iter().map(|o| o.session_id).collect())
 }
 
 /// Ends the checks of a project's reviews under way, as the project is
@@ -3811,6 +3846,158 @@ mod tests {
         assert_eq!(rounds_of(&db, review.id.as_str()).await?, 3);
         // A review fctl kept no record of: as many as by default.
         assert_eq!(rounds_of(&db, "ses_unknown").await?, rv::DEFAULT_ROUNDS);
+        Ok(())
+    }
+
+    /// Reviews of acme/web#12 in the project, each `(session, state,
+    /// check_run_id, check_error, finished_at)`, with their sessions.
+    async fn reviews_of_12(
+        db: &D1Database,
+        rows: &[(&str, &str, Option<i64>, Option<&str>, Option<i64>)],
+    ) -> AppResult<()> {
+        project(db).await?;
+        for (i, (id, state, check, error, finished)) in rows.iter().enumerate() {
+            q(
+                db,
+                "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, \
+                 created_at, updated_at) VALUES (?, 'prj_web', ?, 'Review', 'Review it', 'stopped', 'usr_ada', ?, 0, 0)",
+                &[s(id), n(i as i64 + 1), s(id)],
+            )?
+            .run()
+            .await?;
+            q(
+                db,
+                "INSERT INTO reviews (session_id, project_id, repo, repo_key, number, head_sha, attempt, url, \
+                 check_run_id, check_error, state, finished_at, created_at) \
+                 VALUES (?, 'prj_web', 'acme/web', 'acme/web', 12, 'abc', ?, 'u', ?, ?, ?, ?, 0)",
+                &[
+                    s(id),
+                    n(i as i64),
+                    crate::db::on(*check),
+                    os(*error),
+                    s(state),
+                    crate::db::on(*finished),
+                ],
+            )?
+            .run()
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Each review's `check_owed`, by session.
+    async fn owed(db: &D1Database) -> AppResult<Vec<(String, i64)>> {
+        #[derive(Deserialize)]
+        struct Row {
+            session_id: String,
+            #[serde(deserialize_with = "int")]
+            check_owed: i64,
+        }
+        let rows: Vec<Row> = q(
+            db,
+            "SELECT session_id, check_owed FROM reviews ORDER BY session_id",
+            &[],
+        )?
+        .all()
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.session_id, r.check_owed))
+            .collect())
+    }
+
+    /// A review superseded before fctl kept its check's id owes the check:
+    /// `announce` may never keep it (kalaspuff/bsonic#283's stayed queued).
+    #[wasm_bindgen_test]
+    async fn superseded_reviews_owe_the_checks_fctl_has_no_id_of() -> AppResult<()> {
+        let db = testing::database();
+        reviews_of_12(
+            &db,
+            &[
+                ("ses_a", "running", None, None, None),
+                ("ses_b", "running", Some(7), None, None),
+                (
+                    "ses_c",
+                    "running",
+                    None,
+                    Some("GitHub refused the check"),
+                    None,
+                ),
+                ("ses_d", "passed", None, None, Some(NOW - 1000)),
+                ("ses_new", "running", None, None, None),
+            ],
+        )
+        .await?;
+        let gone =
+            mark_superseded(&db, "prj_web", "acme/web", 12, "ses_new", "Newer.", NOW).await?;
+        let mut gone: Vec<(String, Option<i64>)> = gone
+            .into_iter()
+            .map(|g| (g.session_id, g.check_run_id))
+            .collect();
+        gone.sort();
+        assert_eq!(
+            gone,
+            vec![
+                ("ses_a".to_owned(), None),
+                ("ses_b".to_owned(), Some(7)),
+                ("ses_c".to_owned(), None),
+            ]
+        );
+        assert_eq!(
+            owed(&db).await?,
+            vec![
+                ("ses_a".to_owned(), 1),
+                ("ses_b".to_owned(), 0),
+                ("ses_c".to_owned(), 0),
+                ("ses_d".to_owned(), 0),
+                ("ses_new".to_owned(), 0),
+            ]
+        );
+        Ok(())
+    }
+
+    /// The hourly job ends the checks of reviews that ended and owe them,
+    /// newest first, for two days.
+    #[wasm_bindgen_test]
+    async fn the_hourly_job_ends_owed_checks_for_two_days() -> AppResult<()> {
+        let db = testing::database();
+        let day = 24 * 60 * 60 * 1000;
+        reviews_of_12(
+            &db,
+            &[
+                ("ses_old", "passed", Some(1), None, Some(NOW - 3 * day)),
+                ("ses_passed", "passed", Some(2), None, Some(NOW - 2000)),
+                ("ses_stopped", "stopped", Some(3), None, Some(NOW - 1000)),
+                ("ses_posting", "posting", Some(4), None, None),
+                ("ses_settled", "commented", Some(5), None, Some(NOW)),
+            ],
+        )
+        .await?;
+        for id in [
+            "ses_old",
+            "ses_passed",
+            "ses_stopped",
+            "ses_posting",
+            "ses_settled",
+        ] {
+            owe_check(&db, id, true).await;
+        }
+        owe_check(&db, "ses_settled", false).await;
+        assert_eq!(
+            owed_checks(&db, NOW).await?,
+            vec!["ses_stopped".to_owned(), "ses_passed".to_owned()]
+        );
+        // The one over two days old owes nothing any more.
+        assert_eq!(
+            owed(&db).await?,
+            vec![
+                ("ses_old".to_owned(), 0),
+                ("ses_passed".to_owned(), 1),
+                ("ses_posting".to_owned(), 1),
+                ("ses_settled".to_owned(), 0),
+                ("ses_stopped".to_owned(), 1),
+            ]
+        );
         Ok(())
     }
 }
