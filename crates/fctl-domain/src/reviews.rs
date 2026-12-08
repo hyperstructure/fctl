@@ -218,6 +218,15 @@ pub fn takes_over(change: Change) -> bool {
         || (change.on && change.settings && !change.mine)
 }
 
+/// Whether `change` leaves a project's review agents as they were: on or
+/// off as before, reviewing as before, on the same subscription. fctl
+/// writes nothing for it, not even who changed them last, which decides
+/// whether the person they run for may turn them on again
+/// ([`theirs_to_switch`]).
+pub fn changes_nothing(change: Change) -> bool {
+    change.on == change.was_on && !change.settings && !takes_over(change)
+}
+
 /// A request to turn a project's review agents on or off from someone who
 /// doesn't own the project.
 #[derive(Clone, Copy, Debug, Default)]
@@ -4213,6 +4222,38 @@ mod tests {
         }));
         // Saving nothing new takes nothing over.
         assert!(!takes_over(on));
+    }
+
+    #[test]
+    fn a_change_that_leaves_them_as_they_were_changes_nothing() {
+        let off = Change {
+            mine: true,
+            ..Change::default()
+        };
+        // Off again, as the person they run for may ask while an owner's
+        // change since keeps them off: it mustn't make that change theirs.
+        assert!(changes_nothing(off));
+        assert!(changes_nothing(Change {
+            was_on: true,
+            on: true,
+            ..off
+        }));
+        assert!(!changes_nothing(Change { on: true, ..off }));
+        assert!(!changes_nothing(Change {
+            was_on: true,
+            ..off
+        }));
+        assert!(!changes_nothing(Change {
+            settings: true,
+            ..off
+        }));
+        // Taking them over changes whose subscription they run on.
+        assert!(!changes_nothing(Change {
+            was_on: true,
+            on: true,
+            run_as_me: true,
+            ..off
+        }));
     }
 
     #[test]

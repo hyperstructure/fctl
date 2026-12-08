@@ -155,13 +155,14 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
     let enabled = body.enabled.unwrap_or(was_on);
     // Turning them on, taking them over or changing how they review runs
     // them on the caller's subscription: nobody spends someone else's.
-    let takes_over = rv::takes_over(rv::Change {
+    let change = rv::Change {
         mine,
         was_on,
         on: enabled,
         run_as_me: body.run_as_me == Some(true),
         settings,
-    });
+    };
+    let takes_over = rv::takes_over(change);
     if takes_over {
         if ctx.cfg.github.is_none() {
             return Err(not_configured(
@@ -187,6 +188,11 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
                 retry_after: None,
             }));
         }
+    }
+    // A request that changes nothing writes nothing, least of all who
+    // changed them last (`rv::changes_nothing`).
+    if conf.is_some() && rv::changes_nothing(change) {
+        return http::ok(&agents(ctx, &p.row).await?);
     }
     let operator = if takes_over {
         Some(me.id.clone())
@@ -369,6 +375,17 @@ pub async fn start(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
             "That pull request is merged or closed: reviews are for open ones.",
         ));
     }
+    // An autopilot asks only for the review of a commit that got none, such
+    // as one pushed while review agents were off: nothing caps how many it
+    // asks for but the commits pushed, as its sessions count toward no
+    // limit of its own (`crate::autopilots::crew_room`).
+    if ctx.autopilot().is_some() && reviewed(ctx, &p.row.id, &pr).await? {
+        return Err(conflict(&format!(
+            "{}#{} has a review of its newest commit already: an autopilot asks only for the review of a commit that got none. People ask for another (fctl review start).",
+            pr.repo.full_name(),
+            pr.number
+        )));
+    }
     let me = ctx.user()?.clone();
     // Asking for a review doesn't make its author one who may write: its
     // agent runs the code only of those GitHub says may.
@@ -391,4 +408,22 @@ pub async fn start(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
         .pop()
         .ok_or_else(|| crate::error::internal("the review vanished"))?;
     http::created(&review)
+}
+
+/// Whether the project has a review of the pull request's head commit,
+/// whatever came of it.
+async fn reviewed(ctx: &Ctx, project_id: &str, pr: &rv::PullRequest) -> AppResult<bool> {
+    let found: Option<serde_json::Value> = q(
+        &ctx.db,
+        "SELECT 1 AS found FROM reviews WHERE project_id = ? AND repo_key = ? AND number = ? AND head_sha = ? LIMIT 1",
+        &[
+            s(project_id),
+            s(&pr.repo.full_name().to_ascii_lowercase()),
+            n(i64::try_from(pr.number).unwrap_or(i64::MAX)),
+            s(&pr.head_sha),
+        ],
+    )?
+    .first()
+    .await?;
+    Ok(found.is_some())
 }
