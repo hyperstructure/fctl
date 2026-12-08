@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { lineKey } from "./line-keys";
+import { homeEndInTextBoxes, lineKey, shownLine } from "./line-keys";
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const MAC_FIREFOX = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -94,5 +94,108 @@ describe("lineKey", () => {
     expect(modify).toHaveBeenCalledWith("extend", "forward", "lineboundary");
     press(el, "Home");
     expect(modify).toHaveBeenLastCalledWith("move", "backward", "lineboundary");
+  });
+});
+
+/**
+ * Lays out text as a textarea `width` characters wide would: lines wrap after the last space
+ * that fits (which hangs at the line's end), or inside a word longer than the line. Each line is
+ * 20 px tall, and the copy of the textarea reads how far down a character shows from it.
+ */
+function wrapAt(width: number) {
+  const starts = (text: string) => {
+    const out = [0];
+    let pos = 0;
+    for (const line of text.split("\n")) {
+      let at = pos;
+      while (pos + line.length - at > width) {
+        const space = line.lastIndexOf(" ", at - pos + width);
+        at = space > at - pos ? pos + space + 1 : at + width;
+        out.push(at);
+      }
+      pos += line.length + 1;
+      out.push(pos);
+    }
+    return out;
+  };
+  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+    const before = this.previousSibling instanceof Text ? this.previousSibling.data : "";
+    const i = before.length;
+    const line = starts(before + (this.textContent ?? "")).filter((s) => s <= i).length - 1;
+    return [{ top: line * 20 }] as unknown as DOMRectList;
+  });
+}
+
+describe("shownLine", () => {
+  // Wrapped 10 characters wide: "the quick " | "brown fox " | "jumps" / "https://ex" | "ample.com/" | "path" / "end"
+  const WRAPPED = "the quick brown fox jumps\nhttps://example.com/path\nend";
+
+  it("finds the line a long one wraps to, ending before the space it wraps at", () => {
+    wrapAt(10);
+    const el = box(WRAPPED, 0);
+    expect(shownLine(el, 0)).toEqual([0, 9]);
+    expect(shownLine(el, 4)).toEqual([0, 9]);
+    // At a wrap, the caret shows at the start of the next line.
+    expect(shownLine(el, 10)).toEqual([10, 19]);
+    expect(shownLine(el, 22)).toEqual([20, 25]);
+    expect(shownLine(el, 25)).toEqual([20, 25]);
+  });
+
+  it("ends a line that wraps inside a word before its last character, where the caret still shows on it", () => {
+    wrapAt(10);
+    const el = box(WRAPPED, 0);
+    expect(shownLine(el, 28)).toEqual([26, 35]);
+    expect(shownLine(el, 40)).toEqual([36, 45]);
+    expect(shownLine(el, 47)).toEqual([46, 50]);
+  });
+
+  it("keeps to the first line at the start and the last at the end", () => {
+    wrapAt(10);
+    const el = box("\nabc def ghi jkl", 0);
+    expect(shownLine(el, 0)).toEqual([0, 0]);
+    expect(shownLine(el, el.value.length)).toEqual([9, 16]);
+    expect(shownLine(box("", 0), 0)).toEqual([0, 0]);
+  });
+
+  it("moves along a wrapped line with Home and End in Firefox", () => {
+    on(MAC_FIREFOX);
+    wrapAt(10);
+    const el = box(WRAPPED, 13);
+    press(el, "Home");
+    expect(selection(el)).toEqual([10, 10, "forward"]);
+    press(el, "End", { shiftKey: true });
+    expect(selection(el)).toEqual([10, 19, "forward"]);
+    // Home at the very start of a text that starts with a new line stays there.
+    const blank = box("\nabc", 0);
+    press(blank, "Home", { shiftKey: true });
+    expect(selection(blank)).toEqual([0, 0, "forward"]);
+  });
+});
+
+describe("homeEndInTextBoxes", () => {
+  it("takes the keys in any text box, unless the box took them first", () => {
+    on(MAC);
+    const stop = homeEndInTextBoxes();
+    const el = box(TEXT, 15);
+    const end = new KeyboardEvent("keydown", { key: "End", metaKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(end);
+    expect(end.defaultPrevented).toBe(true);
+    expect(el.selectionStart).toBe(TEXT.length);
+    el.addEventListener("keydown", (e) => e.preventDefault(), { once: true });
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Home", metaKey: true, bubbles: true, cancelable: true }),
+    );
+    expect(el.selectionStart).toBe(TEXT.length);
+    stop();
+  });
+
+  it("listens for nothing on other systems", () => {
+    on(WINDOWS);
+    const stop = homeEndInTextBoxes();
+    const el = box(TEXT, 15);
+    const end = new KeyboardEvent("keydown", { key: "End", metaKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(end);
+    expect(end.defaultPrevented).toBe(false);
+    stop();
   });
 });

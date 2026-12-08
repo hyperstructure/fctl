@@ -6,6 +6,21 @@
 // line wraps), with Shift extending the selection, and with ⌘ or Ctrl to the start or end of
 // the whole text. Other systems keep their browsers' own behavior.
 
+/**
+ * Takes Home and End in every text box on the page, on a Mac. It listens on the document, after
+ * the boxes' own handlers, so that a box that gives the keys a meaning of its own (by preventing
+ * their default) keeps it.
+ */
+export function homeEndInTextBoxes(): () => void {
+  if (!homeEndScrolls()) return () => {};
+  const onKey = (e: KeyboardEvent) => {
+    const t = e.target;
+    if (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) lineKey(e, t);
+  };
+  document.addEventListener("keydown", onKey);
+  return () => document.removeEventListener("keydown", onKey);
+}
+
 /** Whether Home and End scroll the page from a text box, as they do on a Mac. */
 export const homeEndScrolls = () => /Macintosh/.test(navigator.userAgent);
 
@@ -53,11 +68,14 @@ function select(el: HTMLTextAreaElement | HTMLInputElement, anchor: number, focu
 /**
  * Where the line shown with the caret at `at` starts and ends in a text box's value, measured
  * in a copy of the box laid out as it is. A line that wraps ends before the space it wraps at,
- * where a caret still shows on it: after it, the caret would show at the next line's start.
+ * where a caret still shows on it: after it, the caret would show at the next line's start. A
+ * line that wraps inside a word (a long link) ends before its last character for the same
+ * reason: a textarea can't show a caret at the end of one line rather than the start of the next.
  */
 export function shownLine(el: HTMLTextAreaElement | HTMLInputElement, at: number): [number, number] {
   const value = el.value;
-  const first = value.lastIndexOf("\n", at - 1) + 1;
+  // lastIndexOf counts a start before 0 as 0, where it would find a newline the text starts with.
+  const first = at === 0 ? 0 : value.lastIndexOf("\n", at - 1) + 1;
   let last = value.indexOf("\n", at);
   if (last < 0) last = value.length;
   if (el instanceof HTMLInputElement) return [first, last];

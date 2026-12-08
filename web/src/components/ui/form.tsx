@@ -9,7 +9,6 @@ import {
   useRef,
 } from "react";
 import { cn } from "@/lib/cn";
-import { lineKey } from "@/lib/line-keys";
 
 const field =
   "w-full rounded-md border border-line-strong bg-sunken/60 px-3 text-[14px] text-ink placeholder:text-ink-4 " +
@@ -21,20 +20,10 @@ const field =
 export const fieldHeight = "h-9.5";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
-  { className, onKeyDown, ...rest },
+  { className, ...rest },
   ref,
 ) {
-  return (
-    <input
-      ref={ref}
-      className={cn(field, fieldHeight, className)}
-      onKeyDown={(e) => {
-        onKeyDown?.(e);
-        lineKey(e.nativeEvent, e.currentTarget);
-      }}
-      {...rest}
-    />
-  );
+  return <input ref={ref} className={cn(field, fieldHeight, className)} {...rest} />;
 });
 
 /**
@@ -60,14 +49,11 @@ export const SecretInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes
   },
 );
 
-/**
- * A textarea that grows with its content up to `maxRows`. On a Mac it takes Home and End, which
- * would scroll the page there (lib/line-keys.ts).
- */
+/** A textarea that grows with its content up to `maxRows`. */
 export const Textarea = forwardRef<
   HTMLTextAreaElement,
   TextareaHTMLAttributes<HTMLTextAreaElement> & { maxRows?: number; minRows?: number; bare?: boolean }
->(function Textarea({ className, maxRows = 14, minRows = 2, bare, value, onKeyDown, ...rest }, outer) {
+>(function Textarea({ className, maxRows = 14, minRows = 2, bare, value, ...rest }, outer) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the value changes
   useLayoutEffect(() => {
@@ -98,10 +84,6 @@ export const Textarea = forwardRef<
           : cn(field, "resize-none py-2 leading-relaxed"),
         className,
       )}
-      onKeyDown={(e) => {
-        onKeyDown?.(e);
-        lineKey(e.nativeEvent, e.currentTarget);
-      }}
       {...rest}
     />
   );
