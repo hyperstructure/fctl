@@ -5783,8 +5783,9 @@ the kernel refuses `setgroups`, they keep the groups the process has when
 those give them nothing the user's don't (none, or the user's own; the
 overflow group only where the user namespace maps it, since it otherwise
 stands for groups the namespace doesn't map, which the process still
-holds), so they may lack some of the user's; otherwise `run-as` fails, and says what the process may do about its identity (ids,
-groups, capabilities, seccomp, `no_new_privs`, its user namespace's maps). A
+holds), so they may lack some of the user's; otherwise `run-as` fails,
+and says what the process may do about its identity (ids, groups,
+capabilities, seccomp, `no_new_privs`, its user namespace's maps). A
 supervisor that finds one from before running as the user in `~/.fctl`
 leaves the session to it, with a link to its socket in place of its own,
 and moves its journal and state once it has stopped: regular files only,
