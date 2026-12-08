@@ -7,6 +7,7 @@ import { VerifyDialog } from "@/components/two-factor/verify";
 import { Toaster } from "@/components/ui";
 import { onCaughtError, onUncaughtError, startAppLog } from "@/lib/app-log";
 import { linksInPlace } from "@/lib/history";
+import { homeEndInTextBoxes } from "@/lib/line-keys";
 import { openingWaits } from "@/lib/push";
 import { queryClient } from "@/lib/queries";
 import { reopen } from "@/lib/reopen";
@@ -23,6 +24,8 @@ catchSkippedTransitions();
 stopPinchZoom();
 syncShimmers();
 watchViewport();
+// On a Mac, Home and End in a text box would scroll the page.
+homeEndInTextBoxes();
 // On an iPhone's or iPad's Home Screen, links load their pages without adding to the history.
 linksInPlace();
 
