@@ -259,7 +259,9 @@ impl<'a> Github<'a> {
     }
 
     /// The installation on an account (organization or user), by its
-    /// login, and the id of the account that has the login now.
+    /// login, and the id of the account that has the login now. Forbidden
+    /// where GitHub says the app isn't installed there; unavailable where
+    /// it failed to say.
     pub async fn installation(&self, owner: &str) -> AppResult<Found> {
         let key = format!("{}:{}", self.cfg.app_id, owner.to_lowercase());
         if let Some(found) = INSTALLATIONS.with(|m| {
@@ -270,6 +272,9 @@ impl<'a> Github<'a> {
         }) {
             return Ok(found);
         }
+        // Another answer than "not found" (a failure, a rate limit) doesn't
+        // say the app isn't installed there.
+        let mut unanswered_by = None;
         for path in [
             format!("/orgs/{owner}/installation"),
             format!("/users/{owner}/installation"),
@@ -284,6 +289,12 @@ impl<'a> Github<'a> {
                 INSTALLATIONS.with(|m| m.borrow_mut().insert(key.clone(), (found, self.now)));
                 return Ok(found);
             }
+            if status != 404 {
+                unanswered_by = Some((status, v));
+            }
+        }
+        if let Some((status, v)) = unanswered_by {
+            return Err(unanswered(status, &v));
         }
         Err(AppError(ApiError::new(
             ErrorCode::Forbidden,

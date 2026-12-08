@@ -1450,8 +1450,8 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
                     row.session_id,
                     e.0.message
                 );
-                // Not where the GitHub App isn't installed on the account,
-                // which lasts.
+                // Not where GitHub says the GitHub App isn't installed on
+                // the account (`Github::installation`), which lasts.
                 unsure = e.0.code != ErrorCode::Forbidden;
                 None
             }
