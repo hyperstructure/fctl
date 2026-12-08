@@ -1143,7 +1143,7 @@ microVMs' endpoints, and nothing reaches it.
    Lambda builds it in a few minutes; the card says how it goes. Then
    the warm microVMs start, and sessions with them. The host builds the
    image again as fctl updates, and sessions run on the version before
-   meanwhile.
+   meanwhile, and while a build fails or Lambda refuses one.
 
 The defaults are a microVM of 2 GiB and 1 vCPU, which bursts to 8 GiB
 and 4 vCPUs as the session needs, suspended after 90 seconds with
