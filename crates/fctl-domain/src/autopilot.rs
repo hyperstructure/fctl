@@ -1342,6 +1342,11 @@ pub fn allows(caller: Caller<'_>, method: &str, segs: &[&str]) -> Result<Gate> {
         ("POST", ["sessions", id, "messages" | "resume" | "attachments"]) => {
             Ok(Gate::Steer((*id).to_owned()))
         }
+        // A review of a pull request's head now (`fctl review start`), as
+        // anyone who starts sessions there asks for one, but only of a
+        // commit that got none (`api::reviews::start`), such as one pushed
+        // while its review agents were off.
+        ("POST", ["projects", _, "reviews"]) => Ok(Gate::Open),
         // Passing on the findings of a review that fctl held back from the
         // agent (`fctl review pass-on`), as a message would steer it.
         ("POST", ["sessions", id, "reviews", _, "pass-on"]) => Ok(Gate::Steer((*id).to_owned())),
@@ -1513,7 +1518,27 @@ pub fn describe(
             (K::Settings, line)
         }
         ("PATCH", ["projects", _, "review-agents"]) => {
-            (K::Settings, format!("Changed {whose} review agents"))
+            let only_switch = body
+                .as_object()
+                .is_some_and(|o| o.iter().all(|(k, v)| k == "enabled" || v.is_null()));
+            let line = match body.get("enabled").and_then(Value::as_bool) {
+                Some(true) if only_switch => format!("Turned on {whose} review agents"),
+                Some(false) if only_switch => format!("Turned off {whose} review agents"),
+                _ => format!("Changed {whose} review agents"),
+            };
+            (K::Settings, line)
+        }
+        ("POST", ["projects", _, "reviews"]) => {
+            let number = answer.get("number").and_then(Value::as_u64);
+            let repo = answer
+                .pointer("/repo/owner")
+                .and_then(Value::as_str)
+                .zip(answer.pointer("/repo/name").and_then(Value::as_str));
+            let what = match (repo, number) {
+                (Some((owner, name)), Some(n)) => format!("{owner}/{name}#{n}"),
+                _ => "a pull request".to_owned(),
+            };
+            (K::Session, format!("Started a review of {what}{in_it}"))
         }
         ("PUT", ["projects", _, "secrets", name]) => {
             (K::Secret, format!("Set the secret `{name}`{in_it}"))
@@ -1716,7 +1741,7 @@ fn held_findings_line(powers: &[AutopilotPower]) -> String {
         "one of your sessions"
     };
     format!(
-        "Where a project has review agents, fctl passes their findings on each new commit of a pull request to the session that opened it, but only for as many reviews in a row as the project's people chose (five unless they chose otherwise) while nobody writes to its agent, so that it and the review agent don't go back and forth for good: then it holds the next findings back, and the agent stops there. When it holds them back from {whose}, fctl wakes you as it does (or once that session's turn ends, if it is at work), and wakes and `fctl autopilot brief` mark its pull request \"review findings held back\". Look at what the review found (`fctl show <project>#<n>`, `fctl logs <project>#<n>`) and at what the agent made of the earlier findings: while they are worth fixing and its fixes get somewhere, pass them on with `fctl review pass-on <project>#<n>`, which sends the agent those findings and lets as many reviews in a row through again; when the two go round in circles over the same findings, or one needs a decision only people can make, ask people (`fctl autopilot ask`) rather than pass them on again. A message (`fctl send`) lets the next reviews' findings through too, but not the ones held back. Wakes and `fctl autopilot brief` say how fctl's review of each pull request stands as fctl kept it (\"fctl's review agent found no issues\"), which its `fctl review` check on GitHub may not say yet: a session that still waits for that check once the review ended waits for nothing, so tell it (`fctl send`) how the review ended, so that it goes on."
+        "Where a project has review agents, fctl passes their findings on each new commit of a pull request to the session that opened it, but only for as many reviews in a row as the project's people chose (five unless they chose otherwise) while nobody writes to its agent, so that it and the review agent don't go back and forth for good: then it holds the next findings back, and the agent stops there. When it holds them back from {whose}, fctl wakes you as it does (or once that session's turn ends, if it is at work), and wakes and `fctl autopilot brief` mark its pull request \"review findings held back\". Look at what the review found (`fctl show <project>#<n>`, `fctl logs <project>#<n>`) and at what the agent made of the earlier findings: while they are worth fixing and its fixes get somewhere, pass them on with `fctl review pass-on <project>#<n>`, which sends the agent those findings and lets as many reviews in a row through again; when the two go round in circles over the same findings, or one needs a decision only people can make, ask people (`fctl autopilot ask`) rather than pass them on again. A message (`fctl send`) lets the next reviews' findings through too, but not the ones held back. Wakes and `fctl autopilot brief` say how fctl's review of each pull request stands as fctl kept it (\"fctl's review agent found no issues\"), which its `fctl review` check on GitHub may not say yet: a session that still waits for that check once the review ended waits for nothing, so tell it (`fctl send`) how the review ended, so that it goes on. A pull request whose newest commit got no review, such as one pushed while the review agents were off, gets one with `fctl review start -p <project> <pull request number>`: you may ask only for those, and people for another review of one."
     )
 }
 
@@ -1834,7 +1859,7 @@ fn powers_line(powers: &[AutopilotPower], scope: AutopilotScope) -> String {
             // Their own lines: they change how the work goes.
             AutopilotPower::Merge | AutopilotPower::Others => continue,
             AutopilotPower::Settings => format!(
-                "change {projects} settings (`fctl projects set`), such as their agents' instructions and setup script"
+                "change {projects} settings (`fctl projects set`), such as their agents' instructions and setup script, and turn their review agents off where they run on your subscription, and on again as they were once you turned them off (`fctl review settings --off`, `--on`)"
             ),
             AutopilotPower::Secrets => format!(
                 "set and remove {projects} secrets that you make yourself (`fctl projects secrets set NAME < file`)"
@@ -3326,6 +3351,16 @@ mod tests {
             allows(c, "POST", &["projects", "shop", "sessions"]).ok(),
             Some(Gate::Open)
         );
+        // A review of a pull request's head, as anyone who starts sessions
+        // there asks for one, without a power.
+        let bare = Caller {
+            scope: AutopilotScope::Project,
+            powers: &[],
+        };
+        assert_eq!(
+            allows(bare, "POST", &["projects", "shop", "reviews"]).ok(),
+            Some(Gate::Open)
+        );
     }
 
     #[test]
@@ -4666,6 +4701,54 @@ mod tests {
             None
         );
         assert_eq!(line(Value::Null, None), None);
+    }
+
+    #[test]
+    fn says_it_turned_review_agents_off_or_on() {
+        let line = |body: Value, elsewhere: Option<&str>| {
+            describe(
+                "PATCH",
+                &["projects", "shop", "review-agents"],
+                &body,
+                &Value::Null,
+                elsewhere,
+                None,
+            )
+            .map(|(_, l)| l)
+        };
+        assert_eq!(
+            line(serde_json::json!({"enabled": false}), None).as_deref(),
+            Some("Turned off the project's review agents")
+        );
+        assert_eq!(
+            line(serde_json::json!({"enabled": true}), Some("blog")).as_deref(),
+            Some("Turned on blog's review agents")
+        );
+        assert_eq!(
+            line(serde_json::json!({"enabled": true, "model": "opus"}), None).as_deref(),
+            Some("Changed the project's review agents")
+        );
+        let review = |answer: Value| {
+            describe(
+                "POST",
+                &["projects", "shop", "reviews"],
+                &serde_json::json!({"pull_request": "12"}),
+                &answer,
+                None,
+                None,
+            )
+        };
+        assert_eq!(
+            review(serde_json::json!({"repo": {"owner": "acme", "name": "shop"}, "number": 12})),
+            Some((
+                AutopilotEntryKind::Session,
+                "Started a review of acme/shop#12".into()
+            ))
+        );
+        assert_eq!(
+            review(Value::Null).map(|(_, l)| l).as_deref(),
+            Some("Started a review of a pull request")
+        );
     }
 
     #[test]

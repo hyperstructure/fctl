@@ -52,7 +52,8 @@ async fn agents(ctx: &Ctx, project: &crate::model::ProjectRow) -> AppResult<Revi
 /// `PATCH /api/v1/projects/{id}/review-agents`: the project's owners turn
 /// them on (on their own Claude subscription) or off, take them over and
 /// say how they run, which takes them over too; the person they run for
-/// may turn them off.
+/// may turn them off, and on again as they were once they turned them off
+/// (`rv::theirs_to_switch`): an autopilot acting as them too.
 pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Response> {
     let body: UpdateReviewAgentsRequest = http::body(req).await?;
     let p = access::project(ctx, id).await?;
@@ -62,8 +63,7 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
         .as_ref()
         .and_then(|c| c.operator_id.as_deref())
         .is_some_and(|o| o == me.id);
-    let only_off = body.enabled == Some(false)
-        && body.run_as_me.is_none()
+    let only_that = body.run_as_me.is_none()
         && body.model.is_none()
         && body.effort.is_none()
         && body.instructions.is_none()
@@ -72,10 +72,26 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
         && body.drafts.is_none()
         && body.description_summary.is_none()
         && body.rounds.is_none();
-    if !fctl_domain::perm::can_own_project(p.role) && !(mine && only_off) {
-        return Err(forbidden(
-            "Only the project's owners and its workspace's admins change its review agents. They run on your Claude subscription: you can turn them off.",
-        ));
+    let theirs = rv::theirs_to_switch(rv::Switch {
+        mine,
+        enabled: body.enabled,
+        only_that,
+        was_on: conf.as_ref().is_some_and(|c| c.enabled),
+        last_mine: conf
+            .as_ref()
+            .and_then(|c| c.updated_by.as_deref())
+            .is_some_and(|u| u == me.id),
+    });
+    if !fctl_domain::perm::can_own_project(p.role) && !theirs {
+        let owners =
+            "Only the project's owners and its workspace's admins change its review agents.";
+        return Err(forbidden(&if mine {
+            format!(
+                "{owners} They run on your Claude subscription: you can turn them off, and on again as they were when you turned them off and nobody changed them since."
+            )
+        } else {
+            owners.to_owned()
+        }));
     }
     let model = match body.model.as_deref().map(str::trim) {
         Some("") => Some(None),
@@ -139,13 +155,14 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
     let enabled = body.enabled.unwrap_or(was_on);
     // Turning them on, taking them over or changing how they review runs
     // them on the caller's subscription: nobody spends someone else's.
-    let takes_over = rv::takes_over(rv::Change {
+    let change = rv::Change {
         mine,
         was_on,
         on: enabled,
         run_as_me: body.run_as_me == Some(true),
         settings,
-    });
+    };
+    let takes_over = rv::takes_over(change);
     if takes_over {
         if ctx.cfg.github.is_none() {
             return Err(not_configured(
@@ -171,6 +188,15 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
                 retry_after: None,
             }));
         }
+    }
+    // A request from someone who doesn't own the project that changes
+    // nothing writes nothing, least of all who changed them last
+    // (`rv::changes_nothing`). An owner's still does: their "off" on
+    // agents already off keeps the person they run for from turning them
+    // on again.
+    if conf.is_some() && !fctl_domain::perm::can_own_project(p.role) && rv::changes_nothing(change)
+    {
+        return http::ok(&agents(ctx, &p.row).await?);
     }
     let operator = if takes_over {
         Some(me.id.clone())
@@ -353,6 +379,17 @@ pub async fn start(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
             "That pull request is merged or closed: reviews are for open ones.",
         ));
     }
+    // An autopilot asks only for the review of a commit that got none, such
+    // as one pushed while review agents were off: nothing caps how many it
+    // asks for but the commits pushed, as its sessions count toward no
+    // limit of its own (`crate::autopilots::crew_room`).
+    if ctx.autopilot().is_some() && reviewed(ctx, &p.row.id, &pr).await? {
+        return Err(conflict(&format!(
+            "{}#{} has a review of its newest commit already: an autopilot asks only for the review of a commit that got none. People ask for another (fctl review start).",
+            pr.repo.full_name(),
+            pr.number
+        )));
+    }
     let me = ctx.user()?.clone();
     // Asking for a review doesn't make its author one who may write: its
     // agent runs the code only of those GitHub says may.
@@ -375,4 +412,22 @@ pub async fn start(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
         .pop()
         .ok_or_else(|| crate::error::internal("the review vanished"))?;
     http::created(&review)
+}
+
+/// Whether the project has a review of the pull request's head commit,
+/// whatever came of it.
+async fn reviewed(ctx: &Ctx, project_id: &str, pr: &rv::PullRequest) -> AppResult<bool> {
+    let found: Option<serde_json::Value> = q(
+        &ctx.db,
+        "SELECT 1 AS found FROM reviews WHERE project_id = ? AND repo_key = ? AND number = ? AND head_sha = ? LIMIT 1",
+        &[
+            s(project_id),
+            s(&pr.repo.full_name().to_ascii_lowercase()),
+            n(i64::try_from(pr.number).unwrap_or(i64::MAX)),
+            s(&pr.head_sha),
+        ],
+    )?
+    .first()
+    .await?;
+    Ok(found.is_some())
 }

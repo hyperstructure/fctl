@@ -793,7 +793,9 @@ deserves a closer look), in place of an earlier review's summary, and
 fctl leaves the rest of the description as it is. The project's owners
 turn them on (on their own subscription), take them over and say how
 they review, which runs them on the subscription of whoever changes
-them; the person they run for may turn them off:
+them; the person they run for may turn them off, and on again as they
+were once they turned them off with nobody's change since (as may an
+autopilot that acts as them):
 
 ```sh
 fctl review settings -p my-app                 # on or off, on whose subscription, how

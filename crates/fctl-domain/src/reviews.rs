@@ -218,6 +218,51 @@ pub fn takes_over(change: Change) -> bool {
         || (change.on && change.settings && !change.mine)
 }
 
+/// Whether `change` leaves a project's review agents as they were: on or
+/// off as before, reviewing as before, on the same subscription. fctl
+/// writes nothing for it from someone who doesn't own the project, not
+/// even who changed them last, which decides whether the person they run
+/// for may turn them on again ([`theirs_to_switch`]); an owner's makes
+/// them the one who did.
+pub fn changes_nothing(change: Change) -> bool {
+    change.on == change.was_on && !change.settings && !takes_over(change)
+}
+
+/// A request to turn a project's review agents on or off from someone who
+/// doesn't own the project.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Switch {
+    /// They run for the person who asks, their operator.
+    pub mine: bool,
+    /// What it asks: `Some(true)` on, `Some(false)` off.
+    pub enabled: Option<bool>,
+    /// It asks nothing else: no other setting, not to take them over.
+    pub only_that: bool,
+    /// They are on now.
+    pub was_on: bool,
+    /// The person who asks made the last change to them: off, it was
+    /// they who turned them off.
+    pub last_mine: bool,
+}
+
+/// Whether someone who doesn't own a project may make `switch` to its
+/// review agents, as its owners may anything: only the person they run
+/// for, and only turning them off, or on again as they were once they
+/// turned them off themselves, with nothing changed since. Either way the
+/// work stays on that person's own subscription, as they chose, and an
+/// owner who turned them off or changed them since isn't overruled. An
+/// autopilot acts as its owner, so one that turned them off turns them on
+/// again.
+pub fn theirs_to_switch(switch: Switch) -> bool {
+    switch.mine
+        && switch.only_that
+        && match switch.enabled {
+            Some(false) => true,
+            Some(true) => !switch.was_on && switch.last_mine,
+            None => false,
+        }
+}
+
 /// Whether two lists of names on GitHub (apps' bots, repositories) name the
 /// same ones, in any order: GitHub ignores case. The same apps or
 /// repositories in another order change nothing.
@@ -4178,6 +4223,91 @@ mod tests {
         }));
         // Saving nothing new takes nothing over.
         assert!(!takes_over(on));
+    }
+
+    #[test]
+    fn a_change_that_leaves_them_as_they_were_changes_nothing() {
+        let off = Change {
+            mine: true,
+            ..Change::default()
+        };
+        // Off again, as the person they run for may ask while an owner's
+        // change since keeps them off: it mustn't make that change theirs.
+        assert!(changes_nothing(off));
+        assert!(changes_nothing(Change {
+            was_on: true,
+            on: true,
+            ..off
+        }));
+        assert!(!changes_nothing(Change { on: true, ..off }));
+        assert!(!changes_nothing(Change {
+            was_on: true,
+            ..off
+        }));
+        assert!(!changes_nothing(Change {
+            settings: true,
+            ..off
+        }));
+        // Taking them over changes whose subscription they run on.
+        assert!(!changes_nothing(Change {
+            was_on: true,
+            on: true,
+            run_as_me: true,
+            ..off
+        }));
+    }
+
+    #[test]
+    fn the_person_they_run_for_turns_them_off_and_on_again() {
+        let off = Switch {
+            mine: true,
+            enabled: Some(false),
+            only_that: true,
+            was_on: true,
+            last_mine: false,
+        };
+        assert!(theirs_to_switch(off));
+        // Off again changes nothing, and still may.
+        assert!(theirs_to_switch(Switch {
+            was_on: false,
+            ..off
+        }));
+        // On again, once they turned them off themselves.
+        let again = Switch {
+            enabled: Some(true),
+            was_on: false,
+            last_mine: true,
+            ..off
+        };
+        assert!(theirs_to_switch(again));
+        // Not over an owner who turned them off, or changed them since.
+        assert!(!theirs_to_switch(Switch {
+            last_mine: false,
+            ..again
+        }));
+        // Nothing else: not how they review, not for someone else's.
+        assert!(!theirs_to_switch(Switch {
+            only_that: false,
+            ..again
+        }));
+        assert!(!theirs_to_switch(Switch {
+            only_that: false,
+            ..off
+        }));
+        assert!(!theirs_to_switch(Switch {
+            mine: false,
+            ..again
+        }));
+        assert!(!theirs_to_switch(Switch { mine: false, ..off }));
+        // On while on is no switch of theirs; nor is asking neither.
+        assert!(!theirs_to_switch(Switch {
+            was_on: true,
+            ..again
+        }));
+        assert!(!theirs_to_switch(Switch {
+            enabled: None,
+            ..again
+        }));
     }
 
     #[test]

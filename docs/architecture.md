@@ -2421,7 +2421,13 @@ posts what it found on GitHub
    (`fctl_domain::reviews::takes_over`,
    [ADR 0073](adr/0073-changing-review-agents-runs-them-on-the-changers-subscription.md)):
    nobody puts them on someone else's subscription, or changes what runs
-   there. Turning them off moves nothing; the operator may always do it.
+   there. Turning them off moves nothing; the operator may always do it,
+   and turn them on again, as they were, once they turned them off and
+   nobody changed them since, as may an autopilot acting as them
+   (`fctl_domain::reviews::theirs_to_switch`): an owner's change while they
+   are off, an "off" again included, keeps them off until an owner turns
+   them on. A request of the operator's that changes nothing writes
+   nothing.
    Owners also choose their model and effort level (else the project's),
    instructions that follow fctl's own, whether their agents sum each
    pull request up in its description first (`description_summary`,
@@ -2488,7 +2494,9 @@ posts what it found on GitHub
    request's head (the Reviews tab, `fctl review start`, `POST
    /api/v1/projects/{id}/reviews`), outsiders' too, once they have looked
    at it; a session's page asks for another beside a review that ended,
-   in the project that `checks.review.project_id` names. The review of
+   in the project that `checks.review.project_id` names. An autopilot asks
+   only for the review of a head commit that has none in the project yet,
+   such as one pushed while review agents were off. The review of
    the pull request still under way stops (`superseded`), once the new
    one is in: a newer commit takes its place, and a review that runs
    finishes even when its pull request merges meanwhile.
