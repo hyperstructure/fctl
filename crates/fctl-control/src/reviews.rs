@@ -3849,12 +3849,12 @@ mod tests {
         Ok(())
     }
 
-    /// Reviews of acme/web#12 in the project, each `(session, state,
-    /// check_run_id, check_error, finished_at)`, with their sessions.
-    async fn reviews_of_12(
-        db: &D1Database,
-        rows: &[(&str, &str, Option<i64>, Option<&str>, Option<i64>)],
-    ) -> AppResult<()> {
+    /// A review of acme/web#12: `(session, state, check_run_id,
+    /// check_error, finished_at)`.
+    type Kept<'a> = (&'a str, &'a str, Option<i64>, Option<&'a str>, Option<i64>);
+
+    /// Reviews of acme/web#12 in the project, with their sessions.
+    async fn reviews_of_12(db: &D1Database, rows: &[Kept<'_>]) -> AppResult<()> {
         project(db).await?;
         for (i, (id, state, check, error, finished)) in rows.iter().enumerate() {
             q(
