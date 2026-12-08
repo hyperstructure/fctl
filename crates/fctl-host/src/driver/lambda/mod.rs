@@ -1709,8 +1709,7 @@ impl LambdaDriver {
             artifact_uri: uri,
             build_role_arn,
             base_image_arn: rules::base_image(aws::partition(&region), &region),
-            client_token: format!("fctl-{fctl}-{}-{}", settings.memory_mb, arch.rust())
-                .replace('.', "-"),
+            client_token: build_token(fctl),
             update: image.is_some(),
         });
         let answer = match image {
@@ -1720,8 +1719,7 @@ impl LambdaDriver {
         let answer = match answer {
             Ok(a) => a,
             Err(e) => {
-                self.note(Err(&e), "having Lambda build its image");
-                let why = problem_words(&e, "having Lambda build its image");
+                let why = self.build_refused(&e, view.version.is_some());
                 view.failed_at = Some(Instant::now());
                 view.failed_why = Some(why.clone());
                 let mut r = image::report(
@@ -1763,6 +1761,19 @@ impl LambdaDriver {
         r.building = Some(fctl.to_owned());
         view.report = Some(r);
         Ok(())
+    }
+
+    /// Notes that Lambda refused building the image, and says why. While a
+    /// version built before runs, its microVMs start as before: the refusal
+    /// is said, but doesn't make the driver not ready, as one of the
+    /// settings or of access would otherwise.
+    fn build_refused(&self, e: &api::Error, older_runs: bool) -> String {
+        let why = problem_words(e, "having Lambda build its image");
+        match older_runs {
+            true => self.note_other(&why),
+            false => self.note(Err(e), "having Lambda build its image"),
+        }
+        why
     }
 
     /// Puts the archive Lambda builds the image from in `artifacts`, with
@@ -2099,6 +2110,18 @@ fn warm_of(v: &Vm) -> WarmVm {
         started_at: v.started_at,
         fingerprint: v.fingerprint.clone(),
     }
+}
+
+/// The client token of one try at having Lambda build the image: its own,
+/// as Lambda answers a token it had before with what it answered then (the
+/// version that failed, the build tried again) or refuses it with other
+/// settings. The tries of one call, which [`Api`] makes, share it.
+fn build_token(fctl: &str) -> String {
+    format!(
+        "fctl-{}-{}",
+        fctl.replace('.', "-"),
+        hex::encode(fctl_domain::random_bytes::<8>())
+    )
 }
 
 /// What AWS's answer means for the runner, in a sentence for people.
@@ -2702,6 +2725,59 @@ mod tests {
         // Lambda was never asked to build it.
         let asked = lock(&had).clone();
         assert!(asked.iter().all(|r| r.starts_with("GET ")), "{asked:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn each_try_at_a_build_has_its_own_token() {
+        let (a, b) = (build_token("0.40.4"), build_token("0.40.4"));
+        assert_ne!(a, b);
+        assert!(a.starts_with("fctl-0-40-4-"), "{a}");
+        assert!(
+            a.len() <= 64 && a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "{a}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_build_leaves_ready_only_a_driver_with_a_version_to_run() -> anyhow::Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let (url, _) = lambda(0, 0).await?;
+        let d = driver(dir.path(), &url)?;
+        d.set_settings(Some(rules::defaults(MicrovmImage::Managed {
+            artifacts: "s3://artifacts".into(),
+            build_role_arn: "arn:aws:iam::123456789012:role/builds".into(),
+            name: None,
+        })));
+        let refused = api::Error {
+            status: 400,
+            code: "ValidationException".into(),
+            message: "The provided clientToken was used with different request parameters.".into(),
+            retry_after: None,
+            reached: true,
+            before: false,
+        };
+        // The version built for the fctl before runs meanwhile.
+        lock(&d.inner.image).version = Some("3".into());
+        let why = d.build_refused(&refused, true);
+        assert_eq!(
+            why,
+            "Lambda refused having Lambda build its image: Validation: The provided clientToken was used with different request parameters."
+        );
+        let info = d.probe().await;
+        assert!(info.available, "{:?}", info.detail);
+        assert_eq!(
+            lock(&d.inner.problem).clone().map(|p| (p.kind, p.message)),
+            Some(("other".into(), why.clone()))
+        );
+        // With none to run, the refusal is why it isn't ready.
+        lock(&d.inner.image).version = None;
+        *lock(&d.inner.problem) = None;
+        d.build_refused(&refused, false);
+        let info = d.probe().await;
+        assert!(!info.available);
+        assert_eq!(info.detail, Some(why));
         Ok(())
     }
 }
