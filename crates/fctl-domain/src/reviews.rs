@@ -2194,22 +2194,22 @@ pub fn check_kept(
     })
 }
 
-/// The id of the check that app `app` (its slug) created for review
-/// session `session` (its `external_id`), in GitHub's answer to the
-/// listing of a commit's check runs: the newest, should there be several.
-pub fn found_check(answer: &Value, app: &str, session: &str) -> Option<u64> {
+/// The check that one of the instance's apps `apps` (their slugs) created
+/// for review session `session` (its `external_id`), in GitHub's answer to
+/// the listing of a commit's check runs: its id, and which app created it,
+/// since only that app may change it. The newest, should there be several.
+pub fn found_check<'a>(answer: &Value, apps: &[&'a str], session: &str) -> Option<(u64, &'a str)> {
     answer
         .get("check_runs")?
         .as_array()?
         .iter()
         .filter(|run| run.get("external_id").and_then(Value::as_str) == Some(session))
-        .filter(|run| {
-            run.pointer("/app/slug")
-                .and_then(Value::as_str)
-                .is_some_and(|slug| slug.eq_ignore_ascii_case(app))
+        .filter_map(|run| {
+            let slug = run.pointer("/app/slug").and_then(Value::as_str)?;
+            let app = apps.iter().find(|a| a.eq_ignore_ascii_case(slug))?;
+            Some((run.get("id").and_then(Value::as_u64)?, *app))
         })
-        .filter_map(|run| run.get("id").and_then(Value::as_u64))
-        .max()
+        .max_by_key(|&(id, _)| id)
 }
 
 /// What the control plane keeps of a review (`reviews`): its project, the
@@ -4828,12 +4828,21 @@ mod tests {
                 run(4, "ses_1", "Fctl-Review"),
             ],
         });
-        // Only the app that created a check may change it: the newest of its own.
-        assert_eq!(found_check(&answer, "fctl-review", "ses_1"), Some(4));
-        assert_eq!(found_check(&answer, "fctl-sh", "ses_1"), Some(2));
-        assert_eq!(found_check(&answer, "fctl-review", "ses_2"), None);
+        let apps = ["fctl-sh", "fctl-review"];
+        // The newest of the instance's apps', with the app that created it,
+        // which alone may change it.
         assert_eq!(
-            found_check(&json!({ "message": "Not Found" }), "fctl-review", "ses_1"),
+            found_check(&answer, &apps, "ses_1"),
+            Some((4, "fctl-review"))
+        );
+        assert_eq!(
+            found_check(&answer, &["fctl-sh"], "ses_1"),
+            Some((2, "fctl-sh"))
+        );
+        assert_eq!(found_check(&answer, &apps, "ses_2"), None);
+        assert_eq!(found_check(&answer, &["other-app"], "ses_1"), None);
+        assert_eq!(
+            found_check(&json!({ "message": "Not Found" }), &apps, "ses_1"),
             None
         );
     }

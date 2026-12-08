@@ -1404,7 +1404,9 @@ async fn with_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> ReviewRow 
 
 /// [`with_check`], and whether fctl couldn't tell if GitHub has a check
 /// for it: GitHub or D1 didn't answer, failed, or limited the rate, so
-/// that the check may be there still, without its id.
+/// that the check may be there still, without its id. Not where nothing
+/// could change it anyway: the instance has no GitHub App, or GitHub
+/// refuses its token for good (`review_app::gone`).
 async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRow, bool) {
     if row.check_run_id.is_some() || row.check_error.is_some() {
         return (row, false);
@@ -1426,70 +1428,98 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
     ) else {
         return (row, false);
     };
-    /// What GitHub said of the review's check.
-    enum Lookup {
-        Kept,
-        None,
-        Unsure,
-    }
-    let found: AppResult<Lookup> = async {
-        let writer = Writer::starting(cfg, inst, &repo).await?;
-        let found = match &writer.no_checks {
-            Some(_) => Ok(Ok(None)),
-            None => {
-                writer
-                    .gh
-                    .find_check(
-                        &writer.token,
-                        &repo,
-                        &row.head_sha,
-                        rv::CHECK_NAME,
-                        &row.session_id,
-                    )
-                    .await
-            }
+    // Any of the instance's apps may have created it; the GitHub App's
+    // token reads the checks of both.
+    let Ok(gh) = github::from_config(cfg, now_ms()) else {
+        return (row, false);
+    };
+    let unsure = |what: &str, status: u16, why: &str| {
+        worker::console_error!("finding review {}'s check: {what}: {why}", row.session_id);
+        !fctl_domain::review_app::gone(status, why) && fctl_domain::review_app::passes(status, why)
+    };
+    let token = match gh.try_review_token(inst, &repo).await {
+        Ok(Ok((token, _))) => token,
+        Ok(Err((status, why))) => {
+            let unsure = unsure("a token", status, &why);
+            return (row, unsure);
+        }
+        Err(e) => {
+            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            return (row, true);
+        }
+    };
+    let apps = apps(cfg);
+    let found = gh
+        .find_check(
+            &token,
+            &repo,
+            &row.head_sha,
+            rv::CHECK_NAME,
+            &row.session_id,
+            &apps,
+        )
+        .await;
+    gh.revoke_installation_token(&token).await;
+    let (check, app) = match found {
+        Ok(Ok(Some(found))) => found,
+        Ok(Ok(None)) => return (row, false),
+        Ok(Err((status, why))) => {
+            let unsure = unsure("the commit's checks", status, &why);
+            return (row, unsure);
+        }
+        Err(e) => {
+            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            return (row, true);
+        }
+    };
+    // The review app's installation that created it, which alone may
+    // change it; one that no longer reaches the repository leaves it to the
+    // GitHub App, which can't (`Writer::of`).
+    let review_at = if app.eq_ignore_ascii_case(gh.slug()) {
+        None
+    } else {
+        let Some(review) = github::review_app(cfg, now_ms()) else {
+            return (row, false);
         };
-        writer.revoke().await;
-        let check = match found? {
-            Ok(Some(check)) => check,
-            Ok(None) => return Ok(Lookup::None),
-            Err((status, why)) => {
-                worker::console_error!("finding review {}'s check: {why}", row.session_id);
-                return Ok(if fctl_domain::review_app::passes(status, &why) {
-                    Lookup::Unsure
-                } else {
-                    Lookup::None
-                });
+        match review_installation(&gh, &review, &repo).await {
+            Ok(at) => at,
+            Err(e) => {
+                worker::console_error!(
+                    "finding {} on {} for review {}'s check: {}",
+                    review.slug(),
+                    repo.full_name(),
+                    row.session_id,
+                    e.0.message
+                );
+                return (row, true);
             }
-        };
-        worker::console_log!(
-            "review {}: found its check {check}, whose id fctl hadn't kept",
-            row.session_id
-        );
+        }
+    };
+    worker::console_log!(
+        "review {}: found its check {check}, by {app}, whose id fctl hadn't kept",
+        row.session_id
+    );
+    let kept = async {
         q(
             db,
             "UPDATE reviews SET check_run_id = ?, review_installation_id = ? WHERE session_id = ? \
              AND check_run_id IS NULL AND check_error IS NULL",
             &[
                 crate::db::on(i64::try_from(check).ok()),
-                crate::db::on(writer.review_installation()),
+                crate::db::on(review_at.and_then(|at| i64::try_from(at).ok())),
                 s(&row.session_id),
             ],
         )?
         .run()
         .await?;
-        Ok(Lookup::Kept)
+        of_session(db, &row.session_id).await
     }
     .await;
-    match found {
-        Ok(Lookup::Kept) => match of_session(db, &row.session_id).await {
-            Ok(Some(now)) => (now, false),
-            _ => (row, true),
-        },
-        Ok(Lookup::None) => (row, false),
-        Ok(Lookup::Unsure) => (row, true),
+    match kept {
+        Ok(Some(now)) => (now, false),
+        Ok(None) => (row, false),
         Err(e) => {
-            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            worker::console_error!("keeping review {}'s check: {}", row.session_id, e.0.message);
             (row, true)
         }
     }
@@ -2172,7 +2202,8 @@ pub async fn sweep(env: &Env, db: &D1Database) -> AppResult<usize> {
     }
     let owed: Vec<Owed> = q(
         db,
-        "SELECT session_id FROM reviews WHERE check_owed = 1 AND state NOT IN ('running', 'posting') LIMIT 50",
+        "SELECT session_id FROM reviews WHERE check_owed = 1 AND state NOT IN ('running', 'posting') \
+         ORDER BY finished_at DESC LIMIT 50",
         &[],
     )?
     .all()

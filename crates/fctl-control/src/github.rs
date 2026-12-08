@@ -1219,18 +1219,20 @@ impl<'a> Github<'a> {
         })
     }
 
-    /// The check named `name` on commit `sha` of `repo` that this app
-    /// created with `external_id`, by its id, where GitHub has one: for a
-    /// check whose id the control plane didn't keep as it created it.
-    /// GitHub's status and why it refused otherwise.
-    pub async fn find_check(
+    /// The check named `name` on commit `sha` of `repo` that one of the
+    /// apps `apps` created with `external_id`: its id and that app, where
+    /// GitHub has one, for a check whose id the control plane didn't keep
+    /// as it created it. Any app's token reads them all. GitHub's status
+    /// and why it refused otherwise.
+    pub async fn find_check<'b>(
         &self,
         token: &GithubCredential,
         repo: &RepoRef,
         sha: &str,
         name: &str,
         external_id: &str,
-    ) -> AppResult<Result<Option<u64>, (u16, String)>> {
+        apps: &[&'b str],
+    ) -> AppResult<Result<Option<(u64, &'b str)>, (u16, String)>> {
         let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
         let (status, v) = self
             .with_token(
@@ -1246,11 +1248,7 @@ impl<'a> Github<'a> {
         if status != 200 {
             return Ok(Err((status, github_message(status, &v))));
         }
-        Ok(Ok(fctl_domain::reviews::found_check(
-            &v,
-            self.slug(),
-            external_id,
-        )))
+        Ok(Ok(fctl_domain::reviews::found_check(&v, apps, external_id)))
     }
 
     /// Reacts to a pull request (`eyes`: a review picked it up). GitHub
