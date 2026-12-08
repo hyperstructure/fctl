@@ -1399,27 +1399,40 @@ async fn announce(
 /// fctl keeps it, with the review app's installation where that app did.
 /// A check not created yet, or never, leaves `row` as it is.
 async fn with_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> ReviewRow {
+    found_check(cfg, db, row).await.0
+}
+
+/// [`with_check`], and whether fctl couldn't tell if GitHub has a check
+/// for it: GitHub or D1 didn't answer, failed, or limited the rate, so
+/// that the check may be there still, without its id.
+async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRow, bool) {
     if row.check_run_id.is_some() || row.check_error.is_some() {
-        return row;
+        return (row, false);
     }
     let row = match of_session(db, &row.session_id).await {
         Ok(Some(now)) => now,
-        Ok(None) => return row,
+        Ok(None) => return (row, false),
         Err(e) => {
             worker::console_error!("reading review {}: {}", row.session_id, e.0.message);
-            return row;
+            return (row, true);
         }
     };
     if row.check_run_id.is_some() || row.check_error.is_some() {
-        return row;
+        return (row, false);
     }
     let (Some(repo), Some(inst)) = (
         row.repo(),
         row.installation_id.and_then(|i| u64::try_from(i).ok()),
     ) else {
-        return row;
+        return (row, false);
     };
-    let found: AppResult<bool> = async {
+    /// What GitHub said of the review's check.
+    enum Lookup {
+        Kept,
+        None,
+        Unsure,
+    }
+    let found: AppResult<Lookup> = async {
         let writer = Writer::starting(cfg, inst, &repo).await?;
         let found = match &writer.no_checks {
             Some(_) => Ok(Ok(None)),
@@ -1439,10 +1452,14 @@ async fn with_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> ReviewRow 
         writer.revoke().await;
         let check = match found? {
             Ok(Some(check)) => check,
-            Ok(None) => return Ok(false),
-            Err((_, why)) => {
+            Ok(None) => return Ok(Lookup::None),
+            Err((status, why)) => {
                 worker::console_error!("finding review {}'s check: {why}", row.session_id);
-                return Ok(false);
+                return Ok(if fctl_domain::review_app::passes(status, &why) {
+                    Lookup::Unsure
+                } else {
+                    Lookup::None
+                });
             }
         };
         worker::console_log!(
@@ -1461,18 +1478,19 @@ async fn with_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> ReviewRow 
         )?
         .run()
         .await?;
-        Ok(true)
+        Ok(Lookup::Kept)
     }
     .await;
     match found {
-        Ok(true) => match of_session(db, &row.session_id).await {
-            Ok(Some(now)) => now,
-            _ => row,
+        Ok(Lookup::Kept) => match of_session(db, &row.session_id).await {
+            Ok(Some(now)) => (now, false),
+            _ => (row, true),
         },
-        Ok(false) => row,
+        Ok(Lookup::None) => (row, false),
+        Ok(Lookup::Unsure) => (row, true),
         Err(e) => {
             worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
-            row
+            (row, true)
         }
     }
 }
@@ -1490,9 +1508,11 @@ async fn settle(env: &Env, cfg: &Config, db: &D1Database, session_id: &str) -> A
     if !row.state().is_done() {
         return Ok(());
     }
-    let row = with_check(cfg, db, row).await;
+    let (row, unsure) = found_check(cfg, db, row).await;
     let owed = match row.check_run_id.and_then(|c| u64::try_from(c).ok()) {
-        None => false,
+        // No check, or none fctl could find for now: then the hourly job
+        // looks again.
+        None => unsure,
         Some(check) => match Writer::of(cfg, &row).await {
             Err(e) => {
                 worker::console_error!("ending review {session_id}'s check: {}", e.0.message);
@@ -1661,12 +1681,25 @@ async fn supersede(
                     Some(gh) => (gh, review),
                     None => continue,
                 },
-                None => (github::from_config(&cfg, now)?, inst),
+                None => match github::from_config(&cfg, now) {
+                    Ok(gh) => (gh, inst),
+                    Err(e) => {
+                        worker::console_error!(
+                            "ending superseded reviews' checks: {}",
+                            e.0.message
+                        );
+                        continue;
+                    }
+                },
             };
             let token = match gh.review_token(at, &repo).await {
                 Ok((token, _)) => token,
                 Err(e) => {
+                    // GitHub may take them later: the hourly job tries again.
                     worker::console_error!("ending superseded reviews' checks: {}", e.0.message);
+                    for (session_id, _) in &checks {
+                        owe_check(&db, session_id, true).await;
+                    }
                     continue;
                 }
             };
