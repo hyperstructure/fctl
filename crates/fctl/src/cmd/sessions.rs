@@ -1533,6 +1533,28 @@ pub async fn interrupt(server: Option<&str>, reference: &str) -> Result<()> {
     Ok(())
 }
 
+pub async fn dismiss(server: Option<&str>, reference: &str, json: bool) -> Result<()> {
+    let api = config::api(server)?;
+    let s = resolve(&api, reference).await?;
+    let Some(q) = s.question.clone() else {
+        if json {
+            return style::print_json(&s);
+        }
+        println!("{}#{} asks nothing", s.project_slug, s.number);
+        return Ok(());
+    };
+    // Only the question just read: one the agent asked since stays.
+    let s = api.dismiss_question(&s.id.0, Some(q.asked_at)).await?;
+    if json {
+        return style::print_json(&s);
+    }
+    println!(
+        "Dismissed the question {}#{} asked: {}",
+        s.project_slug, s.number, q.text
+    );
+    Ok(())
+}
+
 pub async fn stop(server: Option<&str>, reference: &str, json: bool) -> Result<()> {
     let api = config::api(server)?;
     let s = resolve(&api, reference).await?;

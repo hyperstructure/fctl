@@ -514,6 +514,12 @@ export function SessionPage() {
           { attachments: [], previews: {} },
         );
       }}
+      onDismiss={async () => {
+        const asked = session.question?.asked_at;
+        if (asked === undefined) return;
+        patchSession(queryClient, await api.dismissQuestion(id, asked));
+        toast("Dismissed. The agent isn't woken.");
+      }}
       floating={questionFloats}
       className={questionFloats ? "mb-3" : "mt-6"}
     />

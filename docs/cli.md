@@ -121,6 +121,7 @@ fctl send crm#20 --wake "The Stripe keys are in the secrets"   # to the session 
 fctl files list my-app#12        # the files sent in it (with messages or its task), oldest first
 fctl files get my-app#12 model.3mf      # writes ./model.3mf (the newest of that name, or by id: att_…); --force to write over one there
 fctl files get my-app#12 --all --dir in/   # every file, the newest of each name
+fctl dismiss my-app#12           # put away what its agent asks, unanswered: the agent isn't woken
 fctl interrupt my-app#12         # stop the current turn
 fctl stop my-app#12              # end the session (its sandbox is kept for resuming)
 fctl move my-app#12              # off its runner, to another that would run it (a laptop asleep, say)

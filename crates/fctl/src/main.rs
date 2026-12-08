@@ -364,6 +364,18 @@ Examples:
         /// A session: its id (ses_…), its URL, or project#number.
         session: String,
     },
+    /// Dismiss the question a session's agent asks, without answering it:
+    /// the agent isn't woken, and the transcript says you dismissed it.
+    #[command(
+        after_help = "To answer it instead, send the session a message (fctl send).
+
+Examples:
+  fctl dismiss my-app#12"
+    )]
+    Dismiss {
+        /// A session: its id (ses_…), its URL, or project#number.
+        session: String,
+    },
     /// Stop a session (its sandbox is kept so it can resume).
     Stop {
         /// A session: its id (ses_…), its URL, or project#number.
@@ -661,6 +673,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             .await
         }
         Command::Interrupt { session } => cmd::sessions::interrupt(server, &session).await,
+        Command::Dismiss { session } => cmd::sessions::dismiss(server, &session, json).await,
         Command::Stop { session } => cmd::sessions::stop(server, &session, json).await,
         Command::Move { session } => cmd::sessions::move_off(server, &session, json).await,
         Command::Resume {

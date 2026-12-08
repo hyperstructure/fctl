@@ -49,6 +49,10 @@ beforeEach(() => {
     });
     if (url.startsWith("/api/v1/sessions?")) return Promise.resolve(answer());
     if (url.endsWith("/messages")) return Promise.resolve(Response.json({ delivered: true }));
+    if (url.endsWith("/question/dismiss"))
+      return Promise.resolve(
+        Response.json({ ...finished(231, 1291, "Danish for the shop"), status: "idle" }),
+      );
     return new Promise(() => {});
   });
 });
@@ -236,12 +240,35 @@ describe("the pull requests page", () => {
     await act(() => vi.waitFor(() => expect(round?.disabled).toBe(true)));
   });
 
+  it("dismisses what an agent asks without an answer", async () => {
+    const question = { text: "Keep øre?", options: ["Keep øre", "Round"], asked_at: 7 };
+    answer = listOf({
+      ...finished(231, 1291, "Danish for the shop"),
+      status: "idle",
+      role: "editor",
+      question,
+    });
+    const page = await render();
+    await act(() => vi.waitFor(() => expect(page.textContent).toContain("Keep øre?")));
+    const dismiss = [...page.querySelectorAll("button")].find((b) => b.textContent === "Dismiss");
+    await act(async () => dismiss?.click());
+    await act(() =>
+      vi.waitFor(() => expect(asked.some((a) => a.url.endsWith("/question/dismiss"))).toBe(true)),
+    );
+    const sent = asked.find((a) => a.url.endsWith("/question/dismiss"));
+    expect(sent?.method).toBe("POST");
+    expect(sent?.url).toBe("/api/v1/sessions/ses_231/question/dismiss");
+    expect(sent?.body).toEqual({ asked_at: 7 });
+    expect(asked.some((a) => a.url.endsWith("/messages"))).toBe(false);
+  });
+
   it("offers no answers to someone who can't message the agent", async () => {
     const question = { text: "Keep øre?", options: ["Keep øre", "Round"], asked_at: 1 };
     answer = listOf({ ...finished(231, 1291, "Danish for the shop"), role: "viewer", question });
     const page = await render();
     await act(() => vi.waitFor(() => expect(page.textContent).toContain("Keep øre?")));
     expect([...page.querySelectorAll("button")].some((b) => b.textContent === "Round")).toBe(false);
+    expect([...page.querySelectorAll("button")].some((b) => b.textContent === "Dismiss")).toBe(false);
     expect(page.textContent).toContain("Open the session");
   });
 

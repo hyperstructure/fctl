@@ -524,6 +524,11 @@ export const api = {
     request<G.SendMessageResponse>("POST", `/sessions/${enc(id)}/messages`, b),
   uploadAttachment: upload,
   interrupt: (id: string) => request<G.SendMessageResponse>("POST", `/sessions/${enc(id)}/interrupt`, {}),
+  /** Puts away the question the agent asked at `asked_at`, unanswered: the agent isn't woken. */
+  dismissQuestion: (id: string, asked_at: number) =>
+    request<G.Session>("POST", `/sessions/${enc(id)}/question/dismiss`, {
+      asked_at,
+    } satisfies G.DismissQuestionRequest),
   /** Hands the agent the findings of `review` (its session) that fctl held back from it. */
   passOnReview: (id: string, review: string) =>
     request<G.SendMessageResponse>("POST", `/sessions/${enc(id)}/reviews/${enc(review)}/pass-on`, {}),

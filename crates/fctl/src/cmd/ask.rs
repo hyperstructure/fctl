@@ -30,7 +30,7 @@ pub struct AskArgs {
 pub async fn run(args: AskArgs, json: bool) -> Result<()> {
     let Some((socket, session)) = super::sessions::this_sandbox(None) else {
         bail!(
-            "fctl ask asks the people who follow the session this sandbox runs, for its agent: run it in a session's sandbox. To answer a question, send the session a message (fctl send)."
+            "fctl ask asks the people who follow the session this sandbox runs, for its agent: run it in a session's sandbox. To answer a question, send the session a message (fctl send); to put it away unanswered, fctl dismiss."
         );
     };
     let question = if args.withdraw {

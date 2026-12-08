@@ -3890,6 +3890,20 @@ pub struct UpdateSessionRequest {
     pub effort: Option<String>,
 }
 
+/// `POST /api/v1/sessions/{id}/question/dismiss`: puts away the question
+/// the session's agent asks (`fctl ask`) without answering it. The agent
+/// isn't woken and hears nothing of it; the transcript says who dismissed
+/// it. For those who may message the agent.
+#[skip_serializing_none]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
+pub struct DismissQuestionRequest {
+    /// When the question was asked (`SessionQuestion::asked_at`): fctl
+    /// dismisses it only while the agent still asks that one, and answers
+    /// 409 when it asked another since. Without it, whichever it asks.
+    pub asked_at: Option<Millis>,
+}
+
 #[skip_serializing_none]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]

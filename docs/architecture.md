@@ -4396,7 +4396,13 @@ SessionDO drops it as it delivers a message with an author, however it
 came, and an answer clicked is that message, sent as it is. It goes too
 when the session fails or someone stops or deletes it (FleetDO's stop says
 so: `ControlState::drop_question`), but stays through an idle stop or a
-runner's drain, since a message resumes the session and answers it. Followers hear
+runner's drain, since a message resumes the session and answers it.
+Those who may answer it can also dismiss it unanswered (`POST
+/api/v1/sessions/{id}/question/dismiss`, `fctl dismiss`, the question's
+**Dismiss**): SessionDO drops it and writes a `question_dismissed` notice
+naming them, and nothing reaches the agent, which isn't woken. The request
+names the question by its `asked_at`, so that one the agent asked since
+stays. Followers hear
 of it as the turn ends ([Notifications](#notifications)), and at once when
 it comes after. fctl-agent writes a `question_asked` notice in the
 transcript, so that the question stays there once answered, and tells
