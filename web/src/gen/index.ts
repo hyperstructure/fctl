@@ -139,6 +139,7 @@ export type { DevicePollResponse } from "./DevicePollResponse";
 export type { DeviceStartRequest } from "./DeviceStartRequest";
 export type { DeviceStartResponse } from "./DeviceStartResponse";
 export type { DiskRoom } from "./DiskRoom";
+export type { DismissQuestionRequest } from "./DismissQuestionRequest";
 export type { DrainRequest } from "./DrainRequest";
 export type { DriverInfo } from "./DriverInfo";
 export type { EmailAddress } from "./EmailAddress";

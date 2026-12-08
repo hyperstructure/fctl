@@ -123,6 +123,17 @@ pub struct Ask {
     pub question: Option<fctl_proto::session::SessionQuestion>,
 }
 
+/// A person puts away the question the session's agent asks without
+/// answering it (`/dismiss-question`, from `crate::api::sessions::
+/// dismiss_question`): the agent isn't woken.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DismissQuestion {
+    /// Only the question asked then, if given.
+    #[serde(default)]
+    pub asked_at: Option<i64>,
+    pub by: UserRef,
+}
+
 /// What the session's page shows of its runner's disk from now on.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DiskNews {

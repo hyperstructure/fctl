@@ -882,6 +882,26 @@ pub async fn interrupt(ctx: &mut Ctx, id: &str) -> AppResult<Response> {
     })
 }
 
+/// Puts away the question the session's agent asks (`fctl ask`) without
+/// answering it, for those who may answer it: the agent isn't woken, and
+/// the transcript says who dismissed it. Answers the session as it is now.
+pub async fn dismiss_question(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Response> {
+    let body: DismissQuestionRequest = http::body(req).await?;
+    let a = access::session(ctx, id).await?;
+    a.require_editor()?;
+    let stub = internal::session_stub(&ctx.env, id)?;
+    let _: serde_json::Value = internal::post(
+        &stub,
+        "/dismiss-question",
+        &internal::DismissQuestion {
+            asked_at: body.asked_at,
+            by: ctx.user()?.to_ref(),
+        },
+    )
+    .await?;
+    get(ctx, id).await
+}
+
 /// Passes on to the session's agent the findings of review `review`, which
 /// fctl held back from it (`ReviewCheck::held_after`), or which went to no
 /// session (`ReviewCheck::unsent`) where this one lists the review's pull

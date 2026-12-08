@@ -1770,6 +1770,21 @@ impl Api {
         .await
     }
 
+    /// Puts away the question a session's agent asks without answering it:
+    /// the agent isn't woken. With `asked_at`, only while it asks the
+    /// question asked then.
+    pub async fn dismiss_question(
+        &self,
+        session: &str,
+        asked_at: Option<Millis>,
+    ) -> Result<Session> {
+        self.post(
+            &format!("/sessions/{}/question/dismiss", enc(session)),
+            &DismissQuestionRequest { asked_at },
+        )
+        .await
+    }
+
     /// Passes on to a session's agent the findings of `review` (its
     /// session) that fctl held back from it (`ReviewCheck::held_after`):
     /// the agent gets them, and those of the reviews after them, up to as

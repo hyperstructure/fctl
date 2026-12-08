@@ -75,7 +75,7 @@ import {
   prReviewText,
 } from "@/lib/pulls";
 import { keepPullsLeft, usePullsLeft, usePullsMine } from "@/lib/pulls-view";
-import { keys, useProjects, useWorkspaces } from "@/lib/queries";
+import { keys, patchSession, queryClient, useProjects, useWorkspaces } from "@/lib/queries";
 import { issues, type ReviewLook } from "@/lib/reviews";
 
 /**
@@ -792,8 +792,11 @@ function People({ people }: { people: G.UserRef[] }) {
  * reply as it is, for those who may message the agent; a link to write another in the session.
  * Answered, the question goes and the row moves on as the feed says so.
  */
+/** What `Ask` sends while it dismisses the question, rather than an answer. */
+const DISMISS = Symbol("dismiss");
+
 function Ask({ s, question }: { s: G.Session; question: G.SessionQuestion }) {
-  const [sending, setSending] = useState<string>();
+  const [sending, setSending] = useState<string | typeof DISMISS>();
   const [sent, setSent] = useState<string>();
   const options = question.options ?? [];
   const canAnswer = (s.role === "editor" || s.role === "owner") && s.status !== "failed";
@@ -806,6 +809,18 @@ function Ask({ s, question }: { s: G.Session; question: G.SessionQuestion }) {
       toast(`Sent to ${s.project_slug}#${s.number}: the agent reads it at its next step`);
     } catch (e) {
       toast(e instanceof Error ? e.message : "Not sent", "error");
+    } finally {
+      setSending(undefined);
+    }
+  };
+  const dismiss = async () => {
+    if (sending || sent) return;
+    setSending(DISMISS);
+    try {
+      patchSession(queryClient, await api.dismissQuestion(s.id, question.asked_at));
+      toast(`Dismissed the question ${s.project_slug}#${s.number} asked. The agent isn't woken.`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Not dismissed", "error");
     } finally {
       setSending(undefined);
     }
@@ -851,6 +866,18 @@ function Ask({ s, question }: { s: G.Session; question: G.SessionQuestion }) {
         >
           {canAnswer ? (options.length ? "Answer otherwise" : "Answer in the session") : "Open the session"}
         </Link>
+        {canAnswer && !sent && (
+          <button
+            type="button"
+            disabled={!!sending}
+            onClick={() => void dismiss()}
+            title="Put the question away without answering it. The agent isn't woken."
+            className="inline-flex items-center gap-1.5 rounded px-1 text-[12px] text-ink-3 transition-colors hover:text-ink hover:underline disabled:opacity-60"
+          >
+            {sending === DISMISS && <Spinner className="size-3" />}
+            Dismiss
+          </button>
+        )}
       </div>
     </div>
   );

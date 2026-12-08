@@ -674,6 +674,9 @@ async fn dispatch_rest(
         (Patch, ["sessions", id]) => api::sessions::update(ctx, req, id).await,
         (Post, ["sessions", id, "messages"]) => api::sessions::send_message(ctx, req, id).await,
         (Post, ["sessions", id, "interrupt"]) => api::sessions::interrupt(ctx, id).await,
+        (Post, ["sessions", id, "question", "dismiss"]) => {
+            api::sessions::dismiss_question(ctx, req, id).await
+        }
         (Post, ["sessions", id, "reviews", review, "pass-on"]) => {
             api::sessions::pass_on(ctx, id, review).await
         }

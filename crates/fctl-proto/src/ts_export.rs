@@ -245,6 +245,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ExportError> {
         api::SessionList,
         api::CreateSessionRequest,
         api::UpdateSessionRequest,
+        api::DismissQuestionRequest,
         api::SendMessageRequest,
         api::SendMessageResponse,
         api::ResumeSessionRequest,

@@ -493,6 +493,12 @@ impl DurableObject for SessionObject {
                 Ok(b) => self.ask(b).await.map(|a| serde_json::json!(a)),
                 Err(e) => Err(api_err(ErrorCode::BadRequest, &e.to_string())),
             },
+            (worker::Method::Post, "/dismiss-question") => {
+                match req.json::<internal::DismissQuestion>().await {
+                    Ok(b) => self.dismiss_question(b).await,
+                    Err(e) => Err(api_err(ErrorCode::BadRequest, &e.to_string())),
+                }
+            }
             (worker::Method::Post, "/drain-stop") => match req.json::<DrainStop>().await {
                 Ok(b) => self.drain_stop(b).await.map(|d| serde_json::json!(d)),
                 Err(e) => Err(api_err(ErrorCode::BadRequest, &e.to_string())),
@@ -2039,6 +2045,41 @@ impl SessionObject {
         Ok(internal::Ask {
             question: s.question,
         })
+    }
+
+    /// A person puts away the agent's question without answering it: it
+    /// goes from where people follow the session, and the transcript says
+    /// who dismissed it. Nothing reaches the agent, which isn't woken.
+    /// Dismissing one already gone changes nothing; one the agent asked
+    /// after `asked_at` stays.
+    async fn dismiss_question(
+        &self,
+        b: internal::DismissQuestion,
+    ) -> std::result::Result<serde_json::Value, ApiError> {
+        let now = now_ms();
+        let Some(mut s) = self.summary() else {
+            return Err(api_err(ErrorCode::NotFound, "Session not initialized"));
+        };
+        let Some(q) = s.question.as_ref() else {
+            return Ok(serde_json::json!({ "dismissed": false }));
+        };
+        if b.asked_at.is_some_and(|at| at != q.asked_at) {
+            return Err(api_err(
+                ErrorCode::Conflict,
+                "The agent asked something else since: read its new question first.",
+            ));
+        }
+        s.question = None;
+        self.publish(&mut s, now).await;
+        let notice = fctl_proto::event::Notice::new(
+            fctl_proto::event::NoticeLevel::Info,
+            "question_dismissed",
+            format!("{} dismissed the question without answering it.", b.by.name),
+        );
+        if let Some(json) = self.append(now, &EventBody::Notice(notice), None) {
+            self.broadcast_events(&[json]);
+        }
+        Ok(serde_json::json!({ "dismissed": true }))
     }
 
     /// Its runner drains: the session stops now if it has waited for a
