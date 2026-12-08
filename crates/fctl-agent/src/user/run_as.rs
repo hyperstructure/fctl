@@ -85,26 +85,38 @@ fn overflow_gid() -> u32 {
 
 /// Whether a process whose supplementary groups are `now` may keep them as
 /// the user whose group is `gid` and whose groups are `groups`: when they
-/// give it no group the user doesn't have. The overflow group counts only
-/// where its user namespace maps it (`gid_map`, as `/proc/self/gid_map`
-/// reads): otherwise it stands for groups the namespace doesn't map, which
-/// the process still holds, whatever they are.
+/// give it no group the user doesn't have. `getgroups` shows each group its
+/// user namespace doesn't map as the overflow group, which the process
+/// still holds, whatever it is: an entry of it is the group itself only
+/// where `gid_map` (as `/proc/self/gid_map` reads) maps every group, so that
+/// none can be unmapped.
 fn harmless(now: &[u32], gid: u32, groups: &[u32], gid_map: &str, overflow: u32) -> bool {
     now.iter()
-        .all(|g| (*g == gid || groups.contains(g)) && (*g != overflow || mapped(gid_map, *g)))
+        .all(|g| (*g == gid || groups.contains(g)) && (*g != overflow || maps_every_group(gid_map)))
 }
 
-/// Whether `gid_map` (lines of `inside outside count`) maps `gid`.
-fn mapped(gid_map: &str, gid: u32) -> bool {
-    gid_map.lines().any(|line| {
+/// Whether `gid_map` (lines of `inside outside count`) maps every group a
+/// process can hold, 0 to 4294967294 (4294967295 is no group).
+fn maps_every_group(gid_map: &str) -> bool {
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for line in gid_map.lines().filter(|l| !l.trim().is_empty()) {
         let mut n = line.split_whitespace().map(str::parse::<u64>);
         match (n.next(), n.next(), n.next()) {
             (Some(Ok(inside)), Some(Ok(_)), Some(Ok(count))) => {
-                (inside..inside.saturating_add(count)).contains(&u64::from(gid))
+                ranges.push((inside, inside.saturating_add(count)));
             }
-            _ => false,
+            _ => return false,
         }
-    })
+    }
+    ranges.sort_unstable();
+    let mut covered = 0u64;
+    for (start, end) in ranges {
+        if start > covered {
+            return false;
+        }
+        covered = covered.max(end);
+    }
+    covered >= u64::from(u32::MAX)
 }
 
 /// What this process may do about its identity, for an error that says why
@@ -161,13 +173,20 @@ mod tests {
         assert!(!harmless(&[0], 1000, &[1000], all, 65534));
         assert!(!harmless(&[1000, 6], 1000, &[1000], all, 65534));
         // The overflow group may stand for any group the namespace doesn't
-        // map: never one to keep unless the user has it and it is mapped.
-        let some = "         0       1000          1\n";
-        assert!(!harmless(&[65534], 0, &[0], some, 65534));
-        assert!(!harmless(&[65534], 0, &[0, 65534], some, 65534));
+        // map: kept only when the user has it and no group can be unmapped.
+        let one = "         0       1000          1\n";
+        let rootless = "         0     100000      65536\n";
+        let split = "         0          0       1000\n      1000       1000 4294966295\n";
+        assert!(!harmless(&[65534], 0, &[0], one, 65534));
+        assert!(!harmless(&[65534], 0, &[0, 65534], one, 65534));
+        assert!(!harmless(&[65534], 0, &[0, 65534], rootless, 65534));
+        assert!(!harmless(&[65534], 65534, &[65534], rootless, 65534));
         assert!(!harmless(&[65534], 0, &[0], all, 65534));
         assert!(harmless(&[65534], 0, &[0, 65534], all, 65534));
+        assert!(harmless(&[65534], 0, &[0, 65534], split, 65534));
         assert!(!harmless(&[65534], 0, &[0, 65534], "", 65534));
+        // Groups other than the overflow one are what they say.
+        assert!(harmless(&[0], 0, &[0], one, 65534));
     }
 
     #[test]
