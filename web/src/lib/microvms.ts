@@ -311,20 +311,26 @@ export function hostPolicy({
       Action: [
         "lambda:GetMicrovmImage",
         "lambda:GetMicrovmImageVersion",
-        ...(artifacts ? ["lambda:CreateMicrovmImage", "lambda:UpdateMicrovmImage"] : []),
+        ...(artifacts ? ["lambda:UpdateMicrovmImage"] : []),
       ],
       Resource: `arn:aws:lambda:${region}:${account}:microvm-image:*`,
     },
+    // Lambda authorizes passing a network connector, and creating an image,
+    // on no resource: a statement that names one never allows them.
     {
       Sid: "Connectors",
       Effect: "Allow",
       Action: "lambda:PassNetworkConnector",
-      Resource: [
-        `arn:aws:lambda:${region}:aws:network-connector:aws-network-connector:*`,
-        `arn:aws:lambda:${region}:${account}:network-connector:*`,
-      ],
+      Resource: "*",
     },
   ];
+  if (artifacts)
+    statements.push({
+      Sid: "CreateImage",
+      Effect: "Allow",
+      Action: "lambda:CreateMicrovmImage",
+      Resource: "*",
+    });
   if (roles.length || artifacts)
     statements.push({
       Sid: "Roles",

@@ -153,6 +153,12 @@ describe("the host's policy", () => {
     expect(actions).toContain("lambda:CreateMicrovmImage");
     expect(actions).toContain("lambda:PassNetworkConnector");
     expect(p.Statement.at(-1).Resource).toBe("arn:aws:s3:::acme-fctl/microvms/*");
+    // Lambda authorizes these two on no resource.
+    const on = (action: string) =>
+      p.Statement.find((s: { Action: string | string[] }) => [s.Action].flat().includes(action)).Resource;
+    expect(on("lambda:CreateMicrovmImage")).toBe("*");
+    expect(on("lambda:PassNetworkConnector")).toBe("*");
+    expect(on("lambda:UpdateMicrovmImage")).toBe("arn:aws:lambda:us-east-1:123456789012:microvm-image:*");
     const plain = JSON.parse(hostPolicy({}));
     expect(plain.Statement.map((s: { Sid: string }) => s.Sid)).toEqual(["MicroVMs", "Images", "Connectors"]);
   });
