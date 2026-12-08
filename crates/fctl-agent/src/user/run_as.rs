@@ -45,6 +45,8 @@ pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> R
                     &now.iter().map(|g| g.as_raw()).collect::<Vec<_>>(),
                     gid,
                     &groups.iter().map(|g| g.as_raw()).collect::<Vec<_>>(),
+                    &std::fs::read_to_string("/proc/self/gid_map").unwrap_or_default(),
+                    overflow_gid(),
                 )
             }) => {}
         Err(e) => return Err(e).with_context(|| format!("setting the groups ({})", facts())),
@@ -72,16 +74,37 @@ pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> R
     })
 }
 
-/// The kernel's overflow group, which a user namespace shows for a group
-/// it doesn't map: it gives a process only what any user has.
-const OVERFLOW_GID: u32 = 65534;
+/// The kernel's overflow group (`/proc/sys/kernel/overflowgid`, 65534 by
+/// default), which a user namespace shows for any group it doesn't map.
+fn overflow_gid() -> u32 {
+    std::fs::read_to_string("/proc/sys/kernel/overflowgid")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(65534)
+}
 
 /// Whether a process whose supplementary groups are `now` may keep them as
 /// the user whose group is `gid` and whose groups are `groups`: when they
-/// give it no group the user doesn't have.
-fn harmless(now: &[u32], gid: u32, groups: &[u32]) -> bool {
+/// give it no group the user doesn't have. The overflow group counts only
+/// where its user namespace maps it (`gid_map`, as `/proc/self/gid_map`
+/// reads): otherwise it stands for groups the namespace doesn't map, which
+/// the process still holds, whatever they are.
+fn harmless(now: &[u32], gid: u32, groups: &[u32], gid_map: &str, overflow: u32) -> bool {
     now.iter()
-        .all(|g| *g == gid || *g == OVERFLOW_GID || groups.contains(g))
+        .all(|g| (*g == gid || groups.contains(g)) && (*g != overflow || mapped(gid_map, *g)))
+}
+
+/// Whether `gid_map` (lines of `inside outside count`) maps `gid`.
+fn mapped(gid_map: &str, gid: u32) -> bool {
+    gid_map.lines().any(|line| {
+        let mut n = line.split_whitespace().map(str::parse::<u64>);
+        match (n.next(), n.next(), n.next()) {
+            (Some(Ok(inside)), Some(Ok(_)), Some(Ok(count))) => {
+                (inside..inside.saturating_add(count)).contains(&u64::from(gid))
+            }
+            _ => false,
+        }
+    })
 }
 
 /// What this process may do about its identity, for an error that says why
@@ -132,11 +155,19 @@ mod tests {
 
     #[test]
     fn groups_it_cant_drop_may_stay_when_they_give_nothing_more() {
-        assert!(harmless(&[], 1000, &[1000, 27]));
-        assert!(harmless(&[1000, 27], 1000, &[1000, 27]));
-        assert!(harmless(&[OVERFLOW_GID], 1000, &[1000]));
-        assert!(!harmless(&[0], 1000, &[1000]));
-        assert!(!harmless(&[1000, 6], 1000, &[1000]));
+        let all = "         0          0 4294967295\n";
+        assert!(harmless(&[], 1000, &[1000, 27], all, 65534));
+        assert!(harmless(&[1000, 27], 1000, &[1000, 27], all, 65534));
+        assert!(!harmless(&[0], 1000, &[1000], all, 65534));
+        assert!(!harmless(&[1000, 6], 1000, &[1000], all, 65534));
+        // The overflow group may stand for any group the namespace doesn't
+        // map: never one to keep unless the user has it and it is mapped.
+        let some = "         0       1000          1\n";
+        assert!(!harmless(&[65534], 0, &[0], some, 65534));
+        assert!(!harmless(&[65534], 0, &[0, 65534], some, 65534));
+        assert!(!harmless(&[65534], 0, &[0], all, 65534));
+        assert!(harmless(&[65534], 0, &[0, 65534], all, 65534));
+        assert!(!harmless(&[65534], 0, &[0, 65534], "", 65534));
     }
 
     #[test]
