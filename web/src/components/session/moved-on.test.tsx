@@ -228,9 +228,9 @@ describe("a message in an earlier session of the autopilot's own", () => {
     const c = composer(to);
     c.type("The keys are in the project's secrets");
     await c.enter();
-    expect(document.activeElement).toBe(c.way("Wake it and send to #20"));
-    expect(c.card()?.textContent).toContain("it resumes, and takes your message up there as the autopilot");
-    await c.click(c.way("Wake it and send to #20"));
+    expect(document.activeElement).toBe(c.way("Wake the autopilot and send to #20"));
+    expect(c.card()?.textContent).toContain("it resumes, and takes your message up there");
+    await c.click(c.way("Wake the autopilot and send to #20"));
     expect(to.send).toHaveBeenCalledWith("The keys are in the project's secrets", {
       attachments: [],
       previews: {},
@@ -243,12 +243,12 @@ describe("a message in an earlier session of the autopilot's own", () => {
     // Until that session loads, the reader may try.
     expect(blockedOf(running, undefined, null)).toBeUndefined();
     expect(blockedOf({ status: "failed" }, "owner", null)).toBe(
-      "It failed: fctl starts the autopilot a fresh session at its next wake.",
+      "That session failed: fctl starts the autopilot a fresh session at the next wake.",
     );
     expect(blockedOf({ status: "failed" }, "owner", null, true)).toBe(
-      "It failed: fctl starts the autopilot a fresh session once someone resumes it.",
+      "That session failed: fctl starts the autopilot a fresh session once someone resumes it.",
     );
-    expect(blockedOf(running, "viewer", null)).toMatch(/^You can follow it, but not message it/);
+    expect(blockedOf(running, "viewer", null)).toMatch(/^You can follow that session, but not message it/);
     expect(blockedOf(running, undefined, new ApiFailure(404, {}))).toBe(
       "You can't open that session, so you can't message it.",
     );

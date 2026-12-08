@@ -190,11 +190,11 @@ describe("a project's Autopilot tab", () => {
     await settle();
     const notice = page.querySelector("aside[aria-label='Autopilots are token hungry']");
     expect(notice?.textContent).toContain(
-      "On a fresh build at full speed, its sessions may hit the plan's ceiling",
+      "On a fresh build at full speed, those sessions may hit the plan's ceiling",
     );
     const plans = [...(notice?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
     expect(plans).toEqual([
-      "Claude ProYour planMay hit its five-hour limit",
+      "Claude ProYour planMay hit the five-hour limit",
       "Claude MaxUsually enough",
       "Claude UltraUsually enough",
     ]);
@@ -249,7 +249,7 @@ describe("a project's Autopilot tab", () => {
     // One that stopped working runs nothing: the default one, which works, is marked.
     me([pro, { ...max, status: "invalid" }]);
     await settle();
-    expect(marked()).toEqual(["Claude ProYour planMay hit its five-hour limit"]);
+    expect(marked()).toEqual(["Claude ProYour planMay hit the five-hour limit"]);
   });
 
   it("tells people who can't put it on who can", async () => {
@@ -257,7 +257,7 @@ describe("a project's Autopilot tab", () => {
     autopilot.mockResolvedValue(null);
     const page = render(<AutopilotTab project={project({ role: "editor" })} />);
     await settle();
-    expect(page.textContent).toContain("The project's maintainers and owners put it on autopilot");
+    expect(page.textContent).toContain("The project's maintainers and owners put the project on autopilot");
     expect(page.textContent).not.toContain("Write your own");
   });
 
@@ -306,15 +306,15 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     expect(page.textContent).toContain("Waiting for you");
-    expect(page.textContent).toContain("It asks you 2 things");
+    expect(page.textContent).toContain("The autopilot asks you 2 things");
     expect(page.querySelector("strong")?.textContent).toBe("Apple Pay");
     expect(page.textContent).toContain("STRIPE_KEY");
-    expect(page.textContent).toContain("The autopilot hears only that it's set");
+    expect(page.textContent).toContain("The autopilot hears only that the secret is set");
     const stripe = [...page.querySelectorAll("button")].find((b) => b.textContent === "Stripe");
     await act(async () => stripe?.click());
     await settle();
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe" });
-    expect(toast).toHaveBeenCalledWith("Answered: it hears now");
+    expect(toast).toHaveBeenCalledWith("Answered: the autopilot hears now");
   });
 
   it("links the session it asks about, and sends that session the files attached to the answer", async () => {
@@ -347,7 +347,7 @@ describe("a project's Autopilot tab", () => {
     const link = [...page.querySelectorAll("a")].find((x) => x.textContent?.startsWith("shop#41"));
     expect(link?.textContent).toBe("shop#41Colour matching");
     expect(page.textContent).toContain(
-      "It goes on with what it can meanwhile. Files you attach go to shop#41 with your answer, in a message from you.",
+      "The autopilot goes on with what it can meanwhile. Files you attach go to shop#41 with your answer, in a message from you.",
     );
     const input = page.querySelector<HTMLInputElement>("input[type=file]");
     expect(input).toBeTruthy();
@@ -369,7 +369,7 @@ describe("a project's Autopilot tab", () => {
     expect(page.querySelector("[aria-label='Attached files']")?.textContent).toContain("hotdog.3mf");
     await click("Sent");
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_3", { answer: "Sent", attachments: ["att_1"] });
-    expect(toast).toHaveBeenCalledWith("Sent shop#41 the file: it hears now");
+    expect(toast).toHaveBeenCalledWith("Sent shop#41 the file: the autopilot hears now");
   });
 
   it("takes files for an ask about no session, for its session that asked", async () => {
@@ -394,7 +394,7 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     expect(page.textContent).toContain(
-      "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach.",
+      "The autopilot goes on with what it can meanwhile, and hears your answer at once, with any files you attach.",
     );
     const input = page.querySelector<HTMLInputElement>("input[type=file]");
     expect(input).toBeTruthy();
@@ -415,7 +415,7 @@ describe("a project's Autopilot tab", () => {
     );
     await click("The dark one");
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_4", { answer: "The dark one", attachments: ["att_2"] });
-    expect(toast).toHaveBeenCalledWith("Answered, with the file: it hears now");
+    expect(toast).toHaveBeenCalledWith("Answered, with the file: the autopilot hears now");
   });
 
   it.each([
@@ -443,7 +443,7 @@ describe("a project's Autopilot tab", () => {
     await settle();
     expect(page.querySelector("input[type=file]")).toBeNull();
     expect(page.textContent).toContain(
-      "It goes on with what it can meanwhile, and hears your answer at once.",
+      "The autopilot goes on with what it can meanwhile, and hears your answer at once.",
     );
   });
 
@@ -473,7 +473,7 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     expect(page.textContent).toContain("Which domain?");
-    expect(page.textContent).toContain("The workspace's admins answer it.");
+    expect(page.textContent).toContain("The workspace's admins answer this.");
     expect([...page.querySelectorAll("button")].some((b) => b.textContent === "Wake now")).toBe(false);
   });
 
@@ -486,19 +486,21 @@ describe("a project's Autopilot tab", () => {
     render(<AutopilotTab project={project()} />);
     await settle();
     await click("More");
-    await click("Change how it works…");
+    await click("Change how the autopilot works…");
     expect(document.body.textContent).toContain("Only for a project whose people you all trust.");
-    expect(document.body.textContent).not.toContain("Run it on your subscription…");
+    expect(document.body.textContent).not.toContain("Run autopilot on your subscription…");
     const keep = document.getElementById("autopilot-keep") as HTMLInputElement;
     expect(keep.checked).toBe(false);
     await act(async () => keep.click());
     expect(document.body.textContent).toContain(
-      "Any of them can then run it as hard as they choose on your plan",
+      "Any of them can then run the autopilot as hard as they choose on your plan",
     );
     await click("Save");
     expect(put).toHaveBeenCalledWith("prj_1", expect.objectContaining({ keep_owner: true }));
     expect(toast).toHaveBeenCalledWith("Changed");
-    expect(document.body.textContent).toContain("Stays on your subscription when others change or resume it");
+    expect(document.body.textContent).toContain(
+      "Stays on your subscription when others change or resume the autopilot",
+    );
   });
 
   it("manages people's sessions once people choose it, which runs it on the chooser's plan", async () => {
@@ -511,22 +513,22 @@ describe("a project's Autopilot tab", () => {
     await settle();
     expect(page.textContent).not.toContain("Manages the sessions people start");
     await click("More");
-    await click("Change how it works…");
+    await click("Change how the autopilot works…");
     const others = document.getElementById("power-others") as HTMLInputElement;
     expect(others.checked).toBe(false);
     expect(document.body.textContent).toContain("Manage people's sessions");
-    expect(document.body.textContent).not.toContain("Changing how much it works runs it on yours");
+    expect(document.body.textContent).not.toContain("Changing how much it works moves it to yours");
     await act(async () => others.click());
     // It wakes for each of theirs then, which spends a plan: Bo's, from now on.
     expect(document.body.textContent).toContain(
-      "It runs on Ada's Claude subscription. Changing how much it works runs it on yours from now on.",
+      "The autopilot runs on Ada's Claude subscription. Changing how much it works moves it to yours from now on.",
     );
     await click("Save");
     expect(put).toHaveBeenCalledWith(
       "prj_1",
       expect.objectContaining({ powers: expect.arrayContaining(["settings", "others"]) }),
     );
-    expect(toast).toHaveBeenCalledWith("Changed: it runs on your subscription from now on");
+    expect(toast).toHaveBeenCalledWith("Changed: the autopilot runs on your subscription from now on");
     expect(page.textContent).toContain("Manages the sessions people start in the project too");
     // Its own line, not among the powers listed after its sessions.
     expect(page.textContent).not.toContain("manage people's sessions");
@@ -547,10 +549,12 @@ describe("a project's Autopilot tab", () => {
     queryClient.setQueryData(keys.autopilot("prj_1"), a);
     const page = render(<AutopilotTab project={project()} />);
     await settle();
-    expect(page.textContent).toContain("A fresh session takes over after 12 hours · its session holds 180K");
+    expect(page.textContent).toContain(
+      "A fresh session takes over after 12 hours · the current session holds 180K",
+    );
     await click("More");
-    await click("Change how it works…");
-    expect(document.body.textContent).toContain("Its session holds 180K tokens now.");
+    await click("Change how the autopilot works…");
+    expect(document.body.textContent).toContain("The current session holds 180K tokens now.");
     const choose = async (text: string) => {
       const list = document.body.querySelector<HTMLElement>('[aria-label="When a fresh session takes over"]');
       await act(async () => list?.click());
@@ -581,11 +585,11 @@ describe("a project's Autopilot tab", () => {
     await click("Save");
     expect(put).toHaveBeenCalledWith("prj_1", expect.objectContaining({ handoff_at: 200_000 }));
     expect(page.textContent).toContain(
-      "A fresh session takes over at 200K tokens of context, or after 12 hours · its session holds 180K",
+      "A fresh session takes over at 200K tokens of context, or after 12 hours · the current session holds 180K",
     );
     // Only after 12 hours again: sent as 0, which the API reads as none.
     await click("More");
-    await click("Change how it works…");
+    await click("Change how the autopilot works…");
     await choose("After 12 hours");
     await click("Save");
     expect(put).toHaveBeenLastCalledWith("prj_1", expect.objectContaining({ handoff_at: 0 }));
@@ -612,7 +616,7 @@ describe("a project's Autopilot tab", () => {
     await click("Hand off to a fresh session");
     expect(toast).toHaveBeenLastCalledWith("A fresh session takes over once this turn ends");
     expect(page.textContent).toContain(
-      "It works in its session #4 now. A fresh session takes over once this turn ends.",
+      "The autopilot works in session #4 now. A fresh session takes over once this turn ends.",
     );
   });
 
@@ -627,7 +631,7 @@ describe("a project's Autopilot tab", () => {
     render(<AutopilotTab project={project()} />);
     await settle();
     await click("More");
-    expect(document.body.textContent).toContain("Watch its session");
+    expect(document.body.textContent).toContain("Watch the autopilot's session");
     expect(document.body.textContent).not.toContain("Hand off to a fresh session");
   });
 
@@ -639,19 +643,21 @@ describe("a project's Autopilot tab", () => {
     queryClient.setQueryData(keys.autopilot("prj_1"), kept);
     const page = render(<AutopilotTab project={project()} />);
     await settle();
-    expect(page.textContent).toContain("Stays on Ada's subscription when others change or resume it");
+    expect(page.textContent).toContain(
+      "Stays on Ada's subscription when others change or resume the autopilot",
+    );
     await click("More");
-    await click("Change how it works…");
+    await click("Change how the autopilot works…");
     // Not theirs to choose.
     expect(document.getElementById("autopilot-keep")).toBeNull();
     await click("Cancel");
     await click("More");
-    await click("Run it on your subscription…");
-    expect(document.body.textContent).toContain("Ada no longer runs it");
+    await click("Run autopilot on your subscription…");
+    expect(document.body.textContent).toContain("It no longer runs on Ada's");
     put.mockResolvedValue(on({ owner: { id: "usr_bo", name: "Bo" } }));
-    await click("Run it on mine");
+    await click("Run on my subscription");
     expect(put).toHaveBeenCalledWith("prj_1", { take_over: true });
-    expect(toast).toHaveBeenCalledWith("It runs on your subscription now");
+    expect(toast).toHaveBeenCalledWith("The autopilot runs on your subscription now");
   });
 
   it("says a resume by someone else keeps a kept one on its owner's subscription", async () => {
@@ -663,13 +669,13 @@ describe("a project's Autopilot tab", () => {
     render(<AutopilotTab project={project()} />);
     await settle();
     await click("Resume");
-    expect(toast).toHaveBeenCalledWith("Resumed: it wakes now");
+    expect(toast).toHaveBeenCalledWith("Resumed: the autopilot wakes now");
     // Its owner couldn't run it any more, so it became theirs.
     resume.mockResolvedValue(on({ owner: { id: "usr_bo", name: "Bo" } }));
     queryClient.setQueryData(keys.autopilot("prj_1"), paused);
     await settle();
     await click("Resume");
-    expect(toast).toHaveBeenCalledWith("Resumed, on your subscription: it wakes now");
+    expect(toast).toHaveBeenCalledWith("Resumed, on your subscription: the autopilot wakes now");
   });
 
   it("asks whether an answer wakes it while it's paused, and wakes it with the answer first", async () => {
@@ -696,24 +702,26 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     expect(page.textContent).toContain(
-      "It's paused, so it hears your answer once resumed: sending asks whether to wake it now.",
+      "The autopilot is paused, so it hears your answer once resumed: sending asks whether to wake it now.",
     );
     await click("Stripe");
     // Nothing went: it asks first, with waking it focused, so Enter again wakes it.
     expect(answer).not.toHaveBeenCalled();
     const card = page.querySelector("[role=alertdialog]");
     expect(card?.textContent).toContain("The autopilot is paused");
-    expect(card?.textContent).toContain("It paused itself");
+    expect(card?.textContent).toContain("The autopilot paused itself");
     expect(card?.textContent).toContain("Waiting for the payment provider");
     expect(card?.textContent).toContain(
-      "It resumes and takes your answer up at once, as what it waited for.",
+      "The autopilot resumes and takes your answer up at once, as what it waited for.",
     );
     expect(card?.textContent).toContain("esc back to your answer");
-    expect(document.activeElement?.textContent).toContain("Wake it and answer");
+    expect(document.activeElement?.textContent).toContain("Wake the autopilot and answer");
     expect(page.querySelector("[aria-pressed=true]")?.textContent).toBe("Stripe");
-    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await click(
+      "Wake the autopilot and answerThe autopilot resumes and takes your answer up at once, as what it waited for.",
+    );
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe", wake_autopilot: true });
-    expect(toast).toHaveBeenCalledWith("Answered, and woke the autopilot: it takes it up now");
+    expect(toast).toHaveBeenCalledWith("Answered, and woke the autopilot: it takes this up now");
   });
 
   it("answers a paused autopilot without waking it, or goes back to the answer", async () => {
@@ -754,11 +762,11 @@ describe("a project's Autopilot tab", () => {
     await key({ key: "Enter", metaKey: true }, box);
     const card = () => page.querySelector("[role=alertdialog]");
     // Waking it would run it on the reader's subscription: the card says so.
-    expect(card()?.textContent).toContain("Ada paused it");
-    expect(card()?.textContent).toContain("From now on it runs on your Claude subscription.");
+    expect(card()?.textContent).toContain("Ada paused the autopilot");
+    expect(card()?.textContent).toContain("From now on the autopilot runs on your Claude subscription.");
     // Escape goes back to the answer, as it was.
     const focused = document.activeElement;
-    expect(focused?.textContent).toContain("Wake it and answer");
+    expect(focused?.textContent).toContain("Wake the autopilot and answer");
     if (focused) await key({ key: "Escape" }, focused);
     expect(card()).toBeNull();
     expect(box.value).toBe("Stripe");
@@ -769,10 +777,12 @@ describe("a project's Autopilot tab", () => {
     expect(card()).toBeNull();
     type("Stripe");
     await key({ key: "Enter", metaKey: true }, box);
-    await click("Answer without waking itIt stays paused, and hears your answer once someone resumes it.");
+    await click(
+      "Answer without waking the autopilotThe autopilot stays paused, and hears your answer once someone resumes it.",
+    );
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_1", { answer: "Stripe" });
     expect(answer.mock.calls[0]?.[2]?.wake_autopilot).toBeUndefined();
-    expect(toast).toHaveBeenCalledWith("Answered: it hears once it's resumed");
+    expect(toast).toHaveBeenCalledWith("Answered: the autopilot hears once it's resumed");
   });
 
   it("keeps the card while an answer goes, and after it failed unless the answer changed meanwhile", async () => {
@@ -798,7 +808,9 @@ describe("a project's Autopilot tab", () => {
     act(() => {
       box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
     });
-    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await click(
+      "Wake the autopilot and answerThe autopilot resumes and takes your answer up at once, as what it waited for.",
+    );
     expect(answer).toHaveBeenCalledTimes(1);
     // Typing while it goes leaves the card, which shows how it goes.
     type("Stripe, please");
@@ -813,7 +825,9 @@ describe("a project's Autopilot tab", () => {
     act(() => {
       box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
     });
-    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await click(
+      "Wake the autopilot and answerThe autopilot resumes and takes your answer up at once, as what it waited for.",
+    );
     await act(async () => refuse(new Error("You appear to be offline.")));
     await settle();
     expect(card()).not.toBeNull();
@@ -840,7 +854,9 @@ describe("a project's Autopilot tab", () => {
     render(<AutopilotTab project={project()} />);
     await settle();
     await click("Stripe");
-    await click("Wake it and answerIt resumes and takes your answer up at once, as what it waited for.");
+    await click(
+      "Wake the autopilot and answerThe autopilot resumes and takes your answer up at once, as what it waited for.",
+    );
     expect(toast).toHaveBeenCalledWith(
       "Answered, but the autopilot is still paused: resume it to wake it",
       "error",
@@ -859,11 +875,11 @@ describe("a project's Autopilot tab", () => {
     render(<AutopilotTab project={project()} />);
     await settle();
     await click("Decline…");
-    expect(document.body.textContent).toContain("It's paused, so it hears your no");
+    expect(document.body.textContent).toContain("The autopilot is paused, so it hears your no");
     expect([...document.body.querySelectorAll("button")].some((b) => b.textContent === "Cancel")).toBe(false);
-    await click("Wake it and decline");
+    await click("Wake the autopilot and decline");
     expect(decline).toHaveBeenCalledWith("prj_1", "apa_1", { wake_autopilot: true });
-    expect(toast).toHaveBeenCalledWith("Declined, and woke the autopilot: it takes it up now");
+    expect(toast).toHaveBeenCalledWith("Declined, and woke the autopilot: it takes this up now");
   });
 
   it("asks whether a secret saved while it's paused wakes it", async () => {
@@ -909,10 +925,10 @@ describe("a project's Autopilot tab", () => {
     });
     await click("Save secret");
     await click(
-      "Save without waking itThe secret is saved, and it stays paused: it hears that it's set once someone resumes it.",
+      "Save without waking the autopilotThe secret is saved, and the autopilot stays paused: it hears that the secret is set once someone resumes it.",
     );
     expect(answer).toHaveBeenCalledWith("prj_1", "apa_2", { secret: "sk_test_1" });
-    expect(toast).toHaveBeenCalledWith("STRIPE_KEY is set: it hears once it's resumed");
+    expect(toast).toHaveBeenCalledWith("STRIPE_KEY is set: the autopilot hears once it's resumed");
   });
 
   it("shows its plan's progress, and that it's paused, and by whom", async () => {
@@ -928,7 +944,7 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     expect(page.textContent).toContain("Paused");
-    expect(page.textContent).toContain("Ada paused it");
+    expect(page.textContent).toContain("Ada paused the autopilot");
     expect(page.textContent).toContain("1 of 3");
     expect([...page.querySelectorAll("button")].some((b) => b.textContent === "Resume")).toBe(true);
   });
@@ -947,15 +963,17 @@ describe("a project's Autopilot tab", () => {
     const page = render(<AutopilotTab project={project()} />);
     await settle();
     // None yet: no card.
-    expect(page.textContent).not.toContain("Its files");
+    expect(page.textContent).not.toContain("Files");
     const watch = { name: "watch-deploy.sh", size: 2_140, created_at: 0, updated_at: Date.now() - 120_000 };
     const draft = { name: "summary.md", size: 48_600, created_at: 0, updated_at: Date.now() - 60_000 };
     autopilotFiles.mockResolvedValue(files([draft, watch]));
     await act(() => queryClient.invalidateQueries({ queryKey: keys.autopilotFiles("prj_1") }));
     await settle();
-    const card = [...page.querySelectorAll("section")].find((s) => s.textContent?.startsWith("Its files"));
+    const card = [...page.querySelectorAll("section")].find((s) => s.textContent?.startsWith("Files"));
     expect(card?.textContent).toContain("51 KB");
-    expect(card?.textContent).toContain("Kept for its next sessions, which start in a new sandbox");
+    expect(card?.textContent).toContain(
+      "Kept for the autopilot's next sessions, which start in a new sandbox",
+    );
     expect([...(card?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual([
       "summary.md1m",
       "watch-deploy.sh2m",

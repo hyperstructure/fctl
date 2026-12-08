@@ -2339,7 +2339,7 @@ function Autopilots({ w }: { w: G.Workspace }) {
         open={confirm}
         onClose={() => setConfirm(false)}
         title="Turn autopilots off?"
-        description={`Every autopilot in ${w.name} pauses, and its own session stops at its next request. The sessions they started carry on. Their maintainers resume them once autopilots are on again.`}
+        description={`Every autopilot in ${w.name} pauses, and the session each works in stops at its next request. The sessions they started carry on. Their maintainers resume them once autopilots are on again.`}
       >
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setConfirm(false)}>

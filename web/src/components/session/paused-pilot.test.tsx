@@ -153,11 +153,11 @@ describe("a message to the session of a paused autopilot", () => {
     expect(c.sent).toEqual([]);
     const card = c.card()?.textContent ?? "";
     expect(card).toContain("The autopilot is paused");
-    expect(card).toContain("It paused itself 2 hours ago");
+    expect(card).toContain("The autopilot paused itself 2 hours ago");
     expect(card).toContain("Waiting for the Stripe keys before checkout.");
     expect(card).toContain("can't start or steer sessions, or keep the plan and log");
     expect(card).toContain("as what it waited for");
-    expect(document.activeElement).toBe(c.way("Wake it and send"));
+    expect(document.activeElement).toBe(c.way("Wake the autopilot and send"));
     // The card says it, so the line above the box steps aside.
     expect(c.container.textContent).not.toContain("your message can wake it");
     expect(c.box().value).toBe("The keys are in the project's secrets now");
@@ -167,7 +167,7 @@ describe("a message to the session of a paused autopilot", () => {
     const c = composer(pausedPilot());
     c.type("The keys are in the project's secrets now");
     await c.enter();
-    await c.click(c.way("Wake it and send"));
+    await c.click(c.way("Wake the autopilot and send"));
     expect(c.sent).toEqual([{ text: "The keys are in the project's secrets now", wake: true }]);
     expect(c.box().value).toBe("");
     expect(c.card()).toBeNull();
@@ -179,7 +179,7 @@ describe("a message to the session of a paused autopilot", () => {
     });
     c.type("Go on");
     await c.enter();
-    await c.click(c.way("Wake it and send"));
+    await c.click(c.way("Wake the autopilot and send"));
     expect(c.box().value).toBe("Go on");
     expect(c.card()).not.toBeNull();
   });
@@ -188,7 +188,7 @@ describe("a message to the session of a paused autopilot", () => {
     const c = composer(pausedPilot());
     c.type("Why did you pause?");
     await c.enter();
-    await c.click(c.way("Send without waking it"));
+    await c.click(c.way("Send without waking the autopilot"));
     expect(c.sent).toEqual([{ text: "Why did you pause?", wake: false }]);
     expect(c.card()).toBeNull();
     c.type("Thanks");
@@ -209,17 +209,17 @@ describe("a message to the session of a paused autopilot", () => {
     const c = composer(pausedPilot(a));
     c.type("Go on");
     await c.enter();
-    expect(c.card()?.textContent).toContain("Bo Lind paused it 2 hours ago");
+    expect(c.card()?.textContent).toContain("Bo Lind paused the autopilot 2 hours ago");
     expect(c.card()?.textContent).not.toContain("as what it waited for");
   });
 
   it("says when waking it runs it on the reader's subscription", async () => {
     const c = composer(
-      pausedPilot(autopilot(), { runsOn: "From now on it runs on your Claude subscription." }),
+      pausedPilot(autopilot(), { runsOn: "From now on the autopilot runs on your Claude subscription." }),
     );
     c.type("Go on");
     await c.enter();
-    expect(c.card()?.textContent).toContain("From now on it runs on your Claude subscription.");
+    expect(c.card()?.textContent).toContain("From now on the autopilot runs on your Claude subscription.");
   });
 
   it("offers only sending without waking to those who can't wake it, and says why", async () => {
@@ -228,9 +228,9 @@ describe("a message to the session of a paused autopilot", () => {
     expect(c.container.textContent).toContain("it acts again once someone resumes it");
     c.type("Go on");
     await c.enter();
-    expect(c.way("Wake it and send")?.disabled).toBe(true);
-    expect(c.card()?.textContent).toContain("Only the project's maintainers and owners resume its autopilot");
-    expect(document.activeElement).toBe(c.way("Send without waking it"));
+    expect(c.way("Wake the autopilot and send")?.disabled).toBe(true);
+    expect(c.card()?.textContent).toContain("Only the project's maintainers and owners resume the autopilot");
+    expect(document.activeElement).toBe(c.way("Send without waking the autopilot"));
   });
 
   it("resumes a failed session without waking it", async () => {
@@ -238,8 +238,8 @@ describe("a message to the session of a paused autopilot", () => {
     const c = composer(pausedPilot(a, { blocked: wakeBlocked(a, "failed") }), "failed");
     c.type("Try again");
     await c.enter();
-    expect(c.way("Wake it and send")?.disabled).toBe(true);
-    await c.click(c.way("Resume here without waking it"));
+    expect(c.way("Wake the autopilot and send")?.disabled).toBe(true);
+    await c.click(c.way("Resume here without waking the autopilot"));
     expect(c.resumed).toEqual(["Try again"]);
   });
 
@@ -261,7 +261,7 @@ describe("what stands in the session's way", () => {
     expect(c.container.textContent).not.toContain("The autopilot is paused");
     c.type("The keys are in.");
     await c.enter();
-    expect(c.card()?.textContent).toContain("Wake it and send");
+    expect(c.card()?.textContent).toContain("Wake the autopilot and send");
   });
 });
 
@@ -269,7 +269,7 @@ describe("what a message that asked to wake it did", () => {
   const a = autopilot();
   it("says it woke the autopilot", () => {
     sayWoke({ woke_autopilot: true }, a);
-    expect(toast).toHaveBeenCalledWith("Woke the autopilot: it takes your message up as the autopilot");
+    expect(toast).toHaveBeenCalledWith("Woke the autopilot: it takes your message up");
   });
   it("says the message went while the autopilot stays paused, and why", () => {
     sayWoke(
@@ -311,7 +311,7 @@ describe("waking a paused autopilot", () => {
 
   it("says who paused it, when and why, in a sentence", () => {
     expect(pausedSaid(pausedOf(autopilot(), NOW))).toBe(
-      "It paused itself 2 hours ago: Waiting for the Stripe keys before checkout.",
+      "The autopilot paused itself 2 hours ago: Waiting for the Stripe keys before checkout.",
     );
     expect(
       pausedSaid(
@@ -324,15 +324,15 @@ describe("waking a paused autopilot", () => {
           NOW,
         ),
       ),
-    ).toBe("Bo Lind paused it 2 hours ago: Launch week.");
+    ).toBe("Bo Lind paused the autopilot 2 hours ago: Launch week.");
   });
 
   it("says whose subscription it runs on, as resuming it on its tab does", () => {
     const a = autopilot();
     expect(runsOnWhenWoken(a, "usr_noor")).toBeUndefined();
-    expect(runsOnWhenWoken(a, "usr_bo")).toBe("From now on it runs on your Claude subscription.");
+    expect(runsOnWhenWoken(a, "usr_bo")).toBe("From now on the autopilot runs on your Claude subscription.");
     expect(runsOnWhenWoken({ ...a, keep_owner: true }, "usr_bo")).toBe(
-      "It runs on Noor Haddad's Claude subscription, as they keep it.",
+      "The autopilot stays on Noor Haddad's Claude subscription.",
     );
   });
 });

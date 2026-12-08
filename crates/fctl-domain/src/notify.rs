@@ -273,8 +273,7 @@ pub fn question_detail(text: &str, options: &[String]) -> String {
 }
 
 /// The first line of a notification that an autopilot keeps failing.
-const AUTOPILOT_FAILING: &str =
-    "It keeps failing: fctl tries again every hour until it works, or you pause it";
+const AUTOPILOT_FAILING: &str = "The autopilot keeps failing: fctl tries again every hour until it works, or you pause the autopilot";
 
 fn says(kind: Kind) -> &'static str {
     match kind {
@@ -325,16 +324,16 @@ pub fn compose(events: &[Event]) -> Option<PushMessage> {
             .map(str::trim)
             .filter(|q| !q.is_empty())
         {
-            Some(q) => format!("It asks you\n{}", question_lines(q)),
-            None => "It asks you something".to_owned(),
+            Some(q) => format!("The autopilot asks you\n{}", question_lines(q)),
+            None => "The autopilot asks you something".to_owned(),
         },
         (Kind::AutopilotPaused, _) => match only
             .detail
             .as_deref()
             .and_then(|why| excerpt(why, QUESTION_CHARS))
         {
-            Some(why) => format!("fctl paused it\n{why}"),
-            None => "fctl paused it".to_owned(),
+            Some(why) => format!("fctl paused the autopilot\n{why}"),
+            None => "fctl paused the autopilot".to_owned(),
         },
         // Its sessions failed, or fctl couldn't wake it: either way it
         // can't get on, and fctl tries again, which comes first, as a long
@@ -435,7 +434,7 @@ mod tests {
         );
         assert_eq!(
             m.map(|m| m.body),
-            Some("It asks you\nWhich payment provider?".into())
+            Some("The autopilot asks you\nWhich payment provider?".into())
         );
         assert!(Kind::Autopilot.still(SessionStatus::Running));
     }
@@ -451,7 +450,7 @@ mod tests {
         assert_eq!(
             compose(&[e]).map(|m| m.body),
             Some(format!(
-                "It keeps failing: fctl tries again every hour until it works, or you pause it\n{why}"
+                "The autopilot keeps failing: fctl tries again every hour until it works, or you pause the autopilot\n{why}"
             ))
         );
         // A long reason is cut short, below what says that fctl tries again.
@@ -463,7 +462,7 @@ mod tests {
         let body = compose(&[e]).map(|m| m.body).unwrap_or_default();
         assert!(
             body.starts_with(&format!(
-                "{AUTOPILOT_FAILING}\nfctl couldn't wake it 4 times"
+                "{AUTOPILOT_FAILING}\nfctl couldn't wake the autopilot 4 times"
             )),
             "{body}"
         );
@@ -478,7 +477,7 @@ mod tests {
 
     #[test]
     fn an_autopilot_fctl_paused_says_why() {
-        let why = "Its last 3 sessions failed, the last because the runner is gone. Resume it once that's fixed.";
+        let why = "The autopilot's last 3 sessions failed, the last because the runner is gone. Resume it once that's fixed.";
         let e = Event {
             title: "Shop's autopilot".into(),
             url: Some("/p/shop?tab=autopilot".into()),
@@ -486,7 +485,7 @@ mod tests {
         };
         assert_eq!(
             compose(&[e]).map(|m| m.body),
-            Some(format!("fctl paused it\n{why}"))
+            Some(format!("fctl paused the autopilot\n{why}"))
         );
         assert!(Kind::AutopilotPaused.notifies(Audience::Autopilot));
         assert!(Kind::AutopilotPaused.still(SessionStatus::Failed));

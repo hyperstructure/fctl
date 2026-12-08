@@ -83,12 +83,12 @@ export function blockedOf(
 ): string | undefined {
   if (to.status === "failed")
     return paused
-      ? "It failed: fctl starts the autopilot a fresh session once someone resumes it."
-      : "It failed: fctl starts the autopilot a fresh session at its next wake.";
+      ? "That session failed: fctl starts the autopilot a fresh session once someone resumes it."
+      : "That session failed: fctl starts the autopilot a fresh session at the next wake.";
   if (error instanceof ApiFailure && (error.status === 403 || error.status === 404))
     return "You can't open that session, so you can't message it.";
   if (role && role !== "editor" && role !== "owner")
-    return "You can follow it, but not message it: ask its owner for the editor role.";
+    return "You can follow that session, but not message it: ask its owner for the editor role.";
 }
 
 /** The dot and word of how that session stands, in the status colors sessions have everywhere. */
@@ -148,10 +148,10 @@ export function MovedOnCard({
   const there = to.blocked
     ? to.blocked
     : to.wakes
-      ? "The autopilot is paused: it resumes, and takes your message up there as the autopilot. You go with your message."
+      ? "The autopilot is paused: it resumes, and takes your message up there. You go with your message."
       : to.paused
         ? "The autopilot is paused, and acts again once someone resumes it. You go with your message."
-        : "The autopilot takes it up there, and you go with your message.";
+        : "The autopilot takes your message up there, and you go with it.";
   return (
     <WaysCard
       tone="amber"
@@ -171,7 +171,7 @@ export function MovedOnCard({
           disabled: !!to.blocked || !!sending,
           busy: sending === "there",
           onClick: onThere,
-          title: to.wakes && !to.blocked ? `Wake it and send to ${n}` : `Send to ${n}`,
+          title: to.wakes && !to.blocked ? `Wake the autopilot and send to ${n}` : `Send to ${n}`,
           meta: (
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-normal text-ink-4">
               <span className={cn("size-1.5 shrink-0 rounded-full", WORD_TONES[to.word.tone].dot)} />
@@ -189,7 +189,7 @@ export function MovedOnCard({
           busy: sending === "here",
           onClick: onHere,
           title: resume ? "Resume here anyway" : "Send here anyway",
-          line: "This session's agent takes it up on its own.",
+          line: "This session's agent takes your message up on its own.",
         },
       ]}
     >

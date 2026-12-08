@@ -270,7 +270,7 @@ export function turnTitle(turn: Turn, first: boolean, hasMoreBefore: boolean): s
   // An autopilot woke: what for, rather than its briefing's first line.
   if (ask.wake) {
     const briefed = ask.text.startsWith("You are the autopilot of ");
-    return briefed ? "Woke as it was put on" : wokeLine(ask.wake);
+    return briefed ? "Woke as the autopilot was put on" : wokeLine(ask.wake);
   }
   return firstLine(ask.text) || (ask.attachments?.length ? "Sent files" : "An empty message");
 }

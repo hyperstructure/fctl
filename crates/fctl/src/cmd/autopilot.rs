@@ -417,7 +417,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&a);
             }
             println!(
-                "{} {} is on autopilot: it wakes now, on your Claude subscription. Follow it with fctl autopilot -p {p}.",
+                "{} {} is on autopilot: the autopilot wakes now, on your Claude subscription. Follow it with fctl autopilot -p {p}.",
                 style::accent("✓"),
                 style::bold(&a.project_slug),
             );
@@ -430,7 +430,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
             if json {
                 return style::print_json(&a);
             }
-            println!("{} Changed its autopilot", style::accent("✓"));
+            println!("{} Changed the autopilot", style::accent("✓"));
             print_rules(&a);
         }
         AutopilotCmd::Off { stop_sessions } => {
@@ -441,7 +441,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&answer);
             }
             println!(
-                "{} {p} is off autopilot. Its direction, notes, plan, files, log and open asks stay for when it's put on again.",
+                "{} {p} is off autopilot. The autopilot's direction, notes, plan, files, log and open asks stay for when the project is put on autopilot again.",
                 style::accent("✓")
             );
         }
@@ -459,7 +459,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 );
             } else {
                 println!(
-                    "{} Paused: it wakes no more until resumed (fctl autopilot resume -p {p}).",
+                    "{} Paused: the autopilot wakes no more until resumed (fctl autopilot resume -p {p}).",
                     style::accent("✓")
                 );
             }
@@ -469,12 +469,12 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
             if json {
                 return style::print_json(&a);
             }
-            println!("{} Resumed: it wakes now", style::accent("✓"));
+            println!("{} Resumed: the autopilot wakes now", style::accent("✓"));
         }
         AutopilotCmd::Wake { after, fresh } => {
             if after.is_some() && !in_its_sandbox() {
                 bail!(
-                    "--in is for the autopilot, in its sandbox, to say when to wake next: people wake it now (fctl autopilot wake -p {p})"
+                    "--in is for the autopilot, in its sandbox, to say when to wake next: people wake the autopilot now (fctl autopilot wake -p {p})"
                 );
             }
             if fresh && in_its_sandbox() {
@@ -543,7 +543,10 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                     style::accent("✓"),
                     style::until(at)
                 ),
-                None => println!("{} It wakes now, for what's new", style::accent("✓")),
+                None => println!(
+                    "{} The autopilot wakes now, for what's new",
+                    style::accent("✓")
+                ),
             }
         }
         AutopilotCmd::Steer { note } => {
@@ -553,7 +556,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&a);
             }
             println!(
-                "{} It hears your note now, and keeps it until someone removes it",
+                "{} The autopilot hears your note now, and keeps it until someone removes it",
                 style::accent("✓")
             );
         }
@@ -566,7 +569,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&a.notes);
             }
             if a.notes.is_empty() {
-                println!("No notes. Steer it with fctl autopilot steer \"…\".");
+                println!("No notes. Steer the autopilot with fctl autopilot steer \"…\".");
             }
             for n in &a.notes {
                 print_note(n);
@@ -578,7 +581,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                 return style::print_json(&a.asks);
             }
             if a.asks.is_empty() {
-                println!("It asks nothing.");
+                println!("The autopilot asks nothing.");
             }
             for ask in &a.asks {
                 print_ask(ask);
@@ -607,7 +610,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                     let a = api.autopilot(p).await?;
                     let Some(asked) = a.asks.iter().find(|x| x.id == ask) else {
                         bail!(
-                            "It asks nothing by that id: fctl autopilot asks -p {p} lists what it asks"
+                            "The autopilot asks nothing by that id: fctl autopilot asks -p {p} lists what it asks"
                         );
                     };
                     let (session, to) = match (&asked.about, &asked.session) {
@@ -616,7 +619,7 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
                             Some(format!("{}#{}", about.project_slug, about.number)),
                         ),
                         (None, _) if asked.about_gone => bail!(
-                            "The session it asks about is gone, so the files have nowhere to go: answer in words"
+                            "The session the autopilot asks about is gone, so the files have nowhere to go: answer in words"
                         ),
                         (None, Some(own)) => (&own.id, None),
                         (None, None) => bail!(
@@ -658,7 +661,9 @@ pub async fn run(server: Option<&str>, args: AutopilotArgs, json: bool) -> Resul
             let a = api.autopilot(p).await?;
             let was = a.state == AutopilotState::Paused;
             let Some(asked) = a.asks.iter().find(|x| x.id == ask) else {
-                bail!("It asks nothing by that id: fctl autopilot asks -p {p} lists what it asks");
+                bail!(
+                    "The autopilot asks nothing by that id: fctl autopilot asks -p {p} lists what it asks"
+                );
             };
             let Some(secret) = &asked.secret else {
                 bail!("That ask isn't for a secret: answer it with fctl autopilot answer");
@@ -1099,7 +1104,7 @@ fn say_heard(a: &Autopilot, done: &str, and: &str, wake: bool, was: bool) {
     let p = &a.project_slug;
     match a.state {
         AutopilotState::On if wake && was => println!(
-            "{} {done}, and resumed the autopilot: it takes it up now{and}",
+            "{} {done}, and resumed the autopilot, which takes it up now{and}",
             style::accent("✓")
         ),
         AutopilotState::On => println!(
@@ -1110,14 +1115,14 @@ fn say_heard(a: &Autopilot, done: &str, and: &str, wake: bool, was: bool) {
             println!("{} {done}{and}", style::accent("✓"));
             if wake {
                 eprintln!(
-                    "{} The autopilot is still paused: it hears once resumed (fctl autopilot resume -p {p})",
+                    "{} The autopilot is still paused, and hears once resumed (fctl autopilot resume -p {p})",
                     style::amber("!")
                 );
             } else {
                 eprintln!(
                     "{}",
                     style::dim(&format!(
-                        "The autopilot is paused: it hears once someone resumes it (fctl autopilot resume -p {p}). --wake resumes it with what you send."
+                        "The autopilot is paused, and hears once someone resumes it (fctl autopilot resume -p {p}). --wake resumes the autopilot with what you send."
                     ))
                 );
             }
@@ -1126,7 +1131,9 @@ fn say_heard(a: &Autopilot, done: &str, and: &str, wake: bool, was: bool) {
             println!("{} {done}{and}", style::accent("✓"));
             eprintln!(
                 "{}",
-                style::dim("The project is off autopilot: it hears if someone puts it on again.")
+                style::dim(
+                    "The project is off autopilot: the autopilot hears if someone puts the project on autopilot again."
+                )
             );
         }
     }
@@ -1228,7 +1235,7 @@ fn handoff_line(a: &Autopilot) -> String {
     };
     if let Some(t) = a.session.as_ref().and_then(|s| s.context_tokens) {
         line.push_str(&format!(
-            "; its session holds {}",
+            "; the autopilot's session holds {}",
             fctl_domain::context::short(u32::try_from(t).unwrap_or(u32::MAX))
         ));
     }
@@ -1339,9 +1346,10 @@ fn state_line(a: &Autopilot) -> String {
                     (Some(at), Some(AutopilotWakeReason::CheckIn) | None) => {
                         style::blue(&format!("○ On · checks in {}", style::until(at)))
                     }
-                    (Some(at), Some(AutopilotWakeReason::Asked)) => {
-                        style::blue(&format!("○ On · wakes {}, as it asked", style::until(at)))
-                    }
+                    (Some(at), Some(AutopilotWakeReason::Asked)) => style::blue(&format!(
+                        "○ On · wakes {}, as the autopilot asked",
+                        style::until(at)
+                    )),
                     (Some(at), Some(_)) => {
                         style::blue(&format!("○ On · wakes {} for what's new", style::until(at)))
                     }
@@ -1372,13 +1380,13 @@ fn print_rules(a: &Autopilot) {
     let whose = a
         .owner
         .as_ref()
-        .map_or("its owner".to_owned(), |o| o.name.clone());
+        .map_or("the owner".to_owned(), |o| o.name.clone());
     println!(
         "  {}",
         style::dim(&format!(
             "On {whose}'s Claude subscription{} · up to {} at once · checks in every {}",
             if a.keep_owner {
-                ", even when others change it"
+                ", even when others change the autopilot"
             } else {
                 ""
             },
@@ -1451,7 +1459,7 @@ fn print_status(a: &Autopilot) {
         println!(
             "{}",
             style::dim(
-                "It works across the workspace, in projects you may not see: its plan, sessions, asks and log are for the workspace's admins, who steer it."
+                "The autopilot works across the workspace, in projects you may not see: its plan, sessions, asks and log are for the workspace's admins, who steer it."
             )
         );
         return;
@@ -1479,7 +1487,7 @@ fn print_status(a: &Autopilot) {
         println!();
         println!(
             "{} {}",
-            style::bold("It asks"),
+            style::bold("The autopilot asks"),
             style::dim(&format!("({})", open.len()))
         );
         for ask in open {
@@ -1497,7 +1505,7 @@ fn print_status(a: &Autopilot) {
         println!();
         println!(
             "{} {}",
-            style::bold("Its sessions"),
+            style::bold("Autopilot sessions"),
             style::dim(&format!("({} in all)", a.crew_total))
         );
         for c in &a.crew {
@@ -1520,7 +1528,7 @@ fn print_status(a: &Autopilot) {
         println!(
             "{} {}",
             style::bold("Messages that wait for room"),
-            style::dim("(they go in this order as its sessions end their turns)")
+            style::dim("(they go in this order as the autopilot's sessions end their turns)")
         );
         for h in &a.held {
             print_held(h);

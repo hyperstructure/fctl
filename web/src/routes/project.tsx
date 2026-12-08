@@ -262,7 +262,7 @@ function Tabs({
                 <TabCount
                   n={asks}
                   tone="blue"
-                  label={`It asks you ${asks === 1 ? "one thing" : `${asks} things`}`}
+                  label={`The autopilot asks you ${asks === 1 ? "one thing" : `${asks} things`}`}
                 />
               ),
             }

@@ -758,11 +758,11 @@ describe("a project's autopilot", () => {
       expect(line(sidebar.container)).toMatchObject({
         href: "/s/ses_pilot",
         // With where it stands, for screen readers.
-        text: "Autopilot. At work in its session #9.",
+        text: "Autopilot. At work in session #9.",
         here: null,
       });
       expect(line(sidebar.container)?.title).toBe(
-        "web's autopilot\nAt work in its session #9.\nOpens its session #9",
+        "web's autopilot\nAt work in session #9.\nOpens session #9",
       );
       // Its comet runs round its mark.
       expect(sidebar.container.querySelector(".autopilot-comet")).not.toBeNull();
@@ -781,11 +781,13 @@ describe("a project's autopilot", () => {
   it("says when it wakes while it rests, and that it is paused", async () => {
     const resting = reload();
     await resting.come({ workspaces, projects: piloted({ session: pilot, wake_at: NOW + 30 * MINUTE }) });
-    expect(line(resting.container)?.title).toMatch(/^web's autopilot\nResting: it wakes at /);
+    expect(line(resting.container)?.title).toMatch(/^web's autopilot\nResting: the autopilot wakes at /);
     expect(resting.container.querySelector(".autopilot-comet")).toBeNull();
     const paused = reload();
     await paused.come({ workspaces, projects: piloted({ state: "paused", session: pilot }) });
-    expect(line(paused.container)?.title).toContain("Paused: it wakes again once someone resumes it.");
+    expect(line(paused.container)?.title).toContain(
+      "Paused: the autopilot wakes again once someone resumes it.",
+    );
   });
 
   it("opens its Autopilot tab until it has a session, and from what it asks", async () => {
@@ -808,7 +810,7 @@ describe("a project's autopilot", () => {
     const sidebar = reload();
     expect(line(sidebar.container)).toMatchObject({
       href: "/s/ses_pilot",
-      text: "Autopilot. Resting: it wakes when something needs it.",
+      text: "Autopilot. Resting: the autopilot wakes when something needs it.",
     });
   });
 });

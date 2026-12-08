@@ -178,7 +178,7 @@ export function presetOf(events: readonly string[]): Preset | undefined {
 export const ORIGINS: { value: G.WebhookOrigin; label: string; line: string }[] = [
   { value: "person", label: "People and tools", line: "Started here, with the CLI or an access token" },
   { value: "schedule", label: "Schedules", line: "At their times, on events, or run now" },
-  { value: "autopilot", label: "Autopilot", line: "Its own session and those it starts" },
+  { value: "autopilot", label: "Autopilot", line: "The autopilot's own session and the sessions it starts" },
   { value: "ticket", label: "Tickets", line: "Delegated to fctl in Linear" },
   {
     value: "service_account",

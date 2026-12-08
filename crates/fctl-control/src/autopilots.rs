@@ -624,7 +624,7 @@ pub async fn owner(
 ) -> AppResult<Result<Owner, String>> {
     let Some(id) = row.owner_id.as_deref() else {
         return Ok(Err(
-            "The account it ran for is gone: someone who manages the project takes it over.".into(),
+            "The account the autopilot ran for is gone: someone who manages the project takes it over.".into(),
         ));
     };
     // Why it stops, kept in its log and pause, says "its owner" rather
@@ -638,7 +638,7 @@ pub async fn owner(
     .await?;
     let Some(user) = user.filter(UserRow::is_active) else {
         return Ok(Err(
-            "It acts as its owner, whose account is gone or disabled: someone who manages the project takes it over."
+            "The autopilot acts as its owner, whose account is gone or disabled: someone who manages the project takes it over."
                 .into(),
         ));
     };
@@ -653,7 +653,7 @@ pub async fn owner(
     let role = theirs.and_then(|r| access::project_role(&user, &settings, None, &r));
     if !fctl_domain::perm::can_manage_project(role) {
         return Ok(Err(format!(
-            "It acts as its owner, who no longer manages {}: someone who does takes it over.",
+            "The autopilot acts as its owner, who no longer manages {}: someone who does takes it over.",
             project.name
         )));
     }
@@ -664,7 +664,7 @@ pub async fn owner(
             .is_some_and(|r| matches!(r, WorkspaceRole::Owner | WorkspaceRole::Admin));
         if !admin {
             return Ok(Err(
-                "It runs the workspace as its owner, who is no longer one of its admins: an admin takes it over."
+                "The autopilot runs the workspace as its owner, who is no longer one of its admins: an admin takes it over."
                     .into(),
             ));
         }
@@ -673,7 +673,7 @@ pub async fn owner(
         crate::api::sessions::credential_for(db, &user, project.workspace_id()).await?;
     let Some(credential) = credential else {
         return Ok(Err(
-            "It runs on its owner's Claude subscription, and its owner has no Claude connection: they connect one in Settings → Claude, or someone who manages the project takes it over."
+            "The autopilot runs on its owner's Claude subscription, and they have no Claude connection: they connect one in Settings → Claude, or someone who manages the project takes the autopilot over."
                 .into(),
         ));
     };
@@ -693,22 +693,22 @@ pub async fn problem(
     }
     if project.archived_at.is_some() {
         return Ok(Some(
-            "Its project is archived, so it pauses when it next wakes.".into(),
+            "The project is archived, so the autopilot pauses when it next wakes.".into(),
         ));
     }
     if !workspace_allows(db, &row.workspace_id).await? {
         return Ok(Some(
-            "Its workspace's admins turned autopilots off, so it pauses when it next wakes.".into(),
+            "The workspace's admins turned autopilots off, so the autopilot pauses when it next wakes.".into(),
         ));
     }
     Ok(match owner(db, project, row).await? {
-        Err(why) => Some(format!("{why} It pauses when it next wakes.")),
+        Err(why) => Some(format!("{why} The autopilot pauses when it next wakes.")),
         Ok(o) => {
             let limits = crate::schedules::usage_of(db, &o.credential.id).await?;
             fctl_domain::schedules::at_limit(&limits, now).map(|limit| {
                 let zone = fctl_domain::cron::Utc;
                 format!(
-                    "{} It wakes once the limit resets.",
+                    "{} The autopilot wakes once the limit resets.",
                     fctl_domain::schedules::limit_reason(&o.user.name, limit, &zone, true)
                 )
             })
@@ -897,7 +897,7 @@ pub async fn pause_workspace(
     )?
     .all()
     .await?;
-    let why = "Its workspace's admins turned autopilots off.";
+    let why = "The workspace's admins turned autopilots off.";
     for a in on {
         if pause(db, &a.project_id, Some(why), PausedBy::Person(by), now).await? {
             log(
@@ -944,14 +944,14 @@ async fn take_up(env: &Env, db: &D1Database, row: &AutopilotRow, now: i64) -> Ap
             return Ok(false);
         };
         if project.archived_at.is_some() {
-            stop_for(db, row, "Its project is archived.", now).await?;
+            stop_for(db, row, "The project is archived.", now).await?;
             return Ok(true);
         }
         if !workspace_allows(db, &row.workspace_id).await? {
             stop_for(
                 db,
                 row,
-                "Its workspace's admins turned autopilots off.",
+                "The workspace's admins turned autopilots off.",
                 now,
             )
             .await?;
@@ -1370,7 +1370,7 @@ async fn wake_failed(
         Entry::new(
             AutopilotEntryKind::Problem,
             format!(
-                "fctl couldn't wake it: {why} It tries again in {} minutes.",
+                "fctl couldn't wake the autopilot: {why} fctl tries again in {} minutes.",
                 after / 60_000
             ),
         ),
@@ -1427,23 +1427,28 @@ fn retrying(db: &D1Database, project_id: &str, at: i64) -> AppResult<Query> {
 
 /// What [`woke_line`] says of [`AutopilotWakeReason::Fresh`], alone.
 const FRESH_ASKED: &str = "someone asked for a fresh session";
+/// What [`woke_line`] says of [`AutopilotWakeReason::Woken`], alone.
+const WOKEN: &str = "someone woke the autopilot";
+/// How [`woke_line`] starts what happened to the autopilot, which among
+/// other reasons becomes "being …": "being put on".
+const WAS: &str = "the autopilot was ";
 /// What [`woke_line`] says of [`AutopilotWakeReason::Away`].
-const AWAY: &str = "its session's runner went away";
+const AWAY: &str = "the runner of the autopilot's session went away";
 
-/// What a wake says in the log: "Woke for its check-in", "Woke: Ada's
+/// What a wake says in the log: "Woke for the check-in", "Woke: Ada's
 /// note, shop#41".
 fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
     let mut parts: Vec<String> = Vec::new();
     for r in reasons {
         parts.push(match r {
-            AutopilotWakeReason::Started => "it was put on".into(),
-            AutopilotWakeReason::Resumed => "it was resumed".into(),
-            AutopilotWakeReason::CheckIn => "its check-in".into(),
-            AutopilotWakeReason::Asked => "the time it asked for".into(),
-            AutopilotWakeReason::Woken => "someone woke it".into(),
+            AutopilotWakeReason::Started => "the autopilot was put on".into(),
+            AutopilotWakeReason::Resumed => "the autopilot was resumed".into(),
+            AutopilotWakeReason::CheckIn => "the check-in".into(),
+            AutopilotWakeReason::Asked => "the time the autopilot asked for".into(),
+            AutopilotWakeReason::Woken => WOKEN.into(),
             AutopilotWakeReason::Steered => match wake.notes {
                 0 if wake.direction => "a new direction".into(),
-                0 => "people steered it".into(),
+                0 => "people steering the autopilot".into(),
                 1 => "a new note".into(),
                 n => format!("{n} new notes"),
             },
@@ -1452,18 +1457,20 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
                 n => format!("{n} answers"),
             },
             AutopilotWakeReason::Crew => match wake.crew.len() {
-                0 => "its sessions".into(),
+                0 => "the autopilot's sessions".into(),
                 1 => wake.crew.first().map_or_else(
-                    || "its sessions".into(),
+                    || "the autopilot's sessions".into(),
                     |c| format!("session #{}", c.number),
                 ),
-                n => format!("{n} of its sessions"),
+                n => format!("{n} of the autopilot's sessions"),
             },
-            AutopilotWakeReason::Retry => "a retry after its session failed".into(),
-            AutopilotWakeReason::Moved => "it was moved to another Claude subscription".into(),
+            AutopilotWakeReason::Retry => "a retry after the autopilot's session failed".into(),
+            AutopilotWakeReason::Moved => {
+                "the autopilot was moved to another Claude subscription".into()
+            }
             AutopilotWakeReason::Fresh => FRESH_ASKED.into(),
             AutopilotWakeReason::MergeChecks => match wake.merge_checks {
-                0 => "its merges' checks".into(),
+                0 => "merges' checks".into(),
                 1 => "a merge's checks".into(),
                 n => format!("{n} merges' checks"),
             },
@@ -1478,13 +1485,8 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
     }
     match parts.as_slice() {
         [] => "Woke".into(),
-        // "Woke as it was put on", alone; "being put on" among others.
-        [one]
-            if one.starts_with("it was ")
-                || one == "someone woke it"
-                || one == FRESH_ASKED
-                || one == AWAY =>
-        {
+        // "Woke as the autopilot was put on", alone; "being put on" among others.
+        [one] if one.starts_with(WAS) || one == WOKEN || one == FRESH_ASKED || one == AWAY => {
             format!("Woke as {one}")
         }
         [one] => format!("Woke for {one}"),
@@ -1492,11 +1494,12 @@ fn woke_line(reasons: &[AutopilotWakeReason], wake: &AutopilotWake) -> String {
             "Woke for {}",
             parts
                 .iter()
-                .map(|p| match p.strip_prefix("it was ") {
+                .map(|p| match p.strip_prefix(WAS) {
                     Some(was) => format!("being {was}"),
-                    None if p == "someone woke it" => "someone waking it".to_owned(),
+                    None if p == WOKEN => "someone waking the autopilot".to_owned(),
                     None if p == FRESH_ASKED => "someone asking for a fresh session".to_owned(),
-                    None if p == AWAY => "its session's runner going away".to_owned(),
+                    None if p == AWAY =>
+                        "the runner of the autopilot's session going away".to_owned(),
                     None => p.clone(),
                 })
                 .collect::<Vec<_>>()
@@ -1512,7 +1515,10 @@ async fn stop_for(db: &D1Database, row: &AutopilotRow, why: &str, now: i64) -> A
         log(
             db,
             &row.project_id,
-            Entry::new(AutopilotEntryKind::State, format!("fctl paused it: {why}")),
+            Entry::new(
+                AutopilotEntryKind::State,
+                format!("fctl paused the autopilot: {why}"),
+            ),
             now,
         )
         .await;
@@ -2598,7 +2604,7 @@ pub async fn session_moved(
                         Entry::new(
                             AutopilotEntryKind::Problem,
                             format!(
-                                "Its session failed: {}. fctl tries again in {} minutes.",
+                                "The autopilot's session failed: {}. fctl tries again in {} minutes.",
                                 why.trim().trim_end_matches('.'),
                                 after / 60_000
                             ),
@@ -4533,7 +4539,7 @@ mod tests {
             pause(
                 &db,
                 "prj_web",
-                Some("Its project is archived."),
+                Some("The project is archived."),
                 PausedBy::Fctl,
                 NOW
             )

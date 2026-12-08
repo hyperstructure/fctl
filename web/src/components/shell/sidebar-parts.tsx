@@ -206,7 +206,7 @@ export function AutopilotLine({
   const props = {
     onClick: onNavigate,
     "aria-current": here ? ("page" as const) : undefined,
-    title: `${project.name}'s autopilot\n${g.words}${session ? `\nOpens its session #${session.number}` : ""}`,
+    title: `${project.name}'s autopilot\n${g.words}${session ? `\nOpens session #${session.number}` : ""}`,
     className: cn(
       "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-[13px] transition-colors duration-150",
       here
@@ -273,7 +273,9 @@ export function AutopilotLine({
           search={{ tab: "autopilot" }}
           onClick={onNavigate}
           aria-label={`Answer what ${project.name}'s autopilot asks you (${g.asks})`}
-          title={g.asks === 1 ? "It asks you one thing" : `It asks you ${g.asks} things`}
+          title={
+            g.asks === 1 ? "The autopilot asks you one thing" : `The autopilot asks you ${g.asks} things`
+          }
           className="absolute right-1 flex h-5 items-center gap-1 rounded px-1.5 text-[11.5px] text-blue tabular-nums transition-colors duration-150 hover:bg-blue/12"
         >
           <MessageCircleQuestion className="size-3.5" aria-hidden="true" />

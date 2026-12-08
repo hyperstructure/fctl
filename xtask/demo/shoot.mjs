@@ -168,7 +168,7 @@ async function newToken(page) {
 
 /** The card of the Autopilot tab: its header and what it asks, from the header's corner. */
 const autopilotCard = async (page) => {
-  const r = await page.getByRole("region", { name: "Where it stands" }).boundingBox({ timeout: 10_000 });
+  const r = await page.getByRole("region", { name: "Where the autopilot stands" }).boundingBox({ timeout: 10_000 });
   return [Math.round(r.x - 16), Math.max(0, Math.round(r.y - 16)), 760, 420];
 };
 

@@ -833,7 +833,7 @@ describe("autopilots in a workspace's settings", () => {
     const notice = container.querySelector("aside[aria-label='Autopilots are token hungry']");
     expect(notice?.closest("section")?.textContent).toContain("Let projects have an autopilot");
     expect(notice?.textContent).toContain("it can drain a Claude plan's usage quickly");
-    expect(notice?.textContent).toContain("Claude ProMay hit its five-hour limit");
+    expect(notice?.textContent).toContain("Claude ProMay hit the five-hour limit");
     expect(notice?.textContent).toContain("Claude MaxUsually enough");
     expect(notice?.textContent).toContain("Claude UltraUsually enough");
   });
