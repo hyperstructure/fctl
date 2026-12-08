@@ -4240,7 +4240,8 @@ pub struct ReviewAgents {
 
 /// `PATCH /api/v1/projects/{id}/review-agents`, for the project's owners
 /// (and its workspace's admins), and the person they run for, who may
-/// turn them off: absent fields stay as they are.
+/// turn them off, and on again as they were once they turned them off
+/// with nobody's change since: absent fields stay as they are.
 #[skip_serializing_none]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]

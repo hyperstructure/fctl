@@ -70,7 +70,7 @@ pub enum ReviewCmd {
     },
     /// Show the project's review agents, or turn them on or off and say
     /// how they review (the project's owners; the person they run for may
-    /// turn them off).
+    /// turn them off, and on again once they turned them off).
     #[command(
         after_help = "Turning them on runs them on your Claude subscription; another owner takes them over with --mine, or by changing how they review. They review the repositories the project's agents may write to, those linked later too, but the ones --skip-repos names. With --drafts off, drafts wait until they're marked ready for review, which starts a review of their newest commit; fctl review start reviews one sooner. Where one of fctl's agents opened the pull request, its session gets the findings of --rounds reviews in a row while nobody messages its agent; then fctl holds them back until someone does, or passes them on (fctl review pass-on).\n\nExamples:\n  fctl review settings\n  fctl review settings --on --model opus --effort high\n  fctl review settings --instructions-file review.md\n  fctl review settings --bots dependabot,renovate\n  fctl review settings --skip-repos acme/shared-lib\n  fctl review settings --skip-repos none\n  fctl review settings --drafts off\n  fctl review settings --description-summary on\n  fctl review settings --rounds 3\n  fctl review settings --mine\n  fctl review settings --off"
     )]

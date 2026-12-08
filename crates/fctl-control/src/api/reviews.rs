@@ -52,7 +52,8 @@ async fn agents(ctx: &Ctx, project: &crate::model::ProjectRow) -> AppResult<Revi
 /// `PATCH /api/v1/projects/{id}/review-agents`: the project's owners turn
 /// them on (on their own Claude subscription) or off, take them over and
 /// say how they run, which takes them over too; the person they run for
-/// may turn them off.
+/// may turn them off, and on again as they were once they turned them off
+/// (`rv::theirs_to_switch`): an autopilot acting as them too.
 pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Response> {
     let body: UpdateReviewAgentsRequest = http::body(req).await?;
     let p = access::project(ctx, id).await?;
@@ -62,8 +63,7 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
         .as_ref()
         .and_then(|c| c.operator_id.as_deref())
         .is_some_and(|o| o == me.id);
-    let only_off = body.enabled == Some(false)
-        && body.run_as_me.is_none()
+    let only_that = body.run_as_me.is_none()
         && body.model.is_none()
         && body.effort.is_none()
         && body.instructions.is_none()
@@ -72,10 +72,26 @@ pub async fn update_settings(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppR
         && body.drafts.is_none()
         && body.description_summary.is_none()
         && body.rounds.is_none();
-    if !fctl_domain::perm::can_own_project(p.role) && !(mine && only_off) {
-        return Err(forbidden(
-            "Only the project's owners and its workspace's admins change its review agents. They run on your Claude subscription: you can turn them off.",
-        ));
+    let theirs = rv::theirs_to_switch(rv::Switch {
+        mine,
+        enabled: body.enabled,
+        only_that,
+        was_on: conf.as_ref().is_some_and(|c| c.enabled),
+        last_mine: conf
+            .as_ref()
+            .and_then(|c| c.updated_by.as_deref())
+            .is_some_and(|u| u == me.id),
+    });
+    if !fctl_domain::perm::can_own_project(p.role) && !theirs {
+        let owners =
+            "Only the project's owners and its workspace's admins change its review agents.";
+        return Err(forbidden(&if mine {
+            format!(
+                "{owners} They run on your Claude subscription: you can turn them off, and on again as they were when you turned them off and nobody changed them since."
+            )
+        } else {
+            owners.to_owned()
+        }));
     }
     let model = match body.model.as_deref().map(str::trim) {
         Some("") => Some(None),

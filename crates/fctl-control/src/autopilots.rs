@@ -3954,6 +3954,12 @@ async fn about(db: &D1Database, segs: &[&str], answer: &Value) -> About {
             project: str_at("/id"),
             ..About::default()
         },
+        // A review it asked for goes with its session.
+        ["projects", key, "reviews"] => About {
+            session: str_at("/session_id"),
+            project: project_of(db, key).await,
+            schedule: None,
+        },
         ["projects", key, ..] => About {
             project: project_of(db, key).await,
             ..About::default()

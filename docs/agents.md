@@ -716,6 +716,8 @@ fctl autopilot ask "Which layout?" --detail-file options.md -o Compact -o Roomy 
 fctl autopilot ask --secret CLOUDFLARE_API_TOKEN "To deploy previews from CI"
 fctl autopilot ask --session crm#12 "Could you send crm#12 the logo files?" -o Sent   # their files go to crm#12
 fctl projects set --setup-script 'npm ci'    # with the settings power
+fctl review settings --off                   # with the settings power, where they run on its owner's subscription; --on again once it turned them off
+fctl review start 12                         # review a pull request's head now, such as one pushed while reviews were off
 fctl schedules add "Weekly dependencies" --cron "0 9 * * 1" -m "…"   # with the schedules power
 fctl autopilot wake --in 45m                 # when to wake next, if not at its check-in
 fctl autopilot pause --reason "The direction is done."

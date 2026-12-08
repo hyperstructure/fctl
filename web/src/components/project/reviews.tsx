@@ -179,9 +179,22 @@ const POINTS = [
   },
 ];
 
+/**
+ * Whether the person they run for, who may not own the project, turns them on again: as they were,
+ * once they turned them off themselves, with nobody's change since. The control plane allows no more
+ * (fctl_domain::reviews::theirs_to_switch).
+ */
+function useOnAgain(agents: G.ReviewAgents) {
+  const { data: me } = useMe();
+  return (
+    !!me && !agents.enabled && agents.operator?.id === me.user.id && agents.updated_by?.id === me.user.id
+  );
+}
+
 /** What review agents do, for a project that never had them on, and how to turn them on. */
 function Intro({ project, agents }: { project: G.Project; agents: G.ReviewAgents }) {
-  const owner = canManageReviews(project.role);
+  const onAgain = useOnAgain(agents);
+  const owner = canManageReviews(project.role) || onAgain;
   const on = useUpdate(project, () =>
     toast("Review agents are on: the next commit of each pull request gets a review"),
   );
@@ -379,6 +392,7 @@ function Status({
   const { data: me } = useMe();
   const owner = canManageReviews(project.role);
   const mine = !!me && agents.operator?.id === me.user.id;
+  const onAgain = useOnAgain(agents);
   const [open, setOpen] = useState(false);
   const [off, setOff] = useState(false);
   const panel = useId();
@@ -442,7 +456,7 @@ function Status({
                 Review a pull request
               </Button>
             )}
-            {!agents.enabled && owner && (
+            {!agents.enabled && (owner || onAgain) && (
               <Button variant="primary" loading={on.isPending} onClick={() => on.mutate({ enabled: true })}>
                 Turn on
               </Button>

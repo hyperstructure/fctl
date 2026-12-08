@@ -49,6 +49,8 @@ vi.mock("@/lib/api", () => {
         const skipped = b.skipped_repos?.map((n) => n.toLowerCase());
         state.agents = {
           ...state.agents,
+          updated_by: me,
+          ...(b.enabled !== undefined && { enabled: b.enabled }),
           ...(b.instructions !== undefined && { instructions: b.instructions || undefined }),
           ...(b.description_summary !== undefined && { description_summary: b.description_summary }),
           ...(b.drafts !== undefined && { drafts: b.drafts }),
@@ -161,6 +163,62 @@ async function save(c: HTMLElement) {
   await settle();
   await settle();
 }
+
+describe("the person they run for, who doesn't own the project", () => {
+  const theirs = { ...project, role: "maintainer" } as G.Project;
+  const past: G.Review = {
+    session_id: "ses_1" as G.SessionId,
+    session_number: 1,
+    status: "stopped",
+    state: "passed",
+    repo: repo("web"),
+    number: 1,
+    url: "https://github.com/acme/web/pull/1",
+    draft: false,
+    head_sha: "3f2a1c9d00000000000000000000000000000000",
+    findings: 0,
+    resolved: 0,
+    still_open: 0,
+    operator: me,
+    created_at: 1,
+    busy_ms: 0,
+  };
+
+  it("turns them off", async () => {
+    const c = await render(theirs);
+    expect(button(c, "Turn off")).toBeTruthy();
+    expect(button(c, "Settings")).toBeUndefined();
+  });
+
+  it("turns them on again once they turned them off", async () => {
+    state.agents = { ...state.agents, enabled: false, updated_by: me };
+    state.reviews = [past];
+    const c = await render(theirs);
+    click(button(c, "Turn on"));
+    await settle();
+    expect(state.sent).toEqual([{ enabled: true }]);
+  });
+
+  it("turns them on again where they had no review yet", async () => {
+    state.agents = { ...state.agents, enabled: false, updated_by: me };
+    const c = await render(theirs);
+    click(button(c, "Turn on review agents"));
+    await settle();
+    expect(state.sent).toEqual([{ enabled: true }]);
+  });
+
+  it("leaves them off where someone else turned them off or changed them since", async () => {
+    state.agents = { ...state.agents, enabled: false, updated_by: { id: "usr_bo" as G.UserId, name: "Bo" } };
+    state.reviews = [past];
+    const c = await render(theirs);
+    expect(button(c, "Turn on")).toBeUndefined();
+    state.reviews = [];
+    queryClient.clear();
+    const intro = await render(theirs);
+    expect(button(intro, "Turn on review agents")).toBeUndefined();
+    expect(intro.textContent).toContain("The project's owners turn them on");
+  });
+});
 
 describe("whose subscription saving runs them on", () => {
   const bo = { id: "usr_bo" as G.UserId, name: "Bo" };
