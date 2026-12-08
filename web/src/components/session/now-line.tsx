@@ -525,12 +525,16 @@ export function NowLine({
   ) : autopilot?.role === "pilot" ? (
     <>
       <span className="shrink-0 font-medium text-ink">Resting</span>
-      <span className="min-w-0 truncate text-ink-3 max-sm:hidden">fctl wakes it when something needs it</span>
+      <span className="min-w-0 truncate text-ink-3 max-sm:hidden">
+        fctl wakes the autopilot when something needs it
+      </span>
     </>
   ) : autopilot?.role === "crew" ? (
     <>
       <span className="shrink-0 font-medium text-ink">The autopilot's turn</span>
-      <span className="min-w-0 truncate text-ink-3 max-sm:hidden">It hears that the agent waits</span>
+      <span className="min-w-0 truncate text-ink-3 max-sm:hidden">
+        The autopilot hears that the agent waits
+      </span>
     </>
   ) : (
     <>

@@ -61,13 +61,13 @@ export const POWERS: {
   {
     power: "others",
     label: "Manage people's sessions",
-    line: "Those people start here, as its own: it hears as one ends its turn, asks or fails, and messages it to see its work merged. They stay theirs, on their Claude plans, and what they ask wins.",
+    line: "The autopilot looks after the sessions people start here as it does its own: it hears when one ends its turn, asks or fails, and messages that session to see the work merged. The sessions stay theirs, on their Claude plans, and what they ask wins.",
     chosen: true,
   },
   {
     power: "merge",
     label: "Merge pull requests",
-    line: "Its sessions merge their own once checks pass and the work is done, so the next builds on it. Repositories' rules still apply.",
+    line: "The autopilot's sessions merge their own pull requests once checks pass and the work is done, so the next session builds on them. Repositories' rules still apply.",
   },
   {
     power: "settings",
@@ -77,7 +77,7 @@ export const POWERS: {
   {
     power: "secrets",
     label: "Manage secrets",
-    line: "Sets secrets it makes itself, such as a signing key. It never reads their values, nor replaces those people set.",
+    line: "The autopilot sets secrets it makes itself, such as a signing key. It never reads their values, nor replaces secrets people set.",
   },
   {
     power: "repos",
@@ -92,7 +92,7 @@ export const POWERS: {
   {
     power: "projects",
     label: "Create projects",
-    line: "In the workspace, with new repositories in an organization it works in whole.",
+    line: "In the workspace, with new repositories in an organization the autopilot works in whole.",
     workspace: true,
   },
 ];
@@ -144,9 +144,10 @@ export interface Phase {
  */
 export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Phase {
   const asks = openAsks(a).length;
-  const waiting =
+  // `who` is "It" where the sentence before already names the autopilot, "The autopilot" where it doesn't.
+  const waiting = (who: string) =>
     asks > 0
-      ? ` It asks you ${asks === 1 ? "one thing" : `${asks} things`}, and goes on with what it can meanwhile.`
+      ? ` ${who} asks you ${asks === 1 ? "one thing" : `${asks} things`}, and goes on with what it can meanwhile.`
       : "";
   if (a.state === "off") return { tone: "ink", word: "Off", line: "The project is off autopilot." };
   if (a.state === "paused") {
@@ -154,22 +155,22 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
     return {
       tone: "pink",
       word: "Paused",
-      line: `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : "."} It wakes again once someone resumes it.`,
+      line: `${p.who}${p.when ? ` ${p.when}` : ""}${p.reason ? `: ${sentence(p.reason)}` : "."} The autopilot wakes again once someone resumes it.`,
     };
   }
   // Its own session's runner went away: the next wake moves it rather than wait (autopilot::stranded).
   const away = runnerAway(a);
   if (away) {
     const inIt = !!here && a.session?.id === here;
-    const where = inIt ? "This session" : `Its session #${a.session?.number}`;
+    const where = inIt ? "This session" : `The autopilot's session #${a.session?.number}`;
     const runner = a.session?.runner?.name ? `runner ${a.session.runner.name}` : "a runner";
     const next = a.fresh_asked
       ? "A fresh session takes over on another runner as soon as one online would run it."
-      : "It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner, where one online would run it.";
+      : "The autopilot doesn't wait for that runner. As something next wakes it, a fresh session takes over on another runner, where one online would run it.";
     return {
       tone: "blue",
       word: "Runner away",
-      line: `${where} is on ${runner}, which hasn't been heard from ${since(away, now)}. ${next}${waiting}`,
+      line: `${where} is on ${runner}, which hasn't been heard from ${since(away, now)}. ${next}${waiting("The autopilot")}`,
     };
   }
   if (atWork(a)) {
@@ -178,28 +179,28 @@ export function phase(a: G.Autopilot, now = Date.now(), here?: G.SessionId): Pha
       a.session?.status === "provisioning" ||
       a.session?.status === "preparing";
     const inIt = !!here && a.session?.id === here;
-    const where = inIt ? "this session" : `its session #${a.session?.number}`;
+    const where = inIt ? "this session" : `session #${a.session?.number}`;
     const fresh = a.fresh_asked ? " A fresh session takes over once this turn ends." : "";
     return {
       tone: "accent",
       word: starting ? "Waking" : "At work",
       line: starting
-        ? `${inIt ? "This session" : `Its session #${a.session?.number}`} is starting.${fresh}${waiting}`
-        : `It works in ${where} now.${fresh}${waiting}`,
+        ? `${inIt ? "This session" : `The autopilot's session #${a.session?.number}`} is starting.${fresh}${waiting("The autopilot")}`
+        : `The autopilot works in ${where} now.${fresh}${waiting(fresh ? "The autopilot" : "It")}`,
     };
   }
   if (asks > 0)
     return {
       tone: "blue",
       word: "Waiting for you",
-      line: `It asks you ${asks === 1 ? "one thing" : `${asks} things`}, and goes on with what it can meanwhile.${
-        a.wake_at ? ` ${wakeWords(a, now)}` : ""
+      line: `The autopilot asks you ${asks === 1 ? "one thing" : `${asks} things`}, and goes on with what it can meanwhile.${
+        a.wake_at ? ` ${wakeWords(a, now, true)}` : ""
       }`,
     };
   return {
     tone: "blue",
     word: "On",
-    line: a.wake_at ? wakeWords(a, now) : "It wakes when something needs it.",
+    line: a.wake_at ? wakeWords(a, now) : "The autopilot wakes when something needs it.",
   };
 }
 
@@ -226,14 +227,14 @@ export function paused(
   const itself = a.pauser === "itself";
   return {
     who: a.paused_by
-      ? `${a.paused_by.name} paused it`
+      ? `${a.paused_by.name} paused the autopilot`
       : a.pauser === "person"
-        ? "Someone paused it"
+        ? "Someone paused the autopilot"
         : itself
-          ? "It paused itself"
+          ? "The autopilot paused itself"
           : a.pauser === "fctl"
-            ? "fctl paused it"
-            : "It paused",
+            ? "fctl paused the autopilot"
+            : "The autopilot paused",
     when: a.paused_at ? ago(a.paused_at, now) : undefined,
     reason: a.paused_reason?.trim() || undefined,
     itself,
@@ -325,15 +326,17 @@ export interface Glance {
 export function glance(a: AutopilotGlance | undefined, now = Date.now()): Glance | undefined {
   if (!a?.state || a.state === "off") return;
   const asks = a.asks ?? 0;
-  const asking = asks > 0 ? ` It asks you ${asks === 1 ? "one thing" : `${asks} things`}.` : "";
+  // `who` is "It" where the sentence before already names the autopilot, "The autopilot" where it doesn't.
+  const asking = (who: string) =>
+    asks > 0 ? ` ${who} asks you ${asks === 1 ? "one thing" : `${asks} things`}.` : "";
   if (a.state === "paused")
     return {
       live: false,
       paused: true,
       asks,
-      words: `Paused: it wakes again once someone resumes it.${asking}`,
+      words: `Paused: the autopilot wakes again once someone resumes it.${asking("It")}`,
     };
-  const n = a.session ? ` #${a.session.number}` : "";
+  const n = a.session ? `session #${a.session.number}` : "a session";
   if (a.working) {
     const s = a.session?.status;
     const starting = s === "queued" || s === "provisioning" || s === "preparing";
@@ -343,8 +346,8 @@ export function glance(a: AutopilotGlance | undefined, now = Date.now()): Glance
       paused: false,
       asks,
       words: starting
-        ? `Waking: its session${n} is starting.${asking}`
-        : `At work in its session${n}.${asking}`,
+        ? `Waking: ${n} is starting.${asking("The autopilot")}`
+        : `At work in ${n}.${asking("The autopilot")}`,
     };
   }
   const at = a.wake_at;
@@ -353,7 +356,7 @@ export function glance(a: AutopilotGlance | undefined, now = Date.now()): Glance
       live: false,
       paused: false,
       asks,
-      words: `Resting: it wakes ${at == null ? "when something needs it" : "now"}.${asking}`,
+      words: `Resting: the autopilot wakes ${at == null ? "when something needs it" : "now"}.${asking("It")}`,
     };
   const today = at - now < 86_400_000;
   return {
@@ -361,50 +364,59 @@ export function glance(a: AutopilotGlance | undefined, now = Date.now()): Glance
     paused: false,
     asks,
     wake: today ? clock(at) : day(at),
-    words: `Resting: it wakes ${today ? `at ${clock(at)}` : `on ${day(at)} at ${clock(at)}`}, unless something needs it sooner.${asking}`,
+    words: `Resting: the autopilot wakes ${today ? `at ${clock(at)}` : `on ${day(at)} at ${clock(at)}`}, unless something needs it sooner.${asking("It")}`,
   };
 }
 
-/** "It checks in at 14:20, unless something needs it sooner." */
+/**
+ * "The autopilot checks in at 14:20, unless something needs it sooner.": "It checks in…" when
+ * `named`, where the sentence before already names the autopilot.
+ */
 export function wakeWords(
   a: Pick<G.Autopilot, "wake_at" | "wake_reason"> & Partial<Pick<G.Autopilot, "fresh_asked">>,
   now = Date.now(),
+  named = false,
 ): string {
   if (!a.wake_at) return "";
+  const who = named ? "It" : "The autopilot";
+  const whose = named ? "Its" : "The autopilot's";
   const at = a.wake_at;
   const when =
     at - now < 60_000 ? "now" : at - now < 86_400_000 ? `at ${clock(at)}` : `on ${day(at)} at ${clock(at)}`;
   // A fresh session asked for comes first, whatever else wakes it with it: `wake_reason` is only the first.
   switch (a.fresh_asked ? "fresh" : a.wake_reason) {
     case "asked":
-      return `It wakes ${when}, as it asked, unless something needs it sooner.`;
+      return `${who} wakes ${when}, as it asked, unless something needs it sooner.`;
     case "check_in":
     case undefined:
-      return `It checks in ${when}, unless something needs it sooner.`;
+      return `${who} checks in ${when}, unless something needs it sooner.`;
     case "retry":
-      return `Its last session failed: it tries again ${when}.`;
+      return `${whose} last session failed: it tries again ${when}.`;
     case "fresh":
       return `A fresh session takes over ${when}.`;
     case "away":
-      return `Its session's runner went away: it wakes ${when} to carry on.`;
+      return `${who} wakes ${when} to carry on: the runner of its session went away.`;
     default:
-      return `It wakes ${when} for what's new.`;
+      return `${who} wakes ${when} for what's new.`;
   }
 }
 
-/** What woke it, as a line, as its log says it: "Woke for its check-in", "Woke as it was resumed". */
+/**
+ * What woke it, as a line, as its log says it (the control plane's `woke_line`): "Woke for the
+ * check-in", "Woke as the autopilot was resumed".
+ */
 export function wokeLine(w: G.AutopilotWake): string {
   const [only, more] = w.reasons;
-  if (!more && only === "started") return "Woke as it was put on";
-  if (!more && only === "resumed") return "Woke as it was resumed";
-  if (!more && only === "woken") return "Woke as someone woke it";
-  if (!more && only === "moved") return "Woke as it was moved to another Claude subscription";
+  if (!more && only === "started") return "Woke as the autopilot was put on";
+  if (!more && only === "resumed") return "Woke as the autopilot was resumed";
+  if (!more && only === "woken") return "Woke as someone woke the autopilot";
+  if (!more && only === "moved") return "Woke as the autopilot was moved to another Claude subscription";
   if (!more && only === "fresh") return "Woke as someone asked for a fresh session";
-  if (!more && only === "away") return "Woke as its session's runner went away";
+  if (!more && only === "away") return "Woke as the runner of the autopilot's session went away";
   return `Woke for ${wakeText(w)}`;
 }
 
-/** What woke it, in a few words: "its check-in", "a note and session #41". */
+/** What woke it, in a few words: "the check-in", "a new note and session #41". */
 export function wakeText(w: G.AutopilotWake): string {
   const parts: string[] = [];
   for (const r of w.reasons) {
@@ -416,13 +428,13 @@ export function wakeText(w: G.AutopilotWake): string {
         parts.push("being resumed");
         break;
       case "check_in":
-        parts.push("its check-in");
+        parts.push("the check-in");
         break;
       case "asked":
-        parts.push("the time it asked for");
+        parts.push("the time the autopilot asked for");
         break;
       case "woken":
-        parts.push("someone waking it");
+        parts.push("someone waking the autopilot");
         break;
       case "steered":
         parts.push(
@@ -432,7 +444,7 @@ export function wakeText(w: G.AutopilotWake): string {
               : `${w.notes} new notes`
             : w.direction
               ? "a new direction"
-              : "people steering it",
+              : "people steering the autopilot",
         );
         break;
       case "answered":
@@ -444,13 +456,13 @@ export function wakeText(w: G.AutopilotWake): string {
           crew.length === 1
             ? `session #${crew[0]?.number}`
             : crew.length
-              ? `${crew.length} of its sessions`
-              : "its sessions",
+              ? `${crew.length} of the autopilot's sessions`
+              : "the autopilot's sessions",
         );
         break;
       }
       case "retry":
-        parts.push("a retry");
+        parts.push("a retry after the autopilot's session failed");
         break;
       case "moved":
         parts.push("being moved to another Claude subscription");
@@ -461,12 +473,12 @@ export function wakeText(w: G.AutopilotWake): string {
       case "merge_checks": {
         const merges = w.merge_checks ?? 0;
         parts.push(
-          merges === 1 ? "a merge's checks" : merges ? `${merges} merges' checks` : "its merges' checks",
+          merges === 1 ? "a merge's checks" : merges ? `${merges} merges' checks` : "merges' checks",
         );
         break;
       }
       case "away":
-        parts.push("its session's runner going away");
+        parts.push("the runner of the autopilot's session going away");
         break;
       case "others": {
         const others = w.others ?? [];
@@ -481,7 +493,7 @@ export function wakeText(w: G.AutopilotWake): string {
       }
     }
   }
-  if (!parts.length) return "its check-in";
+  if (!parts.length) return "the check-in";
   if (parts.length === 1) return parts[0] ?? "";
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
@@ -578,12 +590,12 @@ export function wakeLead(text: string, wake?: G.AutopilotWake): string {
   const lone = wake?.reasons.length === 1 ? wake.reasons[0] : undefined;
   if (briefing)
     return news.startsWith("You take over from your last session")
-      ? "A fresh session takes over: it reads its brief, then goes on from its plan and log."
-      : "It was put on autopilot: it reads its brief, then plans the work.";
-  if (lone === "resumed") return "People resumed it: it reads what's new, then goes on.";
-  if (lone === "started") return "It was put on autopilot again: it reads what's new, then goes on.";
-  if (lone === "woken") return "Someone woke it: it reads what's new, then goes on.";
-  return `For ${wake ? wakeText(wake) : "its check-in"}.`;
+      ? "A fresh session takes over: it reads the brief, then goes on from the autopilot's plan and log."
+      : "The autopilot was put on: it reads the brief, then plans the work.";
+  if (lone === "resumed") return "People resumed the autopilot: it reads what's new, then goes on.";
+  if (lone === "started") return "The autopilot was put on again: it reads what's new, then goes on.";
+  if (lone === "woken") return "Someone woke the autopilot: it reads what's new, then goes on.";
+  return `For ${wake ? wakeText(wake) : "the check-in"}.`;
 }
 
 /**

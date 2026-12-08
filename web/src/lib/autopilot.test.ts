@@ -70,13 +70,13 @@ describe("where an autopilot stands", () => {
     const a = autopilot({ session: { id: "ses_1", number: 7, status: "running", started_at: NOW } });
     expect(atWork(a)).toBe(true);
     expect(phase(a, NOW)).toMatchObject({ tone: "accent", word: "At work" });
-    expect(phase(a, NOW).line).toBe("It works in its session #7 now.");
+    expect(phase(a, NOW).line).toBe("The autopilot works in session #7 now.");
   });
 
   it("says a fresh session people asked for takes over once its turn ends", () => {
     const session = { id: "ses_1", number: 7, status: "running" as const, started_at: NOW };
     expect(phase(autopilot({ session, fresh_asked: true }), NOW).line).toBe(
-      "It works in its session #7 now. A fresh session takes over once this turn ends.",
+      "The autopilot works in session #7 now. A fresh session takes over once this turn ends.",
     );
     // Between turns, it takes over as fctl wakes it.
     const resting = autopilot({
@@ -105,7 +105,7 @@ describe("where an autopilot stands", () => {
     expect(phase(a, NOW)).toEqual({
       tone: "blue",
       word: "Runner away",
-      line: `Its session #7 is on runner laptop, which hasn't been heard from since ${clock(away)}. It doesn't wait for it: as something next wakes it, a fresh session takes over on another runner, where one online would run it.`,
+      line: `The autopilot's session #7 is on runner laptop, which hasn't been heard from since ${clock(away)}. The autopilot doesn't wait for that runner. As something next wakes it, a fresh session takes over on another runner, where one online would run it.`,
     });
     // A fresh session people asked for doesn't wait for its turn to end.
     expect(phase(autopilot({ session, fresh_asked: true }), NOW, "ses_1").line).toBe(
@@ -118,13 +118,13 @@ describe("where an autopilot stands", () => {
 
   it("wakes, and starts, in its session", () => {
     const a = autopilot({ session: { id: "ses_1", number: 7, status: "provisioning", started_at: NOW } });
-    expect(phase(a, NOW)).toMatchObject({ word: "Waking", line: "Its session #7 is starting." });
+    expect(phase(a, NOW)).toMatchObject({ word: "Waking", line: "The autopilot's session #7 is starting." });
   });
 
   it("says this session in the session it works in, and only there", () => {
     const working = autopilot({ session: { id: "ses_1", number: 7, status: "running", started_at: NOW } });
-    expect(phase(working, NOW, "ses_1").line).toBe("It works in this session now.");
-    expect(phase(working, NOW, "ses_0").line).toBe("It works in its session #7 now.");
+    expect(phase(working, NOW, "ses_1").line).toBe("The autopilot works in this session now.");
+    expect(phase(working, NOW, "ses_0").line).toBe("The autopilot works in session #7 now.");
     const waking = autopilot({ session: { id: "ses_1", number: 7, status: "queued", started_at: NOW } });
     expect(phase(waking, NOW, "ses_1").line).toBe("This session is starting.");
   });
@@ -140,15 +140,19 @@ describe("where an autopilot stands", () => {
     const p = phase(a, NOW);
     expect(p).toMatchObject({ tone: "blue", word: "Waiting for you" });
     expect(p.line).toMatch(
-      /^It asks you one thing, and goes on with what it can meanwhile\. It checks in at /,
+      /^The autopilot asks you one thing, and goes on with what it can meanwhile\. It checks in at /,
     );
   });
 
   it("says when it checks in, or wakes as it asked", () => {
-    expect(phase(autopilot(), NOW).line).toMatch(/^It checks in at .*, unless something needs it sooner\.$/);
-    expect(phase(autopilot({ wake_reason: "asked" }), NOW).line).toMatch(/^It wakes at .*, as it asked/);
+    expect(phase(autopilot(), NOW).line).toMatch(
+      /^The autopilot checks in at .*, unless something needs it sooner\.$/,
+    );
+    expect(phase(autopilot({ wake_reason: "asked" }), NOW).line).toMatch(
+      /^The autopilot wakes at .*, as it asked/,
+    );
     expect(phase(autopilot({ wake_at: NOW + 10_000, wake_reason: "crew" }), NOW).line).toBe(
-      "It wakes now for what's new.",
+      "The autopilot wakes now for what's new.",
     );
   });
 
@@ -161,7 +165,7 @@ describe("where an autopilot stands", () => {
     });
     expect(phase(a, NOW)).toMatchObject({ tone: "pink", word: "Paused" });
     expect(phase(a, NOW).line).toBe(
-      "Noor Haddad paused it 2 minutes ago: Launch week. It wakes again once someone resumes it.",
+      "Noor Haddad paused the autopilot 2 minutes ago: Launch week. The autopilot wakes again once someone resumes it.",
     );
   });
 
@@ -169,25 +173,25 @@ describe("where an autopilot stands", () => {
     const at = { state: "paused" as const, paused_at: NOW - 2 * 3_600_000 };
     const itself = autopilot({ ...at, pauser: "itself", paused_reason: "Waiting for the Stripe keys." });
     expect(paused(itself, NOW)).toEqual({
-      who: "It paused itself",
+      who: "The autopilot paused itself",
       when: "2 hours ago",
       reason: "Waiting for the Stripe keys.",
       itself: true,
     });
     expect(phase(itself, NOW).line).toBe(
-      "It paused itself 2 hours ago: Waiting for the Stripe keys. It wakes again once someone resumes it.",
+      "The autopilot paused itself 2 hours ago: Waiting for the Stripe keys. The autopilot wakes again once someone resumes it.",
     );
     const fctl = autopilot({ ...at, pauser: "fctl", paused_reason: "Its project is archived." });
-    expect(paused(fctl, NOW)).toMatchObject({ who: "fctl paused it", itself: false });
+    expect(paused(fctl, NOW)).toMatchObject({ who: "fctl paused the autopilot", itself: false });
     // A person whose account is gone.
     expect(paused(autopilot({ ...at, pauser: "person", paused_reason: "Launch week" }), NOW).who).toBe(
-      "Someone paused it",
+      "Someone paused the autopilot",
     );
     // A pause from before fctl said who, with or without a reason.
     expect(paused(autopilot({ ...at, paused_reason: "Its project is archived." }), NOW).who).toBe(
-      "It paused",
+      "The autopilot paused",
     );
-    expect(paused(autopilot(at), NOW).who).toBe("It paused");
+    expect(paused(autopilot(at), NOW).who).toBe("The autopilot paused");
   });
 
   it("is paused here only in the session it works in", () => {
@@ -266,7 +270,7 @@ describe("what woke it", () => {
   });
 
   it("names notes, answers and sessions", () => {
-    expect(wakeText(wake({ reasons: ["check_in"] }))).toBe("its check-in");
+    expect(wakeText(wake({ reasons: ["check_in"] }))).toBe("the check-in");
     expect(wakeText(wake({ reasons: ["resumed", "steered"], notes: 1 }))).toBe(
       "being resumed and a new note",
     );
@@ -281,44 +285,46 @@ describe("what woke it", () => {
         }),
       ),
     ).toBe("an answer and session #41");
-    expect(wakeText(wake({}))).toBe("its check-in");
+    expect(wakeText(wake({}))).toBe("the check-in");
     // The checks on the base branch after its sessions' merges.
     expect(wakeText(wake({ reasons: ["merge_checks"], merge_checks: 1 }))).toBe("a merge's checks");
     expect(wokeLine(wake({ reasons: ["crew", "merge_checks"], merge_checks: 2 }))).toBe(
-      "Woke for its sessions and 2 merges' checks",
+      "Woke for the autopilot's sessions and 2 merges' checks",
     );
-    expect(wakeText(wake({ reasons: ["merge_checks"] }))).toBe("its merges' checks");
+    expect(wakeText(wake({ reasons: ["merge_checks"] }))).toBe("merges' checks");
     // The sessions people started that it manages.
     expect(
       wokeLine(
         wake({ reasons: ["crew", "others"], others: [{ id: "ses_8", number: 38, title: "Wishlists" }] }),
       ),
-    ).toBe("Woke for its sessions and people's session #38");
+    ).toBe("Woke for the autopilot's sessions and people's session #38");
     expect(wakeText(wake({ reasons: ["others"] }))).toBe("people's sessions");
     // Its own session's runner went away before its turn ended.
-    expect(wokeLine(wake({ reasons: ["away"] }))).toBe("Woke as its session's runner went away");
+    expect(wokeLine(wake({ reasons: ["away"] }))).toBe(
+      "Woke as the runner of the autopilot's session went away",
+    );
     expect(wokeLine(wake({ reasons: ["crew", "away"] }))).toBe(
-      "Woke for its sessions and its session's runner going away",
+      "Woke for the autopilot's sessions and the runner of the autopilot's session going away",
     );
   });
 
   it("says a start or a resume alone as its log does", () => {
-    expect(wokeLine(wake({ reasons: ["resumed"] }))).toBe("Woke as it was resumed");
-    expect(wokeLine(wake({ reasons: ["started"] }))).toBe("Woke as it was put on");
+    expect(wokeLine(wake({ reasons: ["resumed"] }))).toBe("Woke as the autopilot was resumed");
+    expect(wokeLine(wake({ reasons: ["started"] }))).toBe("Woke as the autopilot was put on");
     expect(wokeLine(wake({ reasons: ["resumed", "steered"], notes: 2 }))).toBe(
       "Woke for being resumed and 2 new notes",
     );
-    expect(wokeLine(wake({ reasons: ["check_in"] }))).toBe("Woke for its check-in");
-    expect(wokeLine(wake({ reasons: ["woken"] }))).toBe("Woke as someone woke it");
+    expect(wokeLine(wake({ reasons: ["check_in"] }))).toBe("Woke for the check-in");
+    expect(wokeLine(wake({ reasons: ["woken"] }))).toBe("Woke as someone woke the autopilot");
     expect(wokeLine(wake({ reasons: ["moved"] }))).toBe(
-      "Woke as it was moved to another Claude subscription",
+      "Woke as the autopilot was moved to another Claude subscription",
     );
     expect(wokeLine(wake({ reasons: ["moved", "crew"] }))).toBe(
-      "Woke for being moved to another Claude subscription and its sessions",
+      "Woke for being moved to another Claude subscription and the autopilot's sessions",
     );
     expect(wokeLine(wake({ reasons: ["fresh"] }))).toBe("Woke as someone asked for a fresh session");
     expect(wokeLine(wake({ reasons: ["crew", "fresh"] }))).toBe(
-      "Woke for its sessions and someone asking for a fresh session",
+      "Woke for the autopilot's sessions and someone asking for a fresh session",
     );
   });
 
@@ -327,17 +333,17 @@ describe("what woke it", () => {
       "You are the autopilot of the project Shop (shop): an agent…\n\n## Where to take it\n\nShip it.\n\n## How you work\n\n- …\n---\n\n";
     expect(
       wakeLead(`${briefing}fctl woke you, the autopilot: you were put on.`, wake({ reasons: ["started"] })),
-    ).toBe("It was put on autopilot: it reads its brief, then plans the work.");
+    ).toBe("The autopilot was put on: it reads the brief, then plans the work.");
     expect(
       wakeLead(
         `${briefing}You take over from your last session, shop#12: people asked for a fresh session…\n\nfctl woke you…`,
         wake({ reasons: ["fresh"] }),
       ),
-    ).toBe("A fresh session takes over: it reads its brief, then goes on from its plan and log.");
+    ).toBe("A fresh session takes over: it reads the brief, then goes on from the autopilot's plan and log.");
     expect(wakeLead("fctl woke you, the autopilot: someone woke you.", wake({ reasons: ["woken"] }))).toBe(
-      "Someone woke it: it reads what's new, then goes on.",
+      "Someone woke the autopilot: it reads what's new, then goes on.",
     );
-    expect(wakeLead("fctl woke you…", wake({ reasons: ["check_in"] }))).toBe("For its check-in.");
+    expect(wakeLead("fctl woke you…", wake({ reasons: ["check_in"] }))).toBe("For the check-in.");
   });
 });
 
@@ -428,10 +434,10 @@ describe("an autopilot at a glance, in the sidebar", () => {
   it("runs the comet while its session works or starts", () => {
     expect(glance(on({ working: true }), NOW)).toMatchObject({
       live: true,
-      words: "At work in its session #7.",
+      words: "At work in session #7.",
     });
     expect(glance(on({ working: true, session: { ...session, status: "provisioning" } }), NOW)?.words).toBe(
-      "Waking: its session #7 is starting.",
+      "Waking: session #7 is starting.",
     );
   });
 
@@ -439,13 +445,15 @@ describe("an autopilot at a glance, in the sidebar", () => {
     const g = glance(on({ wake_at: NOW + 25 * 60_000 }), NOW);
     expect(g?.live).toBe(false);
     expect(g?.wake).toMatch(/\d/);
-    expect(g?.words).toMatch(/^Resting: it wakes at .*, unless something needs it sooner\.$/);
+    expect(g?.words).toMatch(/^Resting: the autopilot wakes at .*, unless something needs it sooner\.$/);
     // A day off, the day; a minute off, none: it wakes now.
-    expect(glance(on({ wake_at: NOW + 3 * 86_400_000 }), NOW)?.words).toMatch(/^Resting: it wakes on /);
+    expect(glance(on({ wake_at: NOW + 3 * 86_400_000 }), NOW)?.words).toMatch(
+      /^Resting: the autopilot wakes on /,
+    );
     const soon = glance(on({ wake_at: NOW + 10_000 }), NOW);
     expect(soon?.wake).toBeUndefined();
-    expect(soon?.words).toBe("Resting: it wakes now.");
-    expect(glance(on(), NOW)?.words).toBe("Resting: it wakes when something needs it.");
+    expect(soon?.words).toBe("Resting: the autopilot wakes now.");
+    expect(glance(on(), NOW)?.words).toBe("Resting: the autopilot wakes when something needs it.");
   });
 
   it("says it is paused, and what it asks", () => {
@@ -453,7 +461,7 @@ describe("an autopilot at a glance, in the sidebar", () => {
       live: false,
       paused: true,
       asks: 2,
-      words: "Paused: it wakes again once someone resumes it. It asks you 2 things.",
+      words: "Paused: the autopilot wakes again once someone resumes it. It asks you 2 things.",
     });
   });
 

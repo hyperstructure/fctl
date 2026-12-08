@@ -27,31 +27,32 @@ const WORDS: Record<
   { wake: string; not: string; woken: string; itself: string; unwoken: string; back: string; held: string }
 > = {
   answer: {
-    wake: "Wake it and answer",
-    not: "Answer without waking it",
-    woken: "It resumes and takes your answer up at once, with what happened while it was paused.",
-    itself: "It resumes and takes your answer up at once, as what it waited for.",
-    unwoken: "It stays paused, and hears your answer once someone resumes it.",
+    wake: "Wake the autopilot and answer",
+    not: "Answer without waking the autopilot",
+    woken: "The autopilot resumes and takes your answer up at once, with what happened while it was paused.",
+    itself: "The autopilot resumes and takes your answer up at once, as what it waited for.",
+    unwoken: "The autopilot stays paused, and hears your answer once someone resumes it.",
     back: "your answer",
-    held: "While it's paused, fctl doesn't wake it, not even for an answer.",
+    held: "While the autopilot is paused, fctl doesn't wake it, not even for an answer.",
   },
   secret: {
-    wake: "Wake it and save the secret",
-    not: "Save without waking it",
-    woken: "It resumes and hears at once that the secret is set, never what it is.",
-    itself: "It resumes and hears at once that the secret is set, as what it waited for.",
-    unwoken: "The secret is saved, and it stays paused: it hears that it's set once someone resumes it.",
+    wake: "Wake the autopilot and save the secret",
+    not: "Save without waking the autopilot",
+    woken: "The autopilot resumes and hears at once that the secret is set, never what it is.",
+    itself: "The autopilot resumes and hears at once that the secret is set, as what it waited for.",
+    unwoken:
+      "The secret is saved, and the autopilot stays paused: it hears that the secret is set once someone resumes it.",
     back: "the secret",
-    held: "The secret is saved either way. While it's paused, fctl doesn't wake it to hear that it's set.",
+    held: "The secret is saved either way. While the autopilot is paused, fctl doesn't wake it to hear that the secret is set.",
   },
   decline: {
-    wake: "Wake it and decline",
-    not: "Decline without waking it",
-    woken: "It resumes and hears your no at once, and finds another way or leaves that part.",
-    itself: "It resumes and hears your no at once, and finds another way or leaves that part.",
-    unwoken: "It stays paused, and hears your no once someone resumes it.",
+    wake: "Wake the autopilot and decline",
+    not: "Decline without waking the autopilot",
+    woken: "The autopilot resumes and hears your no at once, and finds another way or leaves that part.",
+    itself: "The autopilot resumes and hears your no at once, and finds another way or leaves that part.",
+    unwoken: "The autopilot stays paused, and hears your no once someone resumes it.",
     back: "declining",
-    held: "While it's paused, fctl doesn't wake it, not even for a no.",
+    held: "While the autopilot is paused, fctl doesn't wake it, not even for a no.",
   },
 };
 
@@ -130,8 +131,8 @@ export function PausedHint({ more }: { more?: string }) {
     <span className="flex min-w-0 items-start gap-1.5">
       <AutopilotIcon className="mt-px size-3 shrink-0 text-pink" />
       <span>
-        <span className="text-ink-3">It's paused,</span> so it hears your answer once resumed: sending asks
-        whether to wake it now.
+        <span className="text-ink-3">The autopilot is paused,</span> so it hears your answer once resumed:
+        sending asks whether to wake it now.
         {more && ` ${more}`}
       </span>
     </span>
@@ -143,11 +144,11 @@ export function PausedHint({ more }: { more?: string }) {
  * shop#41 the file", "Declined"), then whether it hears now (`hears` while it's on), woke, or waits
  * for a resume. `wake` asked to wake it: one still paused after all didn't.
  */
-export function sayHeard(x: G.Autopilot, wake: boolean, done: string, hears = "it hears now") {
+export function sayHeard(x: G.Autopilot, wake: boolean, done: string, hears = "the autopilot hears now") {
   if (x.state === "on")
-    toast(wake ? `${done}, and woke the autopilot: it takes it up now` : `${done}: ${hears}`);
+    toast(wake ? `${done}, and woke the autopilot: it takes this up now` : `${done}: ${hears}`);
   else if (x.state === "paused" && wake)
     toast(`${done}, but the autopilot is still paused: resume it to wake it`, "error");
-  else if (x.state === "paused") toast(`${done}: it hears once it's resumed`);
+  else if (x.state === "paused") toast(`${done}: the autopilot hears once it's resumed`);
   else toast(done);
 }

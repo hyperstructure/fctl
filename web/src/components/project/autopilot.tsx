@@ -125,7 +125,7 @@ export function AutopilotTab({ project }: { project: G.Project }) {
         <Skeleton className="h-40 w-full rounded-2xl" />
       </div>
     );
-  if (q.isError) return <Banner tone="error">Its autopilot didn't load: {q.error.message}</Banner>;
+  if (q.isError) return <Banner tone="error">The autopilot didn't load: {q.error.message}</Banner>;
   if (!a || a.state === "off") {
     if (engaging)
       return (
@@ -179,7 +179,7 @@ function failed(e: unknown, what: string) {
 export function ExperimentalPill({ className }: { className?: string }) {
   return (
     <span
-      title="An experimental feature of fctl: it may change, and it acts on its own"
+      title="An experimental feature of fctl: it may change, and the autopilot acts on its own"
       className={cn(
         "inline-flex h-5 items-center gap-1 rounded-full border border-pink/30 bg-pink-soft px-2 text-[11px] font-medium text-pink",
         className,
@@ -193,7 +193,7 @@ export function ExperimentalPill({ className }: { className?: string }) {
 
 /** The Claude plans the notice weighs an autopilot's appetite against, by `planOf`'s names. */
 const PLANS: { plan: string; name: string; enough: boolean; words: string }[] = [
-  { plan: "pro", name: "Pro", enough: false, words: "May hit its five-hour limit" },
+  { plan: "pro", name: "Pro", enough: false, words: "May hit the five-hour limit" },
   { plan: "max", name: "Max", enough: true, words: "Usually enough" },
   { plan: "Ultra", name: "Ultra", enough: true, words: "Usually enough" },
 ];
@@ -229,7 +229,7 @@ export function TokenHungry({
       </p>
       <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-ink-3">
         An autopilot runs several sessions at once and keeps them going on its own, so it can drain a Claude
-        plan's usage quickly. On a fresh build at full speed, its sessions may hit the plan's ceiling and
+        plan's usage quickly. On a fresh build at full speed, those sessions may hit the plan's ceiling and
         pause there until the limit resets.
       </p>
       {/* Each plan as wide as its words: where they don't fit on a line, a plan moves to the next one whole. */}
@@ -297,9 +297,9 @@ const POINTS: { key: string; icon: ReactNode; text: (crew: number, every: string
     icon: <ListChecks />,
     text: (crew) => (
       <>
-        <span className="text-ink">Plans and delegates.</span> It keeps a plan, and starts up to {crew}{" "}
-        sessions at a time to work through it, each with a pull request it merges once checks pass, so the
-        next builds on it.
+        <span className="text-ink">Plans and delegates.</span> The autopilot keeps a plan and starts up to{" "}
+        {crew} sessions at a time to work through it. It merges each session's pull request once checks pass,
+        so the next one builds on it.
       </>
     ),
   },
@@ -309,7 +309,7 @@ const POINTS: { key: string; icon: ReactNode; text: (crew: number, every: string
     text: () => (
       <>
         <span className="text-ink">Sets up what the work needs.</span> The project's settings, repositories,
-        schedules and secrets, as far as you let it.
+        schedules and secrets, as far as you let the autopilot.
       </>
     ),
   },
@@ -318,8 +318,9 @@ const POINTS: { key: string; icon: ReactNode; text: (crew: number, every: string
     icon: <Repeat />,
     text: (_, every) => (
       <>
-        <span className="text-ink">Keeps going.</span> It wakes when one of its sessions finishes or you steer
-        it, and {every} at least. If its own session stops, it starts a fresh one.
+        <span className="text-ink">Keeps going.</span> The autopilot wakes when a session it started finishes
+        or when you steer it, and {every} at least. If the autopilot's own session stops, it starts a fresh
+        one.
       </>
     ),
   },
@@ -329,7 +330,8 @@ const POINTS: { key: string; icon: ReactNode; text: (crew: number, every: string
     text: () => (
       <>
         <span className="text-ink">Asks without waiting.</span> Decisions and credentials come to you here
-        while it works on what it can. Secrets go into the project's secrets, never into a transcript.
+        while the autopilot works on what it can. Secrets go into the project's secrets, never into a
+        transcript.
       </>
     ),
   },
@@ -346,7 +348,7 @@ function Intro({
 }) {
   const can = project.role === "owner" || project.role === "maintainer";
   const allowed = project.autopilot?.allowed ?? false;
-  const workspace = project.workspace?.name ?? "its workspace";
+  const workspace = project.workspace?.name ?? "The workspace";
   const space = useWorkspace(project.workspace?.id);
   return (
     <div className="flex animate-rise flex-col gap-12 py-2">
@@ -357,9 +359,9 @@ function Intro({
             A project that runs itself
           </h2>
           <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-ink-3">
-            Give {project.name} a direction, and an agent takes it from there: it plans the work, starts
-            sessions to do it, and sets up what they need. It acts as you, on your Claude subscription, and
-            asks you when only a person can decide.
+            Give {project.name} a direction, and the autopilot, an agent, takes it from there: it plans the
+            work, starts sessions to do it, and sets up what they need. The autopilot acts as you, on your
+            Claude subscription, and asks you when only a person can decide.
           </p>
           <ul className="mt-6 flex max-w-xl flex-col gap-3">
             {POINTS.map((p) => (
@@ -383,8 +385,8 @@ function Intro({
       </div>
       {!allowed ? (
         <Banner tone="info">
-          {workspace}'s admins let projects have autopilots in the workspace's settings, where it's an
-          experimental feature.
+          {workspace}'s admins let projects have autopilots in the workspace's settings, where autopilots are
+          an experimental feature.
           {project.workspace && (
             <>
               {" "}
@@ -394,26 +396,26 @@ function Intro({
                 search={{ tab: "settings" }}
                 className="underline underline-offset-2"
               >
-                Its settings
+                Workspace settings
               </Link>
             </>
           )}
         </Banner>
       ) : !can ? (
         <p className="text-[13px] text-ink-4">
-          The project's maintainers and owners put it on autopilot, on their own Claude subscription.
+          The project's maintainers and owners put the project on autopilot, on their own Claude subscription.
         </p>
       ) : (
         <section aria-labelledby="directions-heading">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h3 id="directions-heading" className="text-[14px] font-semibold text-ink">
-                {before ? "Put it on autopilot again" : "Start from a direction"}
+                {before ? "Put the project on autopilot again" : "Start from a direction"}
               </h3>
               {before && (
                 <p className="mt-1 text-[12.5px] text-ink-3">
-                  It keeps the direction, notes, plan and log it had, and what it still asks: change the
-                  direction as you put it on.
+                  The autopilot keeps the direction, notes, plan and log it had, and what it still asks:
+                  change the direction as you put the project back on autopilot.
                 </p>
               )}
             </div>
@@ -423,7 +425,7 @@ function Intro({
               icon={before ? <Play className="size-3.5" /> : <Plus className="size-3.5" />}
               onClick={() => onStart({ direction: before?.direction })}
             >
-              {before ? "Put it on again…" : "Write your own"}
+              {before ? "Put on autopilot again…" : "Write your own"}
             </Button>
           </div>
           <ul className="border-t border-line">
@@ -450,8 +452,9 @@ function Intro({
             ))}
           </ul>
           <p className="mt-4 max-w-2xl text-[12.5px] leading-relaxed text-ink-4">
-            Experimental: it acts on its own with a maintainer's powers in {project.name}, on your
-            subscription. Watch what it does here, and pause it or take it off autopilot at any time.
+            Experimental: the autopilot acts on its own with a maintainer's permissions in {project.name}, on
+            your subscription. Watch what it does here, and pause it or take the project off autopilot at any
+            time.
           </p>
         </section>
       )}
@@ -515,7 +518,7 @@ function Preview() {
       <div className="mt-3 rounded-xl border border-blue/30 bg-surface bg-[linear-gradient(to_bottom,var(--c-blue-soft),transparent_80%)] px-3.5 py-2.5 text-[12px] shadow-[0_18px_50px_-30px_rgb(0_0_0/0.35)]">
         <p className="flex items-center gap-1.5 font-medium text-blue">
           <KeyRound className="size-3" />
-          It needs a secret
+          The autopilot needs a secret
         </p>
         <p className="mt-1 text-ink-3">
           <span className="font-mono text-ink-2">CLOUDFLARE_API_TOKEN</span> to deploy from CI
@@ -580,10 +583,10 @@ function Engage({
       }),
     onSuccess: (a) => {
       patched(a);
-      toast(`${project.name} is on autopilot: it wakes now`);
+      toast(`${project.name} is on autopilot, which wakes now`);
       onDone();
     },
-    onError: (e) => failed(e, "It isn't on"),
+    onError: (e) => failed(e, "The autopilot isn't on"),
   });
   const placeholders = hasPlaceholders(direction);
   const empty = !direction.trim();
@@ -604,7 +607,8 @@ function Engage({
             <ExperimentalPill />
           </h2>
           <p className="mt-0.5 text-[13px] text-ink-3">
-            Say where to take it. You can change the direction, and steer it with notes, at any time.
+            Say where to take {project.name}. You can change the direction, and steer the autopilot with
+            notes, at any time.
           </p>
         </div>
         <IconButton type="button" label="Cancel" onClick={onCancel}>
@@ -636,7 +640,7 @@ function Engage({
             ))}
           </div>
           <label htmlFor="autopilot-direction" className="sr-only">
-            Where it should take {project.name}
+            Where the autopilot should take {project.name}
           </label>
           <Textarea
             id="autopilot-direction"
@@ -645,7 +649,7 @@ function Engage({
             onChange={(e) => setDirection(e.target.value)}
             minRows={7}
             maxRows={22}
-            placeholder={`Where should it take ${project.name}? What to build or reach, for whom, and what to leave alone.`}
+            placeholder={`Where should the autopilot take ${project.name}? What to build or reach, for whom, and what to leave alone.`}
             className="font-[inherit] text-[14px]"
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !empty) {
@@ -657,30 +661,30 @@ function Engage({
           <p className={cn("mt-1.5 text-[12.5px]", placeholders ? "text-amber" : "text-ink-4")}>
             {placeholders
               ? "Fill in the parts in brackets: they're what makes the direction this project's."
-              : "Markdown. The more it knows of why, the better it decides what you didn't say."}
+              : "Markdown. The more the autopilot knows of why, the better it decides what you didn't say."}
           </p>
         </div>
         {before?.scope === "workspace" && (
           <p className="text-[12.5px] text-ink-3">
-            It ran all of {workspace.data?.name ?? "the workspace"} before, and what it kept reaches every
-            project: it stays the workspace's.
+            The autopilot ran all of {workspace.data?.name ?? "the workspace"} before, and what it kept
+            reaches every project, so it still runs the whole workspace.
           </p>
         )}
         {admin && !taken && before?.scope !== "workspace" && (
           <fieldset>
-            <legend className="mb-2 text-[12.5px] font-medium text-ink-2">What it runs</legend>
+            <legend className="mb-2 text-[12.5px] font-medium text-ink-2">What the autopilot runs</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {(
                 [
                   [
                     "project",
                     `${project.name}`,
-                    "It works in this project's sessions, settings and repositories.",
+                    "Works in this project's sessions, settings and repositories.",
                   ],
                   [
                     "workspace",
                     `All of ${workspace.data?.name ?? "the workspace"}`,
-                    "Every project of the workspace, from this one: it starts sessions in any and creates new ones.",
+                    "Every project of the workspace, from this one: the autopilot starts sessions in any of them and creates new projects.",
                   ],
                 ] as const
               ).map(([value, label, line]) => (
@@ -722,7 +726,7 @@ function Engage({
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-t border-line px-5 py-3.5">
         <p className="mr-auto max-w-md text-[12.5px] leading-snug text-ink-3">
-          It runs on your Claude subscription and acts as you
+          The autopilot runs on your Claude subscription and acts as you
           {scope === "workspace" ? " in every project" : ""}: its own sessions and those it starts.
         </p>
         <Button type="button" variant="ghost" onClick={onCancel}>
@@ -755,15 +759,15 @@ function PowersField({
   const shown = POWERS.filter((p) => scope === "workspace" || !p.workspace);
   return (
     <fieldset>
-      <legend className="mb-2 text-[12.5px] font-medium text-ink-2">What it may do</legend>
+      <legend className="mb-2 text-[12.5px] font-medium text-ink-2">What the autopilot may do</legend>
       <ul className="overflow-hidden rounded-xl border border-line">
         <li className="flex items-start gap-3 bg-sunken/40 px-3.5 py-2.5">
           <input type="checkbox" checked disabled className="mt-1" aria-describedby="power-sessions" />
           <span className="min-w-0">
             <span className="block text-[13.5px] text-ink">Start and steer sessions</span>
             <span id="power-sessions" className="mt-0.5 block text-[12.5px] leading-snug text-ink-3">
-              Always: it works through them, up to as many at once as you allow, and messages, stops and
-              resumes those it started.
+              Always: the autopilot works through them, up to as many at once as you allow, and messages,
+              stops and resumes those it started.
             </span>
           </span>
         </li>
@@ -818,19 +822,21 @@ function RhythmFields({
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] font-medium text-ink-2">It checks in</span>
+        <span className="text-[12.5px] font-medium text-ink-2">The autopilot checks in</span>
         <Select
-          aria-label="How often it checks in"
+          aria-label="How often the autopilot checks in"
           value={String(checkIn)}
           options={checkIns}
           onChange={(v) => setCheckIn(Number(v))}
         />
-        <span className="text-[12.5px] text-ink-4">At least: it wakes sooner when something needs it.</span>
+        <span className="text-[12.5px] text-ink-4">
+          At least: the autopilot wakes sooner when something needs it.
+        </span>
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] font-medium text-ink-2">It runs</span>
+        <span className="text-[12.5px] font-medium text-ink-2">The autopilot runs</span>
         <Select
-          aria-label="How many of its sessions work at once"
+          aria-label="How many sessions the autopilot runs at once"
           value={String(crew)}
           options={crews}
           onChange={(v) => setCrew(Number(v))}
@@ -868,14 +874,21 @@ function ModelFields({
   ];
   return (
     <div>
-      <span className="mb-1.5 block text-[12.5px] font-medium text-ink-2">Its own sessions think with</span>
+      <span className="mb-1.5 block text-[12.5px] font-medium text-ink-2">
+        The autopilot's own sessions think with
+      </span>
       <div className="grid gap-2 sm:grid-cols-2">
-        <Select aria-label="Its model" value={model} options={models} onChange={setModel} />
-        <Select aria-label="Its effort level" value={effort} options={efforts} onChange={setEffort} />
+        <Select aria-label="The autopilot's model" value={model} options={models} onChange={setModel} />
+        <Select
+          aria-label="The autopilot's effort level"
+          value={effort}
+          options={efforts}
+          onChange={setEffort}
+        />
       </div>
       <p className="mt-1.5 text-[12.5px] text-ink-4">
-        Planning and steering take judgment: the most capable model at high effort serves it well. The
-        sessions it starts choose their own.
+        Planning and steering take judgment: the most capable model at high effort serves the autopilot well.
+        The sessions it starts choose their own.
       </p>
     </div>
   );
@@ -892,11 +905,11 @@ function Cockpit({ project, a }: { project: G.Project; a: G.Autopilot }) {
       <div className="flex animate-rise flex-col gap-6">
         <Header project={project} a={a} />
         <div className="grid gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_288px]">
-          <Card title="What it does" icon={<ShieldCheck />}>
+          <Card title="What the autopilot does" icon={<ShieldCheck />}>
             <p className="text-[13.5px] leading-relaxed text-ink-3">
-              It works across {project.workspace?.name ?? "the workspace"}, in projects you may not see, so
-              its plan, files, sessions, asks and log are for the workspace's admins, who steer it. Its
-              sessions in your projects show there, with its mark.
+              The autopilot works across {project.workspace?.name ?? "the workspace"}, in projects you may not
+              see, so its plan, files, sessions, asks and log are for the workspace's admins, who steer it.
+              The sessions it starts in your projects show there, with the autopilot's mark.
             </p>
           </Card>
           <Rules a={a} project={project} />
@@ -909,7 +922,7 @@ function Cockpit({ project, a }: { project: G.Project; a: G.Autopilot }) {
       {asks.length > 0 && (
         <section aria-labelledby="asks-heading" className="flex flex-col gap-3">
           <h2 id="asks-heading" className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-            It asks you
+            The autopilot asks you
             <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-blue px-1.5 text-[10.5px] font-semibold text-white tabular-nums">
               {asks.length}
             </span>
@@ -926,7 +939,7 @@ function Cockpit({ project, a }: { project: G.Project; a: G.Autopilot }) {
         </div>
         <aside
           className="flex min-w-0 flex-col gap-4 max-md:order-1"
-          aria-label="Its direction, plan, files and sessions"
+          aria-label="The autopilot's direction, plan, files and sessions"
         >
           <Direction a={a} />
           <Plan a={a} />
@@ -980,7 +993,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
   const moveOff = useMoveOff(a.session?.id ?? "");
   return (
     <section
-      aria-label="Where it stands"
+      aria-label="Where the autopilot stands"
       // Nothing clips the card, so that its ⋯ menu reaches past its foot; its glow and problem strip round
       // their own corners (its radius less its border).
       className={cn("relative rounded-2xl border bg-surface", tone.border)}
@@ -1022,7 +1035,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
           <p className="mt-2 text-[12.5px] text-ink-4">
             {a.owner
               ? `On ${a.owner.id === me?.user.id ? "your" : `${a.owner.name}'s`} Claude subscription`
-              : "Its owner is gone"}
+              : "The autopilot's owner is gone"}
             {" · "}
             {a.check_ins === 1 ? "1 check-in" : `${a.check_ins} check-ins`}
             {a.woken_at ? `, the last ${ago(a.woken_at, now)}` : ""}
@@ -1035,7 +1048,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
                   params={{ id: a.session.id }}
                   className="text-ink-3 underline-offset-2 hover:text-ink hover:underline"
                 >
-                  Its session #{a.session.number}
+                  Autopilot session #{a.session.number}
                 </Link>
               </>
             )}
@@ -1060,7 +1073,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
                       setSettings(true);
                     }}
                   >
-                    Change how it works…
+                    Change how the autopilot works…
                   </MenuItem>
                   {!mine && me && (
                     <MenuItem
@@ -1070,12 +1083,12 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
                         setTaking(true);
                       }}
                     >
-                      Run it on your subscription…
+                      Run autopilot on your subscription…
                     </MenuItem>
                   )}
                   {a.session && (
                     <MenuItem icon={<SquareTerminal />} link={{ href: `/s/${a.session.id}` }} onClick={close}>
-                      Watch its session
+                      Watch the autopilot's session
                     </MenuItem>
                   )}
                   {a.state === "on" && a.session && (
@@ -1097,7 +1110,7 @@ function Header({ project, a }: { project: G.Project; a: G.Autopilot }) {
                         moveOff.mutate();
                       }}
                     >
-                      Move its session to another runner
+                      Move the autopilot's session to another runner
                     </MenuItem>
                   )}
                   <MenuSeparator />
@@ -1141,9 +1154,9 @@ export function useMoves(a: G.Autopilot) {
     mutationFn: () => api.wakeAutopilot(a.project_id),
     onSuccess: (x) => {
       patched(x);
-      toast("It wakes now");
+      toast("The autopilot wakes now");
     },
-    onError: (e) => failed(e, "It didn't wake"),
+    onError: (e) => failed(e, "The autopilot didn't wake"),
   });
   // Its session at work finishes its turn first.
   const fresh = useMutation({
@@ -1164,19 +1177,21 @@ export function useMoves(a: G.Autopilot) {
     mutationFn: () => api.pauseAutopilot(a.project_id),
     onSuccess: (x) => {
       patched(x);
-      toast("Paused: it wakes no more until you resume it");
+      toast("Paused: the autopilot wakes no more until you resume it");
     },
-    onError: (e) => failed(e, "It isn't paused"),
+    onError: (e) => failed(e, "The autopilot isn't paused"),
   });
   const resume = useMutation({
     mutationFn: () => api.resumeAutopilot(a.project_id),
     onSuccess: (x) => {
       patched(x);
       toast(
-        !mine && takenBy(x, me) ? "Resumed, on your subscription: it wakes now" : "Resumed: it wakes now",
+        !mine && takenBy(x, me)
+          ? "Resumed, on your subscription: the autopilot wakes now"
+          : "Resumed: the autopilot wakes now",
       );
     },
-    onError: (e) => failed(e, "It isn't resumed"),
+    onError: (e) => failed(e, "The autopilot isn't resumed"),
   });
   return { wake, fresh, pause, resume, mine };
 }
@@ -1192,7 +1207,7 @@ export function MoveButtons({ a }: { a: G.Autopilot }) {
         icon={<Zap className="size-3.5" />}
         loading={wake.isPending}
         onClick={() => wake.mutate()}
-        title="Wake it now, with what's new"
+        title="Wake the autopilot now, with what's new"
       >
         Wake now
       </Button>
@@ -1201,7 +1216,7 @@ export function MoveButtons({ a }: { a: G.Autopilot }) {
         icon={<Pause className="size-3.5" />}
         loading={pause.isPending}
         onClick={() => pause.mutate()}
-        title="It wakes no more until resumed; its session stops"
+        title="The autopilot wakes no more until resumed, and its session stops"
       >
         Pause
       </Button>
@@ -1215,10 +1230,10 @@ export function MoveButtons({ a }: { a: G.Autopilot }) {
       onClick={() => resume.mutate()}
       title={
         mine
-          ? "It wakes at once"
+          ? "The autopilot wakes at once"
           : a.keep_owner && a.owner
-            ? `It wakes at once, on ${a.owner.name}'s Claude subscription, which they keep it on`
-            : "It wakes at once, on your Claude subscription from now on"
+            ? `The autopilot wakes at once, on ${a.owner.name}'s Claude subscription`
+            : "The autopilot wakes at once, on your Claude subscription from now on"
       }
     >
       Resume
@@ -1261,14 +1276,14 @@ function OffDialog({
       toast(`${project.name} is off autopilot`);
       onClose();
     },
-    onError: (e) => failed(e, "It's still on"),
+    onError: (e) => failed(e, "The autopilot is still on"),
   });
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={`Take ${project.name} off autopilot?`}
-      description="Its own session stops, and it wakes no more. It keeps its direction, notes and log, for when you put it on again."
+      description="The autopilot's session stops and it wakes no more. Its direction, notes and log stay, for when you put the project on autopilot again."
     >
       {working.length > 0 && (
         <label className="mt-1 flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-3">
@@ -1279,8 +1294,8 @@ function OffDialog({
             className="mt-1"
           />
           <span className="min-w-0 text-[13px] leading-snug text-ink-2">
-            Also stop the {working.length === 1 ? "session" : `${working.length} sessions`} it started that{" "}
-            {working.length === 1 ? "still works" : "still work"}
+            Also stop the {working.length === 1 ? "session" : `${working.length} sessions`} the autopilot
+            started that {working.length === 1 ? "still works" : "still work"}
             <span className="mt-0.5 block text-[12.5px] text-ink-4">
               Otherwise they carry on, and you follow them like any other.
             </span>
@@ -1289,10 +1304,10 @@ function OffDialog({
       )}
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
-          Keep it on
+          Keep autopilot on
         </Button>
         <Button variant="danger" loading={off.isPending} onClick={() => off.mutate()}>
-          Take it off
+          Take off autopilot
         </Button>
       </div>
     </Dialog>
@@ -1315,10 +1330,10 @@ function TakeOverDialog({
     mutationFn: () => api.putAutopilot(a.project_id, { take_over: true }),
     onSuccess: (x) => {
       patched(x);
-      toast("It runs on your subscription now");
+      toast("The autopilot runs on your subscription now");
       onClose();
     },
-    onError: (e) => failed(e, "It isn't yours"),
+    onError: (e) => failed(e, "The autopilot isn't on your subscription"),
   });
   const where =
     a.scope === "workspace" ? ` in every project of ${project.workspace?.name ?? "the workspace"}` : "";
@@ -1326,15 +1341,15 @@ function TakeOverDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Run it on your subscription?"
-      description={`From now on it runs on your Claude subscription and acts as you${where}: its own sessions and those it starts.${a.owner ? ` ${a.owner.name} no longer runs it${a.keep_owner ? ", and whether it stays on yours when others change it is then yours to choose" : ""}.` : ""}`}
+      title="Run the autopilot on your subscription?"
+      description={`From now on the autopilot runs on your Claude subscription and acts as you${where}: its own sessions and those it starts.${a.owner ? ` It no longer runs on ${a.owner.name}'s Claude subscription${a.keep_owner ? ", and you choose whether it stays on yours when others change its settings" : ""}.` : ""}`}
     >
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" loading={take.isPending} onClick={() => take.mutate()}>
-          Run it on mine
+          Run on my subscription
         </Button>
       </div>
     </Dialog>
@@ -1420,13 +1435,15 @@ function SettingsDialog({
     onSuccess: (x) => {
       patched(x);
       // Whose it is now, as the control plane decided: its owner may keep it, while they can run it.
-      toast(!mine && takenBy(x, me) ? "Changed: it runs on your subscription from now on" : "Changed");
+      toast(
+        !mine && takenBy(x, me) ? "Changed: the autopilot runs on your subscription from now on" : "Changed",
+      );
       onClose();
     },
     onError: (e) => failed(e, "Not changed"),
   });
   return (
-    <Dialog open={open} onClose={onClose} title="How it works" wide>
+    <Dialog open={open} onClose={onClose} title="How the autopilot works" wide>
       <div className="flex flex-col gap-6">
         <PowersField scope={a.scope} powers={powers} onChange={setPowers} />
         <div className="grid gap-5 sm:grid-cols-2">
@@ -1450,8 +1467,8 @@ function SettingsDialog({
         {!mine && costs && a.owner && (
           <Banner tone="info">
             {a.keep_owner
-              ? `It runs on ${a.owner.name}'s Claude subscription, which they keep it on when others change it: your changes run on theirs.`
-              : `It runs on ${a.owner.name}'s Claude subscription. Changing how much it works runs it on yours from now on.`}
+              ? `The autopilot stays on ${a.owner.name}'s Claude subscription when others change it, so your changes run on their subscription.`
+              : `The autopilot runs on ${a.owner.name}'s Claude subscription. Changing how much it works moves it to yours from now on.`}
           </Banner>
         )}
       </div>
@@ -1488,7 +1505,7 @@ function HandoffField({
   context?: number | null;
 }) {
   const options: SelectOption<HandoffChoice>[] = [
-    { value: "", label: "After 12 hours", description: "Whatever its context holds" },
+    { value: "", label: "After 12 hours", description: "Whatever the session's context holds" },
     ...HANDOFF_CHOICES.map((t) => ({
       value: `${t}` as HandoffChoice,
       label: `At ${tokensText(t)} tokens of context`,
@@ -1521,9 +1538,9 @@ function HandoffField({
         )}
       </div>
       <p className="mt-1.5 text-[12.5px] text-ink-4">
-        Each wake reads its whole conversation again, uncached after an hour&rsquo;s rest. A fresh session
-        starts from its plan and log, and costs far less at each wake.
-        {context != null && ` Its session holds ${num(context)} tokens now.`}
+        Each wake reads the autopilot&rsquo;s whole conversation again, uncached after an hour&rsquo;s rest. A
+        fresh session starts from the plan and log, and costs far less at each wake.
+        {context != null && ` The current session holds ${num(context)} tokens now.`}
       </p>
     </div>
   );
@@ -1534,7 +1551,7 @@ function KeepField({ a, keep, setKeep }: { a: G.Autopilot; keep: boolean; setKee
   const who = a.scope === "workspace" ? "the workspace's admins" : "the project's maintainers and owners";
   return (
     <fieldset>
-      <legend className="mb-2 text-[12.5px] font-medium text-ink-2">When others change it</legend>
+      <legend className="mb-2 text-[12.5px] font-medium text-ink-2">When others change the autopilot</legend>
       <label
         htmlFor="autopilot-keep"
         className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-3.5 py-2.5 hover:bg-hover/30"
@@ -1548,17 +1565,18 @@ function KeepField({ a, keep, setKeep }: { a: G.Autopilot; keep: boolean; setKee
           aria-describedby="autopilot-keep-line"
         />
         <span className="min-w-0">
-          <span className="block text-[13.5px] text-ink">Keep it on my subscription</span>
+          <span className="block text-[13.5px] text-ink">Keep the autopilot on my subscription</span>
           <span id="autopilot-keep-line" className="mt-0.5 block text-[12.5px] leading-snug text-ink-3">
-            Those who steer it, {who}, then change how much it works and resume it on your Claude plan, rather
-            than taking it over, and it goes on acting as you. Only for a project whose people you all trust.
+            Those who steer the autopilot, {who}, then change how much it works and resume it on your Claude
+            plan, rather than taking it over, and it goes on acting as you. Only for a project whose people
+            you all trust.
           </span>
         </span>
       </label>
       {keep && !a.keep_owner && (
         <Banner tone="warn" className="mt-2">
-          Any of them can then run it as hard as they choose on your plan: up to {CREW_MAX} sessions at once,
-          checking in every 15 minutes.
+          Any of them can then run the autopilot as hard as they choose on your plan: up to {CREW_MAX}{" "}
+          sessions at once, checking in every 15 minutes.
         </Banner>
       )}
     </fieldset>
@@ -1576,7 +1594,7 @@ function AskCard({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
   const secret = ask.kind === "secret" && ask.secret;
   return (
     <article
-      aria-label={secret ? `It needs the secret ${ask.secret?.name}` : "It asks you"}
+      aria-label={secret ? `The autopilot needs the secret ${ask.secret?.name}` : "The autopilot asks you"}
       className="animate-rise rounded-2xl border border-blue/30 bg-surface bg-[linear-gradient(to_bottom,var(--c-blue-soft),transparent_70%)] p-4"
     >
       <div className="flex items-start gap-3">
@@ -1585,7 +1603,7 @@ function AskCard({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-baseline gap-x-2 text-[12px] font-medium text-blue">
-            {secret ? "It needs a secret" : "It asks you"}
+            {secret ? "The autopilot needs a secret" : "The autopilot asks you"}
             <span className="font-normal text-ink-4" title={stamp(ask.created_at)}>
               {agoShort(ask.created_at)}
             </span>
@@ -1614,8 +1632,8 @@ function AskCard({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
           ) : (
             <p className="mt-2.5 text-[12px] text-ink-4">
               {a.scope === "workspace"
-                ? "The workspace's admins answer it."
-                : "The project's maintainers and owners answer it."}
+                ? "The workspace's admins answer this."
+                : "The project's maintainers and owners answer this."}
             </p>
           )}
         </div>
@@ -1850,7 +1868,7 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
                 about
                   ? `Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
                   : to
-                    ? "It hears of any files you attach with it."
+                    ? "The autopilot hears of any files you attach with your answer."
                     : undefined
               }
             />
@@ -1858,10 +1876,10 @@ function QuestionAnswer({ a, ask }: { a: G.Autopilot; ask: G.AutopilotAsk }) {
         ) : (
           <span>
             {about
-              ? `It goes on with what it can meanwhile. Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
+              ? `The autopilot goes on with what it can meanwhile. Files you attach go to ${aboutRef(about)} with your answer, in a message from you.`
               : to
-                ? "It goes on with what it can meanwhile, and hears your answer at once, with any files you attach."
-                : "It goes on with what it can meanwhile, and hears your answer at once."}
+                ? "The autopilot goes on with what it can meanwhile, and hears your answer at once, with any files you attach."
+                : "The autopilot goes on with what it can meanwhile, and hears your answer at once."}
           </span>
         )}
         <button
@@ -1938,7 +1956,7 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
       setChoosing(undefined);
       patched(x);
       void queryClient.invalidateQueries({ queryKey: keys.secrets(secret.project_id) });
-      sayHeard(x, !!wake, `${secret.name} is set`, "it hears it's there, never what it is");
+      sayHeard(x, !!wake, `${secret.name} is set`, "the autopilot hears that it's set, never what it is");
     },
     onError: (e) => {
       if (edited.current) setChoosing(undefined);
@@ -1954,7 +1972,7 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
   if (!a.can.secrets)
     return (
       <p className="mt-2.5 text-[12px] text-ink-4">
-        Those who may set {secret.project_slug}'s secrets give it: its maintainers and owners.
+        Only {secret.project_slug}'s maintainers and owners can set this secret.
       </p>
     );
   return (
@@ -2011,10 +2029,10 @@ function SecretAnswer({ a, ask, secret }: { a: G.Autopilot; ask: G.AutopilotAsk;
         />
       )}
       <p className="mt-2 text-[12px] leading-snug text-ink-4">
-        It goes into {secret.project_slug}'s secrets, encrypted
-        {secret.exists ? `, in place of the ${secret.name} it has` : ""}. The autopilot hears only that it's
-        set; sessions that start from now on have it as ${secret.name}.
-        {asks && " It's paused: saving asks whether to wake it now."}
+        The secret goes into {secret.project_slug}'s secrets, encrypted
+        {secret.exists ? `, in place of the current ${secret.name}` : ""}. The autopilot hears only that the
+        secret is set; sessions that start from now on have it as ${secret.name}.
+        {asks && " The autopilot is paused: saving asks whether to wake it now."}
         <button type="button" onClick={() => setDeclining(true)} className="ml-2 text-ink-3 hover:text-ink">
           Decline…
         </button>
@@ -2055,11 +2073,11 @@ function DeclineDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Decline what it asks?"
+      title="Decline what the autopilot asks?"
       description={
         asks
-          ? "It's paused, so it hears your no, with why if you say, once someone resumes it, or now if you wake it. Then it finds another way or leaves that part."
-          : "It hears at once, with why if you say, and finds another way or leaves that part."
+          ? "The autopilot is paused, so it hears your no, with why if you say, once someone resumes it, or now if you wake it. Then it finds another way or leaves that part."
+          : "The autopilot hears your no at once, with why if you say, and finds another way or leaves that part."
       }
     >
       <Textarea
@@ -2070,16 +2088,16 @@ function DeclineDialog({
         placeholder="Why, for the autopilot (optional)"
         aria-label="Why"
       />
-      {asks && runsOn && <p className="mt-2 text-[12.5px] text-ink-3">If you wake it: {runsOn}</p>}
+      {asks && runsOn && <p className="mt-2 text-[12.5px] text-ink-3">If you wake the autopilot: {runsOn}</p>}
       {asks ? (
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button
             disabled={decline.isPending}
             loading={decline.isPending && !decline.variables}
             onClick={() => decline.mutate(false)}
-            title="It stays paused, and hears your no once someone resumes it"
+            title="The autopilot stays paused, and hears your no once someone resumes it"
           >
-            Decline without waking it
+            Decline without waking the autopilot
           </Button>
           <Button
             variant="primary"
@@ -2087,9 +2105,9 @@ function DeclineDialog({
             loading={decline.isPending && !!decline.variables}
             icon={<Play className="size-3.5" />}
             onClick={() => decline.mutate(true)}
-            title="It resumes and hears your no at once"
+            title="The autopilot resumes and hears your no at once"
           >
-            Wake it and decline
+            Wake the autopilot and decline
           </Button>
         </div>
       ) : (
@@ -2116,7 +2134,11 @@ function Steer({ a }: { a: G.Autopilot }) {
     onSuccess: (x) => {
       setText("");
       patched(x);
-      toast(x.state === "on" ? "It hears your note now" : "Noted: it hears it once resumed");
+      toast(
+        x.state === "on"
+          ? "The autopilot hears your note now"
+          : "Noted: the autopilot hears your note once resumed",
+      );
     },
     onError: (e) => failed(e, "Not added"),
   });
@@ -2132,7 +2154,7 @@ function Steer({ a }: { a: G.Autopilot }) {
       >
         <h2 id="steer-heading" className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink-2">
           <NotebookPen className="size-3.5 text-ink-4" aria-hidden="true" />
-          Steer it
+          Steer the autopilot
         </h2>
         <Textarea
           bare
@@ -2141,7 +2163,7 @@ function Steer({ a }: { a: G.Autopilot }) {
           minRows={2}
           maxRows={10}
           aria-label="A note for the autopilot"
-          placeholder="A priority, a constraint, context it should know: “Focus on the pipeline board this week”"
+          placeholder="A priority, a constraint, context the autopilot should know: “Focus on the pipeline board this week”"
           className="text-[14px] leading-relaxed"
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) {
@@ -2153,8 +2175,8 @@ function Steer({ a }: { a: G.Autopilot }) {
         <div className="mt-2 flex items-center justify-between gap-3">
           <p className="text-[12px] text-ink-4">
             {a.state === "on"
-              ? "It hears it at once, and keeps it until you remove it. A newer note wins."
-              : "Paused, it hears it once resumed."}
+              ? "The autopilot hears your note at once, and keeps it until you remove it. A newer note wins."
+              : "The autopilot is paused: it hears your note once resumed."}
           </p>
           <Button type="submit" size="sm" variant="primary" disabled={!text.trim()} loading={add.isPending}>
             Add note
@@ -2177,7 +2199,7 @@ function NoteRow({ a, note }: { a: G.Autopilot; note: G.AutopilotNote }) {
     mutationFn: () => api.removeAutopilotNote(a.project_id, note.id),
     onSuccess: (x) => {
       patched(x);
-      toast("Removed: it no longer goes by it");
+      toast("Removed: the autopilot no longer goes by the note");
     },
     onError: (e) => failed(e, "Not removed"),
   });
@@ -2193,7 +2215,10 @@ function NoteRow({ a, note }: { a: G.Autopilot; note: G.AutopilotNote }) {
           <span className="font-medium text-ink-2">{note.author?.name ?? "Someone"}</span>
           <span title={stamp(note.created_at)}>{agoShort(note.created_at)}</span>
           {note.seen_at ? (
-            <span className="inline-flex items-center gap-1" title={`It got it ${stamp(note.seen_at)}`}>
+            <span
+              className="inline-flex items-center gap-1"
+              title={`Seen by the autopilot ${stamp(note.seen_at)}`}
+            >
               <Check className="size-3" aria-hidden="true" />
               Seen
             </span>
@@ -2298,7 +2323,11 @@ function Direction({ a }: { a: G.Autopilot }) {
     onSuccess: (x) => {
       patched(x);
       setEditing(false);
-      toast(x.state === "on" ? "It heads the new way now" : "Changed: it goes by it once resumed");
+      toast(
+        x.state === "on"
+          ? "The autopilot heads the new way now"
+          : "Changed: the autopilot follows the new direction once resumed",
+      );
     },
     onError: (e) => failed(e, "Not changed"),
   });
@@ -2310,7 +2339,7 @@ function Direction({ a }: { a: G.Autopilot }) {
         a.can.steer &&
         !editing && (
           <IconButton
-            label="Change its direction"
+            label="Change the direction"
             className="size-7"
             onClick={() => {
               setText(a.direction);
@@ -2343,7 +2372,7 @@ function Direction({ a }: { a: G.Autopilot }) {
             minRows={6}
             maxRows={18}
             autoFocus
-            aria-label="Its direction"
+            aria-label="The autopilot's direction"
             className="text-[13px]"
           />
           <div className="mt-2 flex justify-end gap-1.5">
@@ -2372,7 +2401,7 @@ function Plan({ a }: { a: G.Autopilot }) {
   const done = useMemo(() => planDone(a.plan), [a.plan]);
   return (
     <Card
-      title="Its plan"
+      title="Plan"
       icon={<ListChecks />}
       action={
         done && <span className="text-[12px] text-ink-4 tabular-nums">{`${done.checked} of ${done.of}`}</span>
@@ -2391,7 +2420,8 @@ function Plan({ a }: { a: G.Autopilot }) {
         <Clamped text={a.plan} lines={12} />
       ) : (
         <p className="text-[13px] leading-relaxed text-ink-4">
-          It writes one as it starts: what it will do, in order. It keeps it current as the work goes.
+          The autopilot writes one as it starts: what it will do, in order. It keeps the plan current as the
+          work goes.
         </p>
       )}
     </Card>
@@ -2417,10 +2447,10 @@ function Files({ a }: { a: G.Autopilot }) {
   if (!q.data || files.length === 0) return null;
   return (
     <Card
-      title="Its files"
+      title="Files"
       icon={<FolderOpen />}
       action={<span className="text-[12px] text-ink-4 tabular-nums">{bytes(q.data.bytes)}</span>}
-      footer="Kept for its next sessions, which start in a new sandbox"
+      footer="Kept for the autopilot's next sessions, which start in a new sandbox"
     >
       <ul className="-mx-2 flex flex-col">
         {files.map((f) => (
@@ -2481,14 +2511,14 @@ function FileDialog({
         file && (
           <>
             {bytes(file.size)}, written{" "}
-            <span title={stamp(file.updated_at)}>{agoShortWords(file.updated_at)}</span>. Its next session
-            gets it back in a new sandbox.
+            <span title={stamp(file.updated_at)}>{agoShortWords(file.updated_at)}</span>. The
+            autopilot&rsquo;s next session gets the file back in a new sandbox.
           </>
         )
       }
     >
       {q.isError ? (
-        <Banner tone="error">It didn't load: {q.error.message}</Banner>
+        <Banner tone="error">The file didn't load: {q.error.message}</Banner>
       ) : !q.data ? (
         <div className="flex justify-center py-10">
           <Spinner />
@@ -2520,7 +2550,7 @@ function Crew({ a }: { a: G.Autopilot }) {
   const count = crewCount(a);
   return (
     <Card
-      title="Its sessions"
+      title="Sessions"
       icon={<GitFork />}
       action={count && <span className="text-[12px] text-ink-4 tabular-nums">{count}</span>}
     >
@@ -2549,7 +2579,7 @@ export function CrewList({ a, className }: { a: G.Autopilot; className?: string 
     <>
       {a.crew.length === 0 ? (
         <p className={cn("text-[13px] leading-relaxed text-ink-4", className)}>
-          The sessions it starts show here, live: up to {a.crew_max} at once.
+          The sessions the autopilot starts show here, live: up to {a.crew_max} at once.
         </p>
       ) : (
         <ul className="-mx-2 flex flex-col">
@@ -2612,7 +2642,7 @@ export function CrewRow({ c, home }: { c: G.AutopilotCrew; home?: string }) {
 
 function Rules({ a, project }: { a: G.Autopilot; project: G.Project }) {
   return (
-    <Card title="How it works" icon={<Settings2 />}>
+    <Card title="How the autopilot works" icon={<Settings2 />}>
       <ul className="flex flex-col gap-1.5 text-[12.5px] leading-snug text-ink-3">
         <li className="flex gap-2">
           <Clock className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />
@@ -2640,7 +2670,7 @@ function Rules({ a, project }: { a: G.Autopilot; project: G.Project }) {
         {a.scope === "workspace" && (
           <li className="flex gap-2">
             <FolderPlus className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />
-            Works in every project of {project.workspace?.name ?? "its workspace"}
+            Works in every project of {project.workspace?.name ?? "the workspace"}
           </li>
         )}
         {a.keep_owner && <KeptLine a={a} />}
@@ -2656,7 +2686,7 @@ function Rules({ a, project }: { a: G.Autopilot; project: G.Project }) {
           <span>
             A fresh session takes over {handoffWords(a.handoff_at)}
             {a.session?.context_tokens != null && (
-              <span className="text-ink-4"> · its session holds {num(a.session.context_tokens)}</span>
+              <span className="text-ink-4"> · the current session holds {num(a.session.context_tokens)}</span>
             )}
           </span>
         </li>
@@ -2668,11 +2698,11 @@ function Rules({ a, project }: { a: G.Autopilot; project: G.Project }) {
 /** That its owner keeps it on their subscription when others change it. */
 function KeptLine({ a }: { a: G.Autopilot }) {
   const me = useMe().data;
-  const whose = !a.owner ? "its owner's" : me && a.owner.id === me.user.id ? "your" : `${a.owner.name}'s`;
+  const whose = !a.owner ? "the owner's" : me && a.owner.id === me.user.id ? "your" : `${a.owner.name}'s`;
   return (
     <li className="flex gap-2">
       <UsersRound className="mt-[2px] size-3.5 shrink-0 text-ink-4" aria-hidden="true" />
-      Stays on {whose} subscription when others change or resume it
+      Stays on {whose} subscription when others change or resume the autopilot
     </li>
   );
 }
@@ -2716,7 +2746,9 @@ function Log({ a }: { a: G.Autopilot }) {
     <section aria-labelledby="log-heading">
       <h2 id="log-heading" className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-ink">
         Log
-        <span className="text-[12px] font-normal text-ink-4">What it did, and what happened to it</span>
+        <span className="text-[12px] font-normal text-ink-4">
+          What the autopilot did, and what happened to it
+        </span>
       </h2>
       {q.isPending ? (
         <div className="flex flex-col gap-2">
@@ -2725,8 +2757,8 @@ function Log({ a }: { a: G.Autopilot }) {
         </div>
       ) : entries.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-[13px] text-ink-4">
-          What it does shows here as it does it: the sessions it starts, what it sets up, and what it writes
-          down.
+          What the autopilot does shows here as it happens: the sessions it starts, what it sets up, and what
+          it writes down.
         </p>
       ) : (
         <div className="flex flex-col gap-5">

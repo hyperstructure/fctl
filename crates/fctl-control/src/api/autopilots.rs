@@ -41,7 +41,7 @@ const ASKS_KEPT_MS: i64 = 7 * 86_400_000;
 /// someone took it over, or its owner changed whether they keep it,
 /// meanwhile.
 const MOVED_ON: &str =
-    "Whose subscription it runs on changed meanwhile: look again, then try again.";
+    "Whose subscription the autopilot runs on changed meanwhile: look again, then try again.";
 
 /// The project and its autopilot, if it has one, with what the caller may
 /// do.
@@ -724,7 +724,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
     let me = ctx.user()?.clone();
     if !fctl_domain::perm::can_manage_project(l.p.role) {
         return Err(forbidden(
-            "Only the project's maintainers and owners put it on autopilot, or change its autopilot.",
+            "Only the project's maintainers and owners put the project on autopilot, or change the autopilot.",
         ));
     }
     let model = body
@@ -946,7 +946,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
         Some(row) => {
             if !can(ctx, &l.p, Some(&row)).await?.steer {
                 return Err(forbidden(
-                    "Only the workspace's admins change its autopilot, which works in all its projects.",
+                    "Only the workspace's admins change the workspace's autopilot, which works in all its projects.",
                 ));
             }
             if body.scope.is_some_and(|sc| sc != row.scope()) {
@@ -987,7 +987,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                 body.keep_owner.unwrap_or(row.keep_owner)
             } else if body.keep_owner.is_some_and(|k| k != row.keep_owner) {
                 return Err(forbidden(
-                    "Only its owner chooses whether it stays on their subscription when others change it: take it over to choose for yours.",
+                    "Only the autopilot's owner chooses whether the autopilot stays on their subscription when others change it: take the autopilot over to choose for yours.",
                 ));
             } else {
                 row.keep_owner
@@ -1085,7 +1085,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                     &row.project_id,
                     Entry::new(
                         AutopilotEntryKind::Direction,
-                        format!("{} changed its direction", ap::WHO),
+                        format!("{} changed the autopilot's direction", ap::WHO),
                     )
                     .by(&me.id),
                     ctx.now,
@@ -1103,15 +1103,15 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
             let changed: Vec<&str> = [
                 (
                     powers.as_ref().is_some_and(|p| *p != row.powers()),
-                    "its powers",
+                    "permissions",
                 ),
                 (
                     check_in.is_some_and(|c| c != row.check_in()),
-                    "its check-in",
+                    "the check-in",
                 ),
                 (
                     crew.is_some_and(|c| c != row.crew_max()),
-                    "how many sessions it runs at once",
+                    "how many sessions run at once",
                 ),
                 (
                     model
@@ -1120,7 +1120,7 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                         || effort
                             .as_ref()
                             .is_some_and(|e| e.as_deref() != row.effort.as_deref()),
-                    "its model",
+                    "the model",
                 ),
                 (
                     handoff.is_some_and(|h| h != row.handoff_at()),
@@ -1132,14 +1132,14 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
             .collect();
             if !changed.is_empty() || take_over {
                 let mut text = if changed.is_empty() {
-                    format!("{} took it over", ap::WHO)
+                    format!("{} took over the autopilot", ap::WHO)
                 } else {
-                    format!("{} changed {}", ap::WHO, join(&changed))
+                    format!("{} changed {} for the autopilot", ap::WHO, join(&changed))
                 };
                 if take_over && !changed.is_empty() {
-                    text.push_str(": it runs on their subscription from now on");
+                    text.push_str(", which runs on their subscription from now on");
                 } else if !mine && !take_over && costs {
-                    text.push_str(": it stays on its owner's subscription, as they keep it");
+                    text.push_str(", which stays on the owner's subscription");
                 }
                 engine::log(
                     &ctx.db,
@@ -1177,12 +1177,12 @@ pub async fn put(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
                         AutopilotEntryKind::State,
                         if keeps {
                             format!(
-                                "{} chose to keep it on their subscription when others change or resume it",
+                                "{} chose to keep the autopilot on their subscription when others change or resume it",
                                 ap::WHO
                             )
                         } else {
                             format!(
-                                "{} no longer keeps it on their subscription: others who change or resume it take it over",
+                                "{} no longer keeps the autopilot on their subscription: others who change or resume it take it over",
                                 ap::WHO
                             )
                         },
@@ -1262,10 +1262,15 @@ pub async fn off(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
         Entry::new(
             AutopilotEntryKind::State,
             match stopped {
-                0 => format!("{} took it off autopilot", ap::WHO),
+                0 => format!(
+                    "{} took the {} off autopilot",
+                    ap::WHO,
+                    row.scope().as_str()
+                ),
                 n => format!(
-                    "{} took it off autopilot, and stopped {n} of its sessions",
-                    ap::WHO
+                    "{} took the {} off autopilot, and stopped {n} of the autopilot's sessions",
+                    ap::WHO,
+                    row.scope().as_str()
                 ),
             },
         )
@@ -1356,8 +1361,8 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
             Entry::new(
                 AutopilotEntryKind::State,
                 match &reason {
-                    Some(why) => format!("It paused itself: {why}"),
-                    None => "It paused itself".to_owned(),
+                    Some(why) => format!("The autopilot paused itself: {why}"),
+                    None => "The autopilot paused itself".to_owned(),
                 },
             ),
             ctx.now,
@@ -1385,8 +1390,8 @@ pub async fn pause(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Resp
         Entry::new(
             AutopilotEntryKind::State,
             match &reason {
-                Some(why) => format!("{} paused it: {why}", ap::WHO),
-                None => format!("{} paused it", ap::WHO),
+                Some(why) => format!("{} paused the autopilot: {why}", ap::WHO),
+                None => format!("{} paused the autopilot", ap::WHO),
             },
         )
         .by(&me.id),
@@ -1426,7 +1431,7 @@ impl NotResumed {
     pub fn message(self) -> &'static str {
         match self {
             Self::NotPaused => {
-                "It isn't paused any more: someone resumed it, or took it off autopilot, meanwhile."
+                "The autopilot isn't paused any more: someone resumed it, or took it off, meanwhile."
             }
             Self::MovedOn => MOVED_ON,
         }
@@ -1560,7 +1565,7 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, with: With) -> AppResult<Result<()
     let (message, answer) = (with == With::Message, with == With::Answer);
     let with = match with {
         With::Nothing => "",
-        With::Message => " with a message to its session",
+        With::Message => " with a message to the session",
         With::Answer => " with their answer",
     };
     engine::log(
@@ -1570,16 +1575,16 @@ pub async fn resumed(ctx: &Ctx, r: &Resuming, with: With) -> AppResult<Result<()
             AutopilotEntryKind::State,
             if take_over {
                 format!(
-                    "{} resumed it{with}, on their subscription from now on",
+                    "{} resumed the autopilot{with}, on their subscription from now on",
                     ap::WHO
                 )
             } else if !mine {
                 format!(
-                    "{} resumed it{with}, on its owner's subscription, as they keep it",
+                    "{} resumed the autopilot{with}, on the owner's subscription",
                     ap::WHO
                 )
             } else {
-                format!("{} resumed it{with}", ap::WHO)
+                format!("{} resumed the autopilot{with}", ap::WHO)
             },
         )
         .by(&me.id),
@@ -1609,7 +1614,7 @@ pub async fn wake(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respo
     let l = load(ctx, id).await?;
     let row = require(l.row.clone())?;
     if row.state() != AutopilotState::On {
-        return Err(conflict("It's paused: resume it to wake it."));
+        return Err(conflict("The autopilot is paused: resume it to wake it."));
     }
     let fresh = body.fresh == Some(true);
     if ctx.autopilot().is_some() {
@@ -1700,9 +1705,9 @@ pub async fn plan(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respo
     let mut entry = Entry::new(
         AutopilotEntryKind::Plan,
         if plan.is_some() {
-            "Updated its plan"
+            "Updated the plan"
         } else {
-            "Cleared its plan"
+            "Cleared the plan"
         },
     );
     entry.from = from.as_deref();
@@ -1778,7 +1783,7 @@ pub async fn put_file(
     if put == engine::Put::New {
         let mut entry = Entry::new(
             AutopilotEntryKind::File,
-            format!("Added `{name}` to its files"),
+            format!("Added `{name}` to the autopilot's files"),
         );
         entry.from = from.as_deref();
         engine::log(&ctx.db, &row.project_id, entry, ctx.now).await;
@@ -1809,7 +1814,7 @@ pub async fn remove_file(ctx: &mut Ctx, id: &str, name: &str) -> AppResult<Respo
     let from = ctx.autopilot().map(|a| a.session_id.clone());
     let mut entry = Entry::new(
         AutopilotEntryKind::File,
-        format!("Removed `{name}` from its files"),
+        format!("Removed `{name}` from the autopilot's files"),
     );
     entry.from = from.as_deref();
     engine::log(&ctx.db, &row.project_id, entry, ctx.now).await;
@@ -1918,7 +1923,7 @@ pub async fn ask(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<Respon
     entry.from = session.as_deref();
     engine::log(&ctx.db, &row.project_id, entry, ctx.now).await;
     let notified = match &secret {
-        Some((name, _)) => format!("It needs the secret {name}: {text}"),
+        Some((name, _)) => format!("The autopilot needs the secret {name}: {text}"),
         None => fctl_domain::notify::question_detail(&text, &options),
     };
     engine::notify_ask(&ctx.env, &ctx.db, &row, &notified, ctx.now).await;
@@ -1950,7 +1955,10 @@ pub async fn withdraw(ctx: &mut Ctx, id: &str, ask: &str) -> AppResult<Response>
         return Err(not_found("Open ask"));
     }
     let from = ctx.autopilot().map(|a| a.session_id.clone());
-    let mut entry = Entry::new(AutopilotEntryKind::Asked, "Took back what it asked");
+    let mut entry = Entry::new(
+        AutopilotEntryKind::Asked,
+        "Took back what the autopilot asked",
+    );
     entry.from = from.as_deref();
     engine::log(&ctx.db, &l.p.row.id, entry, ctx.now).await;
     http::ok(&serde_json::json!({ "ok": true }))
@@ -2001,7 +2009,7 @@ pub async fn add_note(ctx: &mut Ctx, req: &mut Request, id: &str) -> AppResult<R
     .await?;
     if count.is_some_and(|c| c.n >= ap::MAX_NOTES as i64) {
         return Err(conflict(&format!(
-            "It keeps {} notes at most: remove those it no longer needs first.",
+            "The autopilot keeps {} notes at most: remove those it no longer needs first.",
             ap::MAX_NOTES
         )));
     }
@@ -2482,7 +2490,7 @@ pub async fn decline(ctx: &mut Ctx, req: &mut Request, id: &str, ask: &str) -> A
             AutopilotEntryKind::Answered,
             match &reason {
                 Some(why) => format!("{} declined: “{}”", ap::WHO, short(why)),
-                None => format!("{} declined what it asked", ap::WHO),
+                None => format!("{} declined what the autopilot asked", ap::WHO),
             },
         )
         .by(&me.id),

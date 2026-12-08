@@ -50,10 +50,10 @@ export function wakeBlocked(
 ): string | undefined {
   if (!a.can.steer)
     return a.scope === "workspace"
-      ? "Only the workspace's admins resume its autopilot: ask one of them to wake it."
-      : "Only the project's maintainers and owners resume its autopilot: ask one of them to wake it.";
+      ? "Only the workspace's admins resume the autopilot: ask one of them to wake it."
+      : "Only the project's maintainers and owners resume the autopilot: ask one of them to wake it.";
   if (status === "failed")
-    return "This session failed: resume the autopilot from its details, and fctl starts it a fresh session.";
+    return "This session failed: resume the autopilot from this session's details, and fctl starts it a fresh session.";
 }
 
 /**
@@ -65,8 +65,8 @@ export function runsOnWhenWoken(
   me: G.UserId | undefined,
 ): string | undefined {
   if (!me || a.owner?.id === me) return;
-  if (a.keep_owner && a.owner) return `It runs on ${a.owner.name}'s Claude subscription, as they keep it.`;
-  return "From now on it runs on your Claude subscription.";
+  if (a.keep_owner && a.owner) return `The autopilot stays on ${a.owner.name}'s Claude subscription.`;
+  return "From now on the autopilot runs on your Claude subscription.";
 }
 
 /** Who paused it, when and why, in a sentence: "It paused itself 2 minutes ago: Waiting for the keys." */
@@ -96,7 +96,7 @@ export function sayWoke(
   if (r?.woke_autopilot)
     toast(
       there === undefined
-        ? "Woke the autopilot: it takes your message up as the autopilot"
+        ? "Woke the autopilot: it takes your message up"
         : `Woke the autopilot in #${there} with your message`,
     );
   else if (r?.not_woken)
@@ -150,8 +150,8 @@ export function PausedCard({
     ? to.blocked
     : [
         p.itself
-          ? "It resumes and takes your message up as the autopilot, as what it waited for: it plans, starts and steers sessions, and hears what happened while it was paused."
-          : "It resumes and takes your message up as the autopilot: it plans, starts and steers sessions, and hears what happened while it was paused.",
+          ? "The autopilot resumes and takes your message up as what it waited for: it plans, starts and steers sessions, and hears what happened while it was paused."
+          : "The autopilot resumes and takes your message up: it plans, starts and steers sessions, and hears what happened while it was paused.",
         to.runsOn,
       ]
         .filter(Boolean)
@@ -171,7 +171,7 @@ export function PausedCard({
           disabled: !!to.blocked || !!sending,
           busy: sending === "wake",
           onClick: onWake,
-          title: "Wake it and send",
+          title: "Wake the autopilot and send",
           line: wake,
         },
         {
@@ -179,8 +179,8 @@ export function PausedCard({
           disabled: !!sending,
           busy: sending === "here",
           onClick: onHere,
-          title: resume ? "Resume here without waking it" : "Send without waking it",
-          line: "This session's agent takes it up on its own, and the autopilot stays paused.",
+          title: resume ? "Resume here without waking the autopilot" : "Send without waking the autopilot",
+          line: "This session's agent takes your message up on its own, and the autopilot stays paused.",
         },
       ]}
     >
@@ -190,8 +190,8 @@ export function PausedCard({
         </blockquote>
       )}
       <p>
-        While it's paused, this session's agent can't start or steer sessions, or keep the plan and log: it
-        would take your message up on its own, here.
+        While the autopilot is paused, this session's agent can't start or steer sessions, or keep the plan
+        and log: it would take your message up on its own, here.
       </p>
     </WaysCard>
   );

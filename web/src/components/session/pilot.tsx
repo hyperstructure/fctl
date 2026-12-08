@@ -44,7 +44,7 @@ export function PilotDetails({ session }: { session: G.Session }) {
       {a.can.read && (
         <>
           <PlanSection a={a} />
-          <RailSection title="Its sessions" meta={crewCount(a)}>
+          <RailSection title="Autopilot sessions" meta={crewCount(a)}>
             <CrewList a={a} className="text-[12.5px]" />
           </RailSection>
         </>
@@ -68,7 +68,7 @@ function Standing({ a, session }: { a: G.Autopilot; session: G.Session }) {
   const earlier = movedOn(a, session.id);
   const tab = { to: "/p/$slug", params: { slug: a.project_slug }, search: { tab: "autopilot" } } as const;
   return (
-    <section aria-label="Its autopilot" className="px-5 pt-4 pb-2">
+    <section aria-label="Autopilot" className="px-5 pt-4 pb-2">
       <div className={cn("relative rounded-xl border bg-surface", tone.border)}>
         <div
           aria-hidden="true"
@@ -103,8 +103,8 @@ function Standing({ a, session }: { a: G.Autopilot; session: G.Session }) {
             </div>
             <Link
               {...tab}
-              aria-label="Open its Autopilot tab"
-              title="Open its Autopilot tab: its direction, notes and log"
+              aria-label="Open the Autopilot tab"
+              title="Open the Autopilot tab: direction, notes and log"
               className="-mr-1.5 flex size-7 shrink-0 items-center justify-center self-start rounded-md text-ink-4 transition-colors hover:bg-hover hover:text-ink"
             >
               <ArrowUpRight className="size-3.5" />
@@ -113,7 +113,7 @@ function Standing({ a, session }: { a: G.Autopilot; session: G.Session }) {
           <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-3">{p.line}</p>
           {earlier && (
             <p className="mt-1.5 text-[12px] leading-relaxed text-ink-4">
-              This is an earlier session of its own: fctl wakes it in{" "}
+              This is an earlier session: fctl wakes the autopilot in{" "}
               <Link
                 to="/s/$id"
                 params={{ id: earlier.id }}
@@ -125,12 +125,12 @@ function Standing({ a, session }: { a: G.Autopilot; session: G.Session }) {
             </p>
           )}
           {asks.length > 0 && (
-            <ul aria-label="What it asks you" className="mt-3 flex flex-col gap-1.5">
+            <ul aria-label="What the autopilot asks you" className="mt-3 flex flex-col gap-1.5">
               {asks.slice(0, ASKS_SHOWN).map((ask) => (
                 <li key={ask.id}>
                   <Link
                     {...tab}
-                    title="Answer on its Autopilot tab"
+                    title="Answer on the Autopilot tab"
                     className="flex items-start gap-2 rounded-lg border border-blue/25 bg-blue-soft px-2.5 py-1.5 text-[12.5px] leading-snug text-blue transition-colors hover:border-blue/45"
                   >
                     {ask.secret ? (
@@ -147,7 +147,7 @@ function Standing({ a, session }: { a: G.Autopilot; session: G.Session }) {
               {asks.length > ASKS_SHOWN && (
                 <li>
                   <Link {...tab} className="text-[12px] text-blue underline-offset-2 hover:underline">
-                    {asks.length - ASKS_SHOWN} more on its tab
+                    {asks.length - ASKS_SHOWN} more on the Autopilot tab
                   </Link>
                 </li>
               )}
@@ -175,7 +175,7 @@ function PlanSection({ a }: { a: G.Autopilot }) {
   const done = useMemo(() => planDone(a.plan), [a.plan]);
   return (
     <RailSection
-      title="Its plan"
+      title="Autopilot plan"
       meta={a.plan_at && <span title={stamp(a.plan_at)}>Updated {agoShortWords(a.plan_at)}</span>}
     >
       {done && (
@@ -195,7 +195,7 @@ function PlanSection({ a }: { a: G.Autopilot }) {
         <Clamped text={a.plan} lines={10} className="text-[12.5px]" />
       ) : (
         <p className="text-[12.5px] leading-relaxed text-ink-4">
-          It writes one as it starts: what it will do, in order. It keeps it current as the work goes.
+          The autopilot writes one as it starts: what it will do, in order, kept current as the work goes.
         </p>
       )}
     </RailSection>

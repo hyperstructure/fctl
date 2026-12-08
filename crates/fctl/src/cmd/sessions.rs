@@ -1318,7 +1318,7 @@ pub async fn send(
     }
     if r.woke_autopilot {
         println!(
-            "{} Sent to {}#{}, and resumed its autopilot: it takes the message up as the autopilot, with what's new since it paused",
+            "{} Sent to {}#{}, and resumed the project's autopilot, which takes the message up with what's new since it paused",
             style::accent("✓"),
             s.project_slug,
             s.number

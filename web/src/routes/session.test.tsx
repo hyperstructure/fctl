@@ -373,12 +373,12 @@ describe("the session page", () => {
     p.snapshot([], pilot);
     const rail = () => document.querySelector("aside.lg\\:block")?.textContent ?? "";
     expect(rail()).toContain("At work");
-    expect(rail()).toContain("It works in this session now.");
+    expect(rail()).toContain("The autopilot works in this session now.");
     expect(rail()).toContain("Which provider?");
     expect(rail()).toContain("Wake now");
-    expect(rail()).toContain("Its plan");
+    expect(rail()).toContain("Autopilot plan");
     expect(rail()).toContain("1 of 2");
-    expect(rail()).toContain("Its sessions");
+    expect(rail()).toContain("Autopilot sessions");
     expect(rail()).toContain("Add Apple Pay");
     // It changed nothing: no changes, and no retrospectives or memory, which are its sessions'.
     expect(rail()).not.toContain("Changes");
@@ -409,8 +409,8 @@ describe("the session page", () => {
       session: { id: "ses_z", number: 20, status: "running", started_at: 0 },
     });
     p.snapshot([], pilot);
-    expect(rail()).toContain("It works in its session #20 now.");
-    expect(rail()).toContain("This is an earlier session of its own: fctl wakes it in #20 now.");
+    expect(rail()).toContain("The autopilot works in session #20 now.");
+    expect(rail()).toContain("This is an earlier session: fctl wakes the autopilot in #20 now.");
     // A fresh session took over from it already: its meter says nothing of a handoff.
     expect(rail()).not.toContain("a fresh session takes over");
     expect(rail()).toContain("Compacts at 567K");
@@ -423,7 +423,7 @@ describe("the session page", () => {
     await act(() => new Promise((r) => setTimeout(r, 700)));
     expect(nowSays(p.container)).toContain("Handed over");
     expect(nowSays(p.container)).toContain("The autopilot works in #20 now");
-    expect(nowSays(p.container)).not.toContain("fctl wakes it when something needs it");
+    expect(nowSays(p.container)).not.toContain("fctl wakes the autopilot when something needs it");
   });
 
   it("shows or hides the details with d: the rail where it fits, else the sheet", () => {

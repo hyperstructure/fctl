@@ -120,7 +120,7 @@ export function stallText(st: Stall, now = Date.now()): { title: string; detail:
       return {
         title,
         detail:
-          "The autopilot doesn't wait for it: the next time something wakes it, a message you send here included, it carries on in a fresh session on another runner, where one online would run it.",
+          "The autopilot doesn't wait for this runner. The next time something wakes it, a message you send here included, it carries on in a fresh session on another runner, where one online would run it.",
       };
     // Ten minutes after it was last heard from, the session stops, and a message resumes it elsewhere.
     const stops = TAKES_MESSAGES.has(st.status)

@@ -605,9 +605,11 @@ pub fn tells(failures: u32) -> bool {
 pub fn failing(failures: u32, why: &str, waking: bool) -> String {
     let why = why.trim().trim_end_matches('.');
     if waking {
-        format!("fctl couldn't wake it {failures} times in a row, the last because: {why}.")
+        format!(
+            "fctl couldn't wake the autopilot {failures} times in a row, the last because: {why}."
+        )
     } else {
-        format!("Its last {failures} sessions failed, the last because {why}.")
+        format!("The autopilot's last {failures} sessions failed, the last because {why}.")
     }
 }
 
@@ -1200,7 +1202,7 @@ fn held_line(h: &HeldView<'_>, now: Millis) -> String {
 pub const HELD_LINE: &str = "Held a message for";
 
 /// What its log says as a held message goes out.
-pub const HELD_SENT_LINE: &str = "Sent its held message to";
+pub const HELD_SENT_LINE: &str = "Sent a held message to";
 
 /// What its log says of a held message that can't go out: before the
 /// session it was for, which failed, or alone, as it is gone.
@@ -1208,12 +1210,12 @@ pub fn held_dropped_line(gone: bool) -> &'static str {
     if gone {
         "Dropped a held message: the session it was for is gone"
     } else {
-        "Dropped its held message, as the session failed, to"
+        "Dropped a held message, as the session failed, to"
     }
 }
 
 /// What its log says of a held message taken back.
-pub const HELD_TAKEN_BACK_LINE: &str = "Took back its held message to";
+pub const HELD_TAKEN_BACK_LINE: &str = "Took back a held message to";
 
 // ───────────────────────────── whose it is ─────────────────────────────
 
@@ -3715,11 +3717,11 @@ mod tests {
                 "cloning acme/shop failed: Could not resolve host: github.com",
                 false
             ),
-            "Its last 4 sessions failed, the last because cloning acme/shop failed: Could not resolve host: github.com."
+            "The autopilot's last 4 sessions failed, the last because cloning acme/shop failed: Could not resolve host: github.com."
         );
         assert_eq!(
             failing(4, "No runner can run it.", true),
-            "fctl couldn't wake it 4 times in a row, the last because: No runner can run it."
+            "fctl couldn't wake the autopilot 4 times in a row, the last because: No runner can run it."
         );
     }
 
@@ -4632,10 +4634,13 @@ mod tests {
 
     #[test]
     fn names_who_did_it_as_the_log_is_read() {
-        let line = format!("{WHO} resumed it");
-        assert_eq!(said(&line, Some("Ada")), "Ada resumed it");
-        assert_eq!(said(&line, None), "Someone resumed it");
-        assert_eq!(said("It paused itself", Some("Ada")), "It paused itself");
+        let line = format!("{WHO} resumed the autopilot");
+        assert_eq!(said(&line, Some("Ada")), "Ada resumed the autopilot");
+        assert_eq!(said(&line, None), "Someone resumed the autopilot");
+        assert_eq!(
+            said("The autopilot paused itself", Some("Ada")),
+            "The autopilot paused itself"
+        );
     }
 
     #[test]

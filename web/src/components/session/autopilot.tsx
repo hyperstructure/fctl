@@ -73,7 +73,7 @@ export function WakeCard({ item }: { item: UserItem }) {
         {wakeLead(item.text, wake)}
       </p>
       {(crew.length > 0 || (wake?.notes ?? 0) > 0 || (wake?.answers ?? 0) > 0) && (
-        <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="What woke it">
+        <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="What woke the autopilot">
           {(wake?.notes ?? 0) > 0 && (
             <Chip icon={<NotebookPen />}>
               {wake?.notes === 1 ? "A new note" : `${wake?.notes} new notes`}
@@ -113,10 +113,10 @@ export function WakeCard({ item }: { item: UserItem }) {
       >
         <ChevronDown className={cn("size-3.5 transition-transform duration-200", open && "rotate-180")} />
         {open
-          ? "Hide what fctl told it"
+          ? "Hide what fctl told the autopilot"
           : briefing
-            ? "Its briefing, and what fctl told it"
-            : "What fctl told it"}
+            ? "The briefing, and what fctl told the autopilot"
+            : "What fctl told the autopilot"}
       </button>
       {open && (
         <div
