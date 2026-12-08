@@ -5778,7 +5778,12 @@ root (Linux keeps a filesystem user per thread); the session socket and
 the GitHub tokens stay in the user's `~/.fctl`. Claude, git, `gh` and the
 setup script run as the user, with the user's groups, through `fctl-agent
 run-as`, which also puts back the OOM score fctl-agent lowered for itself
-where root may (`CAP_SYS_RESOURCE`, which Docker's containers lack). A
+where root may (`CAP_SYS_RESOURCE`, which Docker's containers lack). Where
+the kernel refuses `setgroups`, they keep the groups the process has when
+those give them nothing the user's don't (none, the user's own, or a user
+namespace's overflow group), so they may lack some of the user's; otherwise
+`run-as` fails, and says what the process may do about its identity (ids,
+groups, capabilities, seccomp, `no_new_privs`, its user namespace's maps). A
 supervisor that finds one from before running as the user in `~/.fctl`
 leaves the session to it, with a link to its socket in place of its own,
 and moves its journal and state once it has stopped: regular files only,

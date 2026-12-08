@@ -7,7 +7,10 @@
 //! everything it started, then becomes the program.
 
 use anyhow::{Context, Result, bail};
-use nix::unistd::{Gid, Uid, execvp, getresuid, setgid, setgroups, setresuid, setsid, setuid};
+use nix::errno::Errno;
+use nix::unistd::{
+    Gid, Uid, execvp, getgroups, getresuid, setgid, setgroups, setresuid, setsid, setuid,
+};
 use std::ffi::CString;
 
 pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> Result<()> {
@@ -31,9 +34,23 @@ pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> R
         .map(|g| g.parse().map(Gid::from_raw))
         .collect::<Result<Vec<_>, _>>()
         .context("reading the groups")?;
-    setgroups(&groups).context("setting the groups")?;
-    setgid(Gid::from_raw(gid)).context("setting the group")?;
-    setuid(Uid::from_raw(uid)).context("setting the user")?;
+    match setgroups(&groups) {
+        Ok(()) => {}
+        // Where the kernel refuses (a container in a user namespace that
+        // denies setgroups, say), the groups the process has already do,
+        // when they give it nothing the user's don't.
+        Err(Errno::EPERM)
+            if getgroups().is_ok_and(|now| {
+                harmless(
+                    &now.iter().map(|g| g.as_raw()).collect::<Vec<_>>(),
+                    gid,
+                    &groups.iter().map(|g| g.as_raw()).collect::<Vec<_>>(),
+                )
+            }) => {}
+        Err(e) => return Err(e).with_context(|| format!("setting the groups ({})", facts())),
+    }
+    setgid(Gid::from_raw(gid)).with_context(|| format!("setting the group ({})", facts()))?;
+    setuid(Uid::from_raw(uid)).with_context(|| format!("setting the user ({})", facts()))?;
     std::env::set_current_dir(cwd)
         .with_context(|| format!("changing to the working directory {cwd}"))?;
     let program_c = CString::new(program.as_str())?;
@@ -53,4 +70,85 @@ pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> R
     } else {
         126
     })
+}
+
+/// The kernel's overflow group, which a user namespace shows for a group
+/// it doesn't map: it gives a process only what any user has.
+const OVERFLOW_GID: u32 = 65534;
+
+/// Whether a process whose supplementary groups are `now` may keep them as
+/// the user whose group is `gid` and whose groups are `groups`: when they
+/// give it no group the user doesn't have.
+fn harmless(now: &[u32], gid: u32, groups: &[u32]) -> bool {
+    now.iter()
+        .all(|g| *g == gid || *g == OVERFLOW_GID || groups.contains(g))
+}
+
+/// What this process may do about its identity, for an error that says why
+/// it couldn't change it: its ids, groups, capabilities, seccomp and
+/// no_new_privs from `/proc/self/status`, and its user namespace's maps.
+fn facts() -> String {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    describe(
+        &read("/proc/self/status"),
+        &read("/proc/self/uid_map"),
+        &read("/proc/self/gid_map"),
+        &read("/proc/self/setgroups"),
+    )
+}
+
+fn describe(status: &str, uid_map: &str, gid_map: &str, setgroups: &str) -> String {
+    const KEYS: [&str; 7] = [
+        "Uid",
+        "Gid",
+        "Groups",
+        "CapEff",
+        "CapBnd",
+        "NoNewPrivs",
+        "Seccomp",
+    ];
+    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut parts: Vec<String> = status
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| KEYS.contains(k))
+        .map(|(k, v)| format!("{k} {}", one_line(v)))
+        .collect();
+    for (name, map) in [
+        ("uid_map", uid_map),
+        ("gid_map", gid_map),
+        ("setgroups", setgroups),
+    ] {
+        if !map.trim().is_empty() {
+            parts.push(format!("{name} {}", one_line(map)));
+        }
+    }
+    parts.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_it_cant_drop_may_stay_when_they_give_nothing_more() {
+        assert!(harmless(&[], 1000, &[1000, 27]));
+        assert!(harmless(&[1000, 27], 1000, &[1000, 27]));
+        assert!(harmless(&[OVERFLOW_GID], 1000, &[1000]));
+        assert!(!harmless(&[0], 1000, &[1000]));
+        assert!(!harmless(&[1000, 6], 1000, &[1000]));
+    }
+
+    #[test]
+    fn errors_say_what_the_process_may_do_about_its_identity() {
+        let status = "Name:\tfctl-agent\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n\
+                      Groups:\t0 \nCapEff:\t000001ffffffffff\nCapBnd:\t000001ffffffffff\n\
+                      NoNewPrivs:\t0\nSeccomp:\t2\nThreads:\t1\n";
+        assert_eq!(
+            describe(status, "         0          0 4294967295\n", "", "deny\n"),
+            "Uid 0 0 0 0; Gid 0 0 0 0; Groups 0; CapEff 000001ffffffffff; \
+             CapBnd 000001ffffffffff; NoNewPrivs 0; Seccomp 2; uid_map 0 0 4294967295; \
+             setgroups deny"
+        );
+    }
 }
