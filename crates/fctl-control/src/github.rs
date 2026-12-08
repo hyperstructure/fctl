@@ -259,7 +259,9 @@ impl<'a> Github<'a> {
     }
 
     /// The installation on an account (organization or user), by its
-    /// login, and the id of the account that has the login now.
+    /// login, and the id of the account that has the login now. Forbidden
+    /// where GitHub says the app isn't installed there; unavailable where
+    /// it failed to say.
     pub async fn installation(&self, owner: &str) -> AppResult<Found> {
         let key = format!("{}:{}", self.cfg.app_id, owner.to_lowercase());
         if let Some(found) = INSTALLATIONS.with(|m| {
@@ -270,6 +272,9 @@ impl<'a> Github<'a> {
         }) {
             return Ok(found);
         }
+        // Another answer than "not found" (a failure, a rate limit) doesn't
+        // say the app isn't installed there.
+        let mut unanswered_by = None;
         for path in [
             format!("/orgs/{owner}/installation"),
             format!("/users/{owner}/installation"),
@@ -284,6 +289,12 @@ impl<'a> Github<'a> {
                 INSTALLATIONS.with(|m| m.borrow_mut().insert(key.clone(), (found, self.now)));
                 return Ok(found);
             }
+            if status != 404 {
+                unanswered_by = Some((status, v));
+            }
+        }
+        if let Some((status, v)) = unanswered_by {
+            return Err(unanswered(status, &v));
         }
         Err(AppError(ApiError::new(
             ErrorCode::Forbidden,
@@ -1217,6 +1228,38 @@ impl<'a> Github<'a> {
         } else {
             Err((status, github_message(status, &v)))
         })
+    }
+
+    /// The check named `name` on commit `sha` of `repo` that one of the
+    /// apps `apps` created with `external_id`: its id and that app, where
+    /// GitHub has one, for a check whose id the control plane didn't keep
+    /// as it created it. Any app's token reads them all. GitHub's status
+    /// and why it refused otherwise.
+    pub async fn find_check<'b>(
+        &self,
+        token: &GithubCredential,
+        repo: &RepoRef,
+        sha: &str,
+        name: &str,
+        external_id: &str,
+        apps: &[&'b str],
+    ) -> AppResult<Result<Option<(u64, &'b str)>, (u16, String)>> {
+        let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let (status, v) = self
+            .with_token(
+                token,
+                Method::Get,
+                &format!(
+                    "/repos/{}/{}/commits/{sha}/check-runs?check_name={name}&filter=all&per_page=100",
+                    repo.owner, repo.name
+                ),
+                None,
+            )
+            .await?;
+        if status != 200 {
+            return Ok(Err((status, github_message(status, &v))));
+        }
+        Ok(Ok(fctl_domain::reviews::found_check(&v, apps, external_id)))
     }
 
     /// Reacts to a pull request (`eyes`: a review picked it up). GitHub

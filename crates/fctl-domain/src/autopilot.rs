@@ -1714,7 +1714,7 @@ fn held_findings_line(powers: &[AutopilotPower]) -> String {
         "one of your sessions"
     };
     format!(
-        "Where a project has review agents, fctl passes their findings on each new commit of a pull request to the session that opened it, but only for as many reviews in a row as the project's people chose (five unless they chose otherwise) while nobody writes to its agent, so that it and the review agent don't go back and forth for good: then it holds the next findings back, and the agent stops there. When it holds them back from {whose}, fctl wakes you as it does (or once that session's turn ends, if it is at work), and wakes and `fctl autopilot brief` mark its pull request \"review findings held back\". Look at what the review found (`fctl show <project>#<n>`, `fctl logs <project>#<n>`) and at what the agent made of the earlier findings: while they are worth fixing and its fixes get somewhere, pass them on with `fctl review pass-on <project>#<n>`, which sends the agent those findings and lets as many reviews in a row through again; when the two go round in circles over the same findings, or one needs a decision only people can make, ask people (`fctl autopilot ask`) rather than pass them on again. A message (`fctl send`) lets the next reviews' findings through too, but not the ones held back."
+        "Where a project has review agents, fctl passes their findings on each new commit of a pull request to the session that opened it, but only for as many reviews in a row as the project's people chose (five unless they chose otherwise) while nobody writes to its agent, so that it and the review agent don't go back and forth for good: then it holds the next findings back, and the agent stops there. When it holds them back from {whose}, fctl wakes you as it does (or once that session's turn ends, if it is at work), and wakes and `fctl autopilot brief` mark its pull request \"review findings held back\". Look at what the review found (`fctl show <project>#<n>`, `fctl logs <project>#<n>`) and at what the agent made of the earlier findings: while they are worth fixing and its fixes get somewhere, pass them on with `fctl review pass-on <project>#<n>`, which sends the agent those findings and lets as many reviews in a row through again; when the two go round in circles over the same findings, or one needs a decision only people can make, ask people (`fctl autopilot ask`) rather than pass them on again. A message (`fctl send`) lets the next reviews' findings through too, but not the ones held back. Wakes and `fctl autopilot brief` say how fctl's review of each pull request stands as fctl kept it (\"fctl's review agent found no issues\"), which its `fctl review` check on GitHub may not say yet: a session that still waits for that check once the review ended waits for nothing, so tell it (`fctl send`) how the review ended, so that it goes on."
     )
 }
 
@@ -2234,7 +2234,10 @@ pub struct OtherView<'a> {
 
 /// A pull request still open (or a draft, or in a merge queue), with how
 /// its checks stand, for what fctl tells an autopilot: "#67 (open, checks
-/// pass)", and "review findings held back" where fctl holds its review's
+/// pass)"; how fctl's review of its newest commit stands, as fctl kept it
+/// rather than as its check on GitHub says, which may lag ("fctl's review
+/// agent found no issues", `crate::reviews::said`); and "review findings
+/// held back" where fctl holds its review's
 /// findings back from the session's agent (`ReviewCheck::held_after`),
 /// which `fctl review pass-on` passes on. `None` once it is merged or
 /// closed. One nobody looked up yet counts as open, as the pull requests
@@ -2256,13 +2259,12 @@ pub fn open_pull(pr: &PullRequestRef) -> Option<String> {
             (0, 0, p) if p > 0 => Some("checks pass".to_owned()),
             _ => None,
         });
-    let held = pr
-        .checks
-        .as_ref()
-        .and_then(|c| c.review.as_ref())
+    let review = pr.checks.as_ref().and_then(|c| c.review.as_ref());
+    let said = review.map(crate::reviews::said);
+    let held = review
         .is_some_and(|r| r.held_after.is_some())
         .then_some("review findings held back");
-    let about: Vec<&str> = [Some(state), checks.as_deref(), held]
+    let about: Vec<&str> = [Some(state), checks.as_deref(), said.as_deref(), held]
         .into_iter()
         .flatten()
         .collect();
@@ -5829,12 +5831,41 @@ mod tests {
         }
         assert_eq!(
             open_pull(&held).as_deref(),
-            Some("#67 (open, checks pass, review findings held back)")
+            Some(
+                "#67 (open, checks pass, fctl's review agent found 2 issues, review findings held back)"
+            )
         );
         if let Some(c) = held.checks.as_mut() {
             c.review = Some(review(None));
         }
-        assert_eq!(open_pull(&held).as_deref(), Some("#67 (open, checks pass)"));
+        assert_eq!(
+            open_pull(&held).as_deref(),
+            Some("#67 (open, checks pass, fctl's review agent found 2 issues)")
+        );
+        // How fctl kept its review, whatever its check on GitHub says.
+        if let Some(c) = held.checks.as_mut() {
+            c.review = Some(fctl_proto::session::ReviewCheck {
+                state: fctl_proto::api::ReviewState::Passed,
+                findings: 0,
+                ..review(None)
+            });
+        }
+        assert_eq!(
+            open_pull(&held).as_deref(),
+            Some("#67 (open, checks pass, fctl's review agent found no issues)")
+        );
+        if let Some(c) = held.checks.as_mut() {
+            c.review = Some(fctl_proto::session::ReviewCheck {
+                state: fctl_proto::api::ReviewState::Running,
+                waiting: true,
+                findings: 0,
+                ..review(None)
+            });
+        }
+        assert_eq!(
+            open_pull(&held).as_deref(),
+            Some("#67 (open, checks pass, fctl's review agent waits for a runner)")
+        );
         // Its own sessions' pull requests, open or not.
         assert_eq!(
             pull_line(&pr(Some("open"), Some((4, 1, 1)))),

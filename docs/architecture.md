@@ -2537,6 +2537,14 @@ posts what it found on GitHub
    went from queued to in progress, so the control plane then looks the
    pull request up itself, and the sessions that list it see that the
    review runs ([Pull request state and checks](#pull-request-state-and-checks)).
+   The check is created after the answer to GitHub's delivery
+   (`announce`), and its id kept as soon as GitHub gives it, before the
+   reaction; a review that ended meanwhile then gets its check ended
+   there. Where the Worker went away before it kept the id (a check left
+   queued for good while its review posted), the control plane finds the
+   check among the commit's by its `external_id` and app
+   (`with_check`, `Github::find_check`) as the review summarizes, posts or
+   ends, and keeps it with the app that created it.
 5. **A summary in the description** (`fctl review summarize`, an agent
    call), where the project's owners turned it on
    ([ADR 0067](adr/0067-review-agents-sum-pull-requests-up-in-their-descriptions.md)).
@@ -2591,7 +2599,12 @@ posts what it found on GitHub
    summary as outdated once all of them are addressed; and, once
    `reviews` keeps how it went, completes the check:
    success with nothing to look at, neutral with findings or earlier ones
-   still open (those in the text of summaries still shown among them), since acting on them is up to the pull request's people. It posts once: a second submission
+   still open (those in the text of summaries still shown among them), since acting on them is up to the pull request's people. A check that GitHub
+   didn't answer for, or failed to change, as its review posted, ended
+   or was superseded, or whose id the control plane didn't have yet,
+   stays owed (`reviews.check_owed`): the hourly job ends it as
+   `reviews` kept the review (`settle`, `fctl_domain::reviews::check_kept`)
+   for two days, until GitHub takes it or can't for good. It posts once: a second submission
    gets what the first posted. `fctl review threads` lists fctl's earlier
    findings, with what people answered: those on their lines by their
    threads (`PRRT_…`), and those in a summary's text by the summary and
@@ -3250,7 +3263,10 @@ sessions to do it, and sets up what the work needs, as far as they let it
    `SessionObject::findings_held_wake`,
    `fctl_domain::autopilot::held_findings_wake`): its line marks the pull
    request "review findings held back" (`open_pull`, by
-   `ReviewCheck::held_after`), and it passes them on with
+   `ReviewCheck::held_after`; each open pull request's line says how
+   fctl kept its newest review too, `fctl_domain::reviews::said`, which
+   its check on GitHub may not say yet, so that it tells a session still
+   waiting for that check that the review ended), and it passes them on with
    `fctl review pass-on` (`Gate::Steer`, which counts it as a resume
    against its limit, and `steers_theirs`, which leaves one its people
    stopped to them) while its agent's fixes get somewhere, or asks people;

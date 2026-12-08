@@ -775,6 +775,11 @@ fctl review pass-on crm#12   # the findings fctl held back go to crm#12's agent
 When the agent and the review agent go round in circles over the same
 findings, it asks people instead.
 
+Each pull request in its brief says how fctl's review of its newest
+commit stands, as fctl kept it ("fctl's review agent found no issues").
+A session still waiting for the `fctl review` check on GitHub after the
+review ended hears from the autopilot that it did, and goes on.
+
 It looks after the sessions people start themselves too: its brief lists
 those at work and those whose pull requests are still open, with their
 checks. Once one looks ready or stuck, it asks people whether to help get
