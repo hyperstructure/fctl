@@ -1219,6 +1219,40 @@ impl<'a> Github<'a> {
         })
     }
 
+    /// The check named `name` on commit `sha` of `repo` that this app
+    /// created with `external_id`, by its id, where GitHub has one: for a
+    /// check whose id the control plane didn't keep as it created it.
+    /// GitHub's status and why it refused otherwise.
+    pub async fn find_check(
+        &self,
+        token: &GithubCredential,
+        repo: &RepoRef,
+        sha: &str,
+        name: &str,
+        external_id: &str,
+    ) -> AppResult<Result<Option<u64>, (u16, String)>> {
+        let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let (status, v) = self
+            .with_token(
+                token,
+                Method::Get,
+                &format!(
+                    "/repos/{}/{}/commits/{sha}/check-runs?check_name={name}&filter=all&per_page=100",
+                    repo.owner, repo.name
+                ),
+                None,
+            )
+            .await?;
+        if status != 200 {
+            return Ok(Err((status, github_message(status, &v))));
+        }
+        Ok(Ok(fctl_domain::reviews::found_check(
+            &v,
+            self.slug(),
+            external_id,
+        )))
+    }
+
     /// Reacts to a pull request (`eyes`: a review picked it up). GitHub
     /// keeps one reaction of each kind per account, so doing it again
     /// changes nothing.

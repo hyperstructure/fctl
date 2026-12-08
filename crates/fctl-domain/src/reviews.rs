@@ -2040,14 +2040,7 @@ pub fn check_posted(
     links: &Links<'_>,
 ) -> Value {
     let state = outcome(findings.len(), still_open);
-    let title = match (findings.len(), still_open) {
-        (0, 0) => "No issues found".to_owned(),
-        (0, open) => format!(
-            "{} from earlier reviews still open",
-            issues(open).replace("issue", "finding")
-        ),
-        (n, _) => format!("Found {}", issues(n)),
-    };
+    let title = posted_title(findings.len(), still_open);
     let mut summary = match findings.len() {
         0 => format!(
             "fctl reviewed [`{}`]({}) and found nothing new to point out.",
@@ -2082,15 +2075,45 @@ pub fn check_posted(
             issues(resolved)
         ));
     }
-    if still_open > 0 {
-        after.push(match still_open {
-            1 => "1 finding of an earlier review is still open.".to_owned(),
-            n => format!("{n} findings of earlier reviews are still open."),
-        });
-    }
+    after.extend(still_open_line(still_open));
     if !after.is_empty() {
         summary.push_str(&format!("\n{}\n", after.join(" ")));
     }
+    posted_check(state, &title, summary, review_url, links)
+}
+
+/// The title of the check of a review that posted `findings` with
+/// `still_open` earlier findings still open.
+fn posted_title(findings: usize, still_open: usize) -> String {
+    match (findings, still_open) {
+        (0, 0) => "No issues found".to_owned(),
+        (0, open) => format!(
+            "{} from earlier reviews still open",
+            issues(open).replace("issue", "finding")
+        ),
+        (n, _) => format!("Found {}", issues(n)),
+    }
+}
+
+/// What the check of a review that posted says of the earlier findings
+/// still open, where some are.
+fn still_open_line(still_open: usize) -> Option<String> {
+    match still_open {
+        0 => None,
+        1 => Some("1 finding of an earlier review is still open.".to_owned()),
+        n => Some(format!("{n} findings of earlier reviews are still open.")),
+    }
+}
+
+/// The completed check of a review that posted, as `state`, with `title`
+/// and `summary`, which links the review and its session.
+fn posted_check(
+    state: ReviewState,
+    title: &str,
+    mut summary: String,
+    review_url: Option<&str>,
+    links: &Links<'_>,
+) -> Value {
     let mut links_line = Vec::new();
     if let Some(url) = review_url {
         links_line.push(format!("[The review]({url})"));
@@ -2123,6 +2146,70 @@ pub fn check_ended(state: ReviewState, reason: &str, session_url: &str) -> Value
             "summary": format!("{reason}\n\n[The review session]({session_url})"),
         },
     })
+}
+
+/// The check of review that ended, as the control plane kept it
+/// (`state`, with `reason` where it ended without posting, and the counts
+/// of what it posted): for a check that GitHub didn't change as the
+/// review ended, or whose id fctl didn't have then. `None` while it runs.
+pub fn check_kept(
+    state: ReviewState,
+    reason: Option<&str>,
+    findings: usize,
+    still_open: usize,
+    review_url: Option<&str>,
+    links: &Links<'_>,
+) -> Option<Value> {
+    Some(match state {
+        ReviewState::Running => return None,
+        ReviewState::Passed | ReviewState::Commented => {
+            let mut summary = match findings {
+                0 => format!(
+                    "fctl reviewed [`{}`]({}) and found nothing new to point out.\n",
+                    short(links.sha),
+                    links.commit_url
+                ),
+                n => format!(
+                    "fctl reviewed [`{}`]({}) and found {}.\n",
+                    short(links.sha),
+                    links.commit_url,
+                    issues(n)
+                ),
+            };
+            if let Some(line) = still_open_line(still_open) {
+                summary.push_str(&format!("\n{line}\n"));
+            }
+            let title = posted_title(findings, still_open);
+            posted_check(state, &title, summary, review_url, links)
+        }
+        ReviewState::Superseded | ReviewState::Stopped | ReviewState::Failed => {
+            let why = reason.map(str::trim).filter(|r| !r.is_empty());
+            let why = why.unwrap_or(match state {
+                ReviewState::Superseded => "A newer review took this one's place.",
+                ReviewState::Failed => "The review session failed.",
+                _ => "The review session ended before its agent posted a review.",
+            });
+            check_ended(state, why, links.session_url)
+        }
+    })
+}
+
+/// The id of the check that app `app` (its slug) created for review
+/// session `session` (its `external_id`), in GitHub's answer to the
+/// listing of a commit's check runs: the newest, should there be several.
+pub fn found_check(answer: &Value, app: &str, session: &str) -> Option<u64> {
+    answer
+        .get("check_runs")?
+        .as_array()?
+        .iter()
+        .filter(|run| run.get("external_id").and_then(Value::as_str) == Some(session))
+        .filter(|run| {
+            run.pointer("/app/slug")
+                .and_then(Value::as_str)
+                .is_some_and(|slug| slug.eq_ignore_ascii_case(app))
+        })
+        .filter_map(|run| run.get("id").and_then(Value::as_u64))
+        .max()
 }
 
 /// What the control plane keeps of a review (`reviews`): its project, the
@@ -4664,6 +4751,91 @@ mod tests {
         );
         assert_eq!(ended["conclusion"], "cancelled");
         assert_eq!(ended["output"]["title"], "Superseded by a newer commit");
+    }
+
+    #[test]
+    fn checks_fctl_couldnt_end_then_say_how_it_kept_the_review() {
+        assert_eq!(
+            check_kept(ReviewState::Running, None, 0, 0, None, &links()),
+            None
+        );
+        let url = Some("https://github.com/acme/web/pull/12#pullrequestreview-1");
+        let passed = check_kept(ReviewState::Passed, None, 0, 0, url, &links());
+        let passed = passed.unwrap_or_default();
+        assert_eq!(passed["status"], "completed");
+        assert_eq!(passed["conclusion"], "success");
+        assert_eq!(passed["output"]["title"], "No issues found");
+        let summary = passed["output"]["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.contains("found nothing new to point out"),
+            "{summary}"
+        );
+        assert!(summary.contains("[The review](https://github.com/acme/web/pull/12#pullrequestreview-1) · [The review session](https://app.fctl.sh/s/ses_1)"));
+
+        let found = check_kept(ReviewState::Commented, None, 2, 1, url, &links());
+        let found = found.unwrap_or_default();
+        assert_eq!(found["conclusion"], "neutral");
+        assert_eq!(found["output"]["title"], "Found 2 issues");
+        let summary = found["output"]["summary"].as_str().unwrap_or_default();
+        assert!(summary.contains("and found 2 issues."), "{summary}");
+        assert!(summary.contains("1 finding of an earlier review is still open."));
+
+        let open = check_kept(ReviewState::Commented, None, 0, 2, None, &links());
+        assert_eq!(
+            open.unwrap_or_default()["output"]["title"],
+            "2 findings from earlier reviews still open"
+        );
+
+        let superseded = check_kept(
+            ReviewState::Superseded,
+            Some("A newer commit came, 4d5e6f7: fctl reviews that one instead."),
+            0,
+            0,
+            None,
+            &links(),
+        )
+        .unwrap_or_default();
+        assert_eq!(superseded["conclusion"], "cancelled");
+        assert_eq!(
+            superseded["output"]["title"],
+            "Superseded by a newer commit"
+        );
+        let summary = superseded["output"]["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.starts_with("A newer commit came, 4d5e6f7"),
+            "{summary}"
+        );
+        // Without a reason, one that says how it ended.
+        let failed = check_kept(ReviewState::Failed, Some(" "), 0, 0, None, &links());
+        let failed = failed.unwrap_or_default();
+        assert_eq!(failed["output"]["title"], "The review failed");
+        let summary = failed["output"]["summary"].as_str().unwrap_or_default();
+        assert!(
+            summary.starts_with("The review session failed."),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn a_review_s_check_is_found_by_its_session_and_app() {
+        let run = |id: u64, session: &str, app: &str| json!({ "id": id, "name": CHECK_NAME, "external_id": session, "app": { "slug": app } });
+        let answer = json!({
+            "total_count": 4,
+            "check_runs": [
+                run(1, "ses_other", "fctl-review"),
+                run(2, "ses_1", "fctl-sh"),
+                run(3, "ses_1", "fctl-review"),
+                run(4, "ses_1", "Fctl-Review"),
+            ],
+        });
+        // Only the app that created a check may change it: the newest of its own.
+        assert_eq!(found_check(&answer, "fctl-review", "ses_1"), Some(4));
+        assert_eq!(found_check(&answer, "fctl-sh", "ses_1"), Some(2));
+        assert_eq!(found_check(&answer, "fctl-review", "ses_2"), None);
+        assert_eq!(
+            found_check(&json!({ "message": "Not Found" }), "fctl-review", "ses_1"),
+            None
+        );
     }
 
     #[test]

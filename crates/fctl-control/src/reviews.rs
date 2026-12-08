@@ -1298,7 +1298,10 @@ pub fn spec_of(
 
 /// Shows on GitHub that a review started: its check on the commit, queued
 /// until a runner takes the session, and an eyes reaction on the pull
-/// request. Keeps the check's id, or why GitHub has none.
+/// request. Keeps the check's id, or why GitHub has none, as soon as GitHub
+/// answers: a review that starts, posts or ends meanwhile changes the check
+/// only once fctl has its id. One that ended meanwhile gets its check
+/// ended here ([`settle`]).
 async fn announce(
     env: &Env,
     cfg: &Config,
@@ -1306,12 +1309,17 @@ async fn announce(
     inst: u64,
     session_id: &str,
 ) -> AppResult<()> {
+    /// What became of the review while its check was being created.
+    enum Meanwhile {
+        Nothing,
+        Started,
+        Ended,
+    }
     let db = env.d1("DB")?;
     let session_url = cfg.url(&format!("/s/{session_id}"));
     let writer = Writer::starting(cfg, inst, &pr.repo).await?;
     let (gh, token) = (&writer.gh, &writer.token);
-    // Whether its session started meanwhile, before its check existed.
-    let started = async {
+    let meanwhile = async {
         let mut check_error = writer.no_checks.clone();
         let mut check = None;
         if check_error.is_none() {
@@ -1328,11 +1336,6 @@ async fn announce(
                 Err(e) => check_error = Some(format!("GitHub refused the check: {}", e.0.message)),
             }
         }
-        match gh.react(token, &pr.repo, pr.number, "eyes").await {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => worker::console_error!("reacting to a pull request: {why}"),
-            Err(e) => worker::console_error!("reacting to a pull request: {}", e.0.message),
-        }
         q(
             &db,
             "UPDATE reviews SET check_run_id = ?, check_error = ?, review_installation_id = ? WHERE session_id = ?",
@@ -1345,29 +1348,224 @@ async fn announce(
         )?
         .run()
         .await?;
-        if let Some(check) = check
-            && let Some(row) = of_session(&db, session_id).await?
-            && row.state() == ReviewState::Running
-            && row.status.as_deref().is_some_and(|st| st != "queued")
-        {
-            let _ = gh
-                .update_check(
-                    token,
-                    &pr.repo,
-                    check,
-                    rv::check_running(true, &pr.head_sha, &session_url),
-                )
-                .await;
-            return Ok(true);
+        match gh.react(token, &pr.repo, pr.number, "eyes").await {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => worker::console_error!("reacting to a pull request: {why}"),
+            Err(e) => worker::console_error!("reacting to a pull request: {}", e.0.message),
         }
-        Ok::<_, AppError>(false)
+        let Some(check) = check else {
+            return Ok(Meanwhile::Nothing);
+        };
+        let Some(row) = of_session(&db, session_id).await? else {
+            return Ok(Meanwhile::Nothing);
+        };
+        if row.state().is_done() {
+            return Ok(Meanwhile::Ended);
+        }
+        // Posting, it completes the check itself.
+        if row.state == POSTING || row.status.as_deref().is_none_or(|st| st == "queued") {
+            return Ok(Meanwhile::Nothing);
+        }
+        let _ = gh
+            .update_check(
+                token,
+                &pr.repo,
+                check,
+                rv::check_running(true, &pr.head_sha, &session_url),
+            )
+            .await;
+        // A review that posted or ended as its check went in progress.
+        let ended = of_session(&db, session_id).await?;
+        if ended.is_some_and(|row| row.state().is_done()) {
+            return Ok(Meanwhile::Ended);
+        }
+        Ok::<_, AppError>(Meanwhile::Started)
     }
     .await;
     writer.revoke().await;
-    if started? {
-        look_again(env, cfg, &db, &pr.repo, pr.number).await;
+    match meanwhile? {
+        Meanwhile::Nothing => {}
+        Meanwhile::Started => look_again(env, cfg, &db, &pr.repo, pr.number).await,
+        Meanwhile::Ended => settle(env, cfg, &db, session_id).await?,
     }
     Ok(())
+}
+
+/// Review `row` as D1 has it now, with its check's id where D1 kept
+/// neither that nor why GitHub has none: [`announce`] creates the check
+/// after the review starts, and the Worker may go away before it keeps the
+/// id, which leaves the check queued for good. GitHub has it among the
+/// commit's checks, by the review's session, as the app that created it;
+/// fctl keeps it, with the review app's installation where that app did.
+/// A check not created yet, or never, leaves `row` as it is.
+async fn with_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> ReviewRow {
+    if row.check_run_id.is_some() || row.check_error.is_some() {
+        return row;
+    }
+    let row = match of_session(db, &row.session_id).await {
+        Ok(Some(now)) => now,
+        Ok(None) => return row,
+        Err(e) => {
+            worker::console_error!("reading review {}: {}", row.session_id, e.0.message);
+            return row;
+        }
+    };
+    if row.check_run_id.is_some() || row.check_error.is_some() {
+        return row;
+    }
+    let (Some(repo), Some(inst)) = (
+        row.repo(),
+        row.installation_id.and_then(|i| u64::try_from(i).ok()),
+    ) else {
+        return row;
+    };
+    let found: AppResult<bool> = async {
+        let writer = Writer::starting(cfg, inst, &repo).await?;
+        let found = match &writer.no_checks {
+            Some(_) => Ok(Ok(None)),
+            None => {
+                writer
+                    .gh
+                    .find_check(
+                        &writer.token,
+                        &repo,
+                        &row.head_sha,
+                        rv::CHECK_NAME,
+                        &row.session_id,
+                    )
+                    .await
+            }
+        };
+        writer.revoke().await;
+        let check = match found? {
+            Ok(Some(check)) => check,
+            Ok(None) => return Ok(false),
+            Err((_, why)) => {
+                worker::console_error!("finding review {}'s check: {why}", row.session_id);
+                return Ok(false);
+            }
+        };
+        worker::console_log!(
+            "review {}: found its check {check}, whose id fctl hadn't kept",
+            row.session_id
+        );
+        q(
+            db,
+            "UPDATE reviews SET check_run_id = ?, review_installation_id = ? WHERE session_id = ? \
+             AND check_run_id IS NULL AND check_error IS NULL",
+            &[
+                crate::db::on(i64::try_from(check).ok()),
+                crate::db::on(writer.review_installation()),
+                s(&row.session_id),
+            ],
+        )?
+        .run()
+        .await?;
+        Ok(true)
+    }
+    .await;
+    match found {
+        Ok(true) => match of_session(db, &row.session_id).await {
+            Ok(Some(now)) => now,
+            _ => row,
+        },
+        Ok(false) => row,
+        Err(e) => {
+            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            row
+        }
+    }
+}
+
+/// Makes the check of review `session_id`, which ended, say how it ended,
+/// as D1 kept it ([`rv::check_kept`]): for one whose id fctl didn't have
+/// as it ended, or that GitHub didn't change then. A check GitHub can't
+/// change for now (no answer, a failure or a rate limit) stays owed
+/// (`reviews.check_owed`), for the hourly job to try again ([`sweep`]);
+/// one nothing can change any more, or that there isn't, doesn't.
+async fn settle(env: &Env, cfg: &Config, db: &D1Database, session_id: &str) -> AppResult<()> {
+    let Some(row) = of_session(db, session_id).await? else {
+        return Ok(());
+    };
+    if !row.state().is_done() {
+        return Ok(());
+    }
+    let row = with_check(cfg, db, row).await;
+    let owed = match row.check_run_id.and_then(|c| u64::try_from(c).ok()) {
+        None => false,
+        Some(check) => match Writer::of(cfg, &row).await {
+            Err(e) => {
+                worker::console_error!("ending review {session_id}'s check: {}", e.0.message);
+                true
+            }
+            Ok(Written::Gone(why)) => {
+                worker::console_error!("not ending review {session_id}'s check: {why}");
+                false
+            }
+            Ok(Written::Writer(repo, writer)) => {
+                let r = match Pages::on(cfg, db, &row).await {
+                    Ok(pages) => {
+                        let body = rv::check_kept(
+                            row.state(),
+                            row.reason.as_deref(),
+                            usize::try_from(row.findings).unwrap_or_default(),
+                            usize::try_from(row.still_open).unwrap_or_default(),
+                            row.review_url.as_deref(),
+                            &pages.links(&row),
+                        );
+                        match body {
+                            Some(body) => {
+                                writer
+                                    .gh
+                                    .update_check(&writer.token, &repo, check, body)
+                                    .await
+                            }
+                            None => Ok(Ok(())),
+                        }
+                    }
+                    Err(e) => Err(e),
+                };
+                writer.revoke().await;
+                match r {
+                    Ok(Ok(())) => {
+                        look_again(env, cfg, db, &repo, row.number()).await;
+                        false
+                    }
+                    Ok(Err((status, why))) => {
+                        worker::console_error!("ending review {session_id}'s check: {why}");
+                        fctl_domain::review_app::passes(status, &why)
+                    }
+                    Err(e) => {
+                        worker::console_error!(
+                            "ending review {session_id}'s check: {}",
+                            e.0.message
+                        );
+                        true
+                    }
+                }
+            }
+        },
+    };
+    owe_check(db, session_id, owed).await;
+    Ok(())
+}
+
+/// Notes whether review `session_id`'s check may still say it runs though
+/// the review ended (`reviews.check_owed`), for [`sweep`] to end it.
+async fn owe_check(db: &D1Database, session_id: &str, owed: bool) {
+    let done = async {
+        q(
+            db,
+            "UPDATE reviews SET check_owed = ? WHERE session_id = ?",
+            &[n(i64::from(owed)), s(session_id)],
+        )?
+        .run()
+        .await
+    }
+    .await;
+    if let Err(e) = done {
+        worker::console_error!("noting review {session_id}'s check: {}", e.0.message);
+    }
 }
 
 /// Stops the reviews of `pr` in `project` that are still under way, but
@@ -1391,7 +1589,9 @@ async fn supersede(
     }
     let gone: Vec<Gone> = q(
         &ctx.db,
-        "UPDATE reviews SET state = 'superseded', reason = ?, finished_at = ? WHERE project_id = ? AND repo_key = ? \
+        "UPDATE reviews SET state = 'superseded', reason = ?, finished_at = ?, \
+         check_owed = CASE WHEN check_run_id IS NULL AND check_error IS NULL THEN 1 ELSE check_owed END \
+         WHERE project_id = ? AND repo_key = ? \
          AND number = ? AND state = 'running' AND session_id != ? RETURNING session_id, check_run_id, review_installation_id",
         &[
             s(because),
@@ -1451,7 +1651,9 @@ async fn supersede(
         return Ok(());
     }
     let (cfg, repo, because) = (ctx.cfg.clone(), pr.repo.clone(), because.to_owned());
+    let env = ctx.env.clone();
     ctx.defer(async move {
+        let db = env.d1("DB")?;
         let now = now_ms();
         for (by, checks) in checks {
             let (gh, at) = match by {
@@ -1471,8 +1673,22 @@ async fn supersede(
             for (session_id, check) in checks {
                 let url = cfg.url(&format!("/s/{session_id}"));
                 let body = rv::check_ended(ReviewState::Superseded, &because, &url);
-                if let Ok(Err((_, why))) = gh.update_check(&token, &repo, check, body).await {
-                    worker::console_error!("ending a superseded review's check: {why}");
+                let owed = match gh.update_check(&token, &repo, check, body).await {
+                    Ok(Ok(())) => false,
+                    Ok(Err((status, why))) => {
+                        worker::console_error!("ending a superseded review's check: {why}");
+                        fctl_domain::review_app::passes(status, &why)
+                    }
+                    Err(e) => {
+                        worker::console_error!(
+                            "ending a superseded review's check: {}",
+                            e.0.message
+                        );
+                        true
+                    }
+                };
+                if owed {
+                    owe_check(&db, &session_id, true).await;
                 }
             }
             gh.revoke_installation_token(&token).await;
@@ -1800,6 +2016,7 @@ pub async fn ended(
     if row.state != "running" {
         return Ok(());
     }
+    let row = with_check(&cfg, &db, row).await;
     let mut checked = None;
     if let Some(check) = row.check_run_id.and_then(|c| u64::try_from(c).ok()) {
         match Writer::of(&cfg, &row).await? {
@@ -1852,12 +2069,18 @@ pub async fn ended(
     {
         look_again(env, &cfg, &db, &repo, row.number()).await;
     }
+    // Its check, which fctl may have kept meanwhile (`announce`).
+    if changed > 0 && row.check_run_id.is_none() && row.check_error.is_none() {
+        settle(env, &cfg, &db, session_id).await?;
+    }
     Ok(())
 }
 
 /// Reviews still under way whose sessions ended without SessionObject
 /// saying so (an error, a deploy in between), or whose checks GitHub
-/// couldn't be asked to end then: from the hourly job.
+/// couldn't be asked to end then, and the checks of reviews that ended
+/// that may still say they run (`reviews.check_owed`): from the hourly
+/// job.
 pub async fn sweep(env: &Env, db: &D1Database) -> AppResult<usize> {
     #[derive(Deserialize)]
     struct Ended {
@@ -1899,6 +2122,35 @@ pub async fn sweep(env: &Env, db: &D1Database) -> AppResult<usize> {
         {
             Ok(()) => done += 1,
             Err(err) => worker::console_error!("ending review {}: {}", e.session_id, err.0.message),
+        }
+    }
+    // Reviews that ended while their checks may still say they run: for two
+    // days, then they stay as GitHub has them.
+    q(
+        db,
+        "UPDATE reviews SET check_owed = 0 WHERE check_owed = 1 AND finished_at < ?",
+        &[n(now_ms() - 2 * 24 * 60 * 60 * 1000)],
+    )?
+    .run()
+    .await?;
+    #[derive(Deserialize)]
+    struct Owed {
+        session_id: String,
+    }
+    let owed: Vec<Owed> = q(
+        db,
+        "SELECT session_id FROM reviews WHERE check_owed = 1 AND state NOT IN ('running', 'posting') LIMIT 50",
+        &[],
+    )?
+    .all()
+    .await?;
+    let cfg = Config::from_env(env);
+    for o in owed {
+        match settle(env, &cfg, db, &o.session_id).await {
+            Ok(()) => done += 1,
+            Err(err) => {
+                worker::console_error!("ending review {}'s check: {}", o.session_id, err.0.message)
+            }
         }
     }
     Ok(done)
@@ -2048,6 +2300,9 @@ pub async fn submit(
         }
     }
     let sub = rv::check(summary, findings, resolved)?;
+    // Its check, and the app that writes it, where fctl didn't keep them
+    // as the review started.
+    let row = with_check(&ctx.cfg, &ctx.db, row).await;
     // One submission at a time: a second one waits for the first's answer.
     let claimed = q(
         &ctx.db,
@@ -2162,6 +2417,7 @@ pub async fn summarize(
         ));
     }
     let summary = rv::check_summary(summary)?;
+    let row = with_check(&ctx.cfg, &ctx.db, row).await;
     let (repo, writer) = match Writer::of(&ctx.cfg, &row).await? {
         Written::Writer(repo, writer) => (repo, writer),
         Written::Gone(why) => {
@@ -3144,11 +3400,27 @@ async fn post(
             url.as_deref(),
             &links,
         );
-        match gh.update_check(token, repo, check, body).await {
-            Ok(Ok(())) => {}
-            Ok(Err((_, why))) => worker::console_error!("completing a review's check: {why}"),
-            Err(e) => worker::console_error!("completing a review's check: {}", e.0.message),
+        let owed = match gh.update_check(token, repo, check, body).await {
+            Ok(Ok(())) => false,
+            Ok(Err((status, why))) => {
+                worker::console_error!("completing a review's check: {why}");
+                fctl_domain::review_app::passes(status, &why)
+            }
+            Err(e) => {
+                worker::console_error!("completing a review's check: {}", e.0.message);
+                true
+            }
+        };
+        if owed {
+            owe_check(&ctx.db, &row.session_id, true).await;
         }
+    } else if row.check_error.is_none() {
+        // Its check, which fctl may have kept meanwhile (`announce`).
+        let (env, cfg, session_id) = (ctx.env.clone(), ctx.cfg.clone(), row.session_id.clone());
+        ctx.defer(async move {
+            let db = env.d1("DB")?;
+            settle(&env, &cfg, &db, &session_id).await
+        });
     }
     Ok(Posting {
         open: rv::open_in(&answer),
@@ -3210,11 +3482,15 @@ struct Pages {
 
 impl Pages {
     async fn of(ctx: &Ctx, row: &ReviewRow) -> AppResult<Self> {
-        let project_slug = project_slug(&ctx.db, &row.project_id).await?;
+        Self::on(&ctx.cfg, &ctx.db, row).await
+    }
+
+    async fn on(cfg: &Config, db: &D1Database, row: &ReviewRow) -> AppResult<Self> {
+        let project_slug = project_slug(db, &row.project_id).await?;
         Ok(Self {
-            session: ctx.cfg.url(&format!("/s/{}", row.session_id)),
+            session: cfg.url(&format!("/s/{}", row.session_id)),
             commit: format!("{}/commits/{}", row.url, row.head_sha),
-            settings: ctx.cfg.url(&format!("/p/{project_slug}?tab=reviews")),
+            settings: cfg.url(&format!("/p/{project_slug}?tab=reviews")),
         })
     }
 
