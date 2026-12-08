@@ -110,6 +110,14 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
             .arg(".")
             .arg("--")
             .arg(program);
+        // Root again, all of it, before it execs `run-as`: an exec with
+        // root as the real user and the user as the effective one counts as
+        // a setuid one, and where `no_new_privs` is set (the processes of a
+        // container in AWS Lambda's microVMs) older kernels make root the
+        // effective user again but leave it no effective capabilities,
+        // so `run-as` couldn't become the user. Taking back the real user
+        // needs none, and gives back the effective capabilities.
+        cmd.uid(0);
         for key in ["HOME", "USER", "LOGNAME"] {
             if let Some(v) = var(key) {
                 cmd.env(key, v);
