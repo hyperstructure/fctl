@@ -1028,9 +1028,11 @@ instance or ECS task, with a role. It reaches Lambda's API and the
 microVMs' endpoints, and nothing reaches it.
 
 1. **The host's role.** Give the machine's role this policy, with your
-   region, account and bucket. `Images`' last two actions, `Roles` and
-   `Artifacts` are for an image fctl builds and keeps current; `Roles`
-   also covers an execution role named `fctl-microvm-…`:
+   region, account and bucket. `Images`' last action, `CreateImage`,
+   `Roles` and `Artifacts` are for an image fctl builds and keeps current;
+   `Roles` also covers an execution role named `fctl-microvm-…`. Lambda
+   authorizes passing a network connector and creating an image on no
+   resource, so those two take `*`:
 
    ```json
    {
@@ -1056,7 +1058,6 @@ microVMs' endpoints, and nothing reaches it.
          "Action": [
            "lambda:GetMicrovmImage",
            "lambda:GetMicrovmImageVersion",
-           "lambda:CreateMicrovmImage",
            "lambda:UpdateMicrovmImage"
          ],
          "Resource": "arn:aws:lambda:us-east-1:123456789012:microvm-image:*"
@@ -1065,10 +1066,13 @@ microVMs' endpoints, and nothing reaches it.
          "Sid": "Connectors",
          "Effect": "Allow",
          "Action": "lambda:PassNetworkConnector",
-         "Resource": [
-           "arn:aws:lambda:us-east-1:aws:network-connector:aws-network-connector:*",
-           "arn:aws:lambda:us-east-1:123456789012:network-connector:*"
-         ]
+         "Resource": "*"
+       },
+       {
+         "Sid": "CreateImage",
+         "Effect": "Allow",
+         "Action": "lambda:CreateMicrovmImage",
+         "Resource": "*"
        },
        {
          "Sid": "Roles",
