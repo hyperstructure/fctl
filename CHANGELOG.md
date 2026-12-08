@@ -2,6 +2,12 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.6 (2026-12-08)
+
+### Fixes
+
+- **host:** Give each Lambda image build its own client token ([#692](https://github.com/hyperstructure/fctl/pull/692))
+
 ## 0.40.5 (2026-12-08)
 
 ### Features
