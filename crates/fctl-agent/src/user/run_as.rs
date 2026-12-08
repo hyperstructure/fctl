@@ -18,8 +18,9 @@ pub fn run_as(uid: u32, gid: u32, groups: &str, cwd: &str, argv: &[String]) -> R
         bail!("no program to run");
     };
     // A protected supervisor works as its user with root as its real user
-    // ([`super::protect`]): its programs start so, and take root back to
-    // become the user, all of it.
+    // ([`super::protect`]), and its programs start as root
+    // ([`super::command`]); one started as the user with root as its real
+    // user takes root back to become the user, all of it.
     let ids = getresuid().context("reading the user")?;
     if ids.real.is_root() && !ids.effective.is_root() {
         setresuid(Uid::from_raw(0), Uid::from_raw(0), Uid::from_raw(0))
@@ -133,10 +134,11 @@ fn facts() -> String {
 }
 
 fn describe(status: &str, uid_map: &str, gid_map: &str, setgroups: &str) -> String {
-    const KEYS: [&str; 7] = [
+    const KEYS: [&str; 8] = [
         "Uid",
         "Gid",
         "Groups",
+        "CapPrm",
         "CapEff",
         "CapBnd",
         "NoNewPrivs",
@@ -192,11 +194,12 @@ mod tests {
     #[test]
     fn errors_say_what_the_process_may_do_about_its_identity() {
         let status = "Name:\tfctl-agent\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n\
-                      Groups:\t0 \nCapEff:\t000001ffffffffff\nCapBnd:\t000001ffffffffff\n\
+                      Groups:\t0 \nCapPrm:\t000001ffffffffff\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\n\
                       NoNewPrivs:\t0\nSeccomp:\t2\nThreads:\t1\n";
         assert_eq!(
             describe(status, "         0          0 4294967295\n", "", "deny\n"),
-            "Uid 0 0 0 0; Gid 0 0 0 0; Groups 0; CapEff 000001ffffffffff; \
+            "Uid 0 0 0 0; Gid 0 0 0 0; Groups 0; CapPrm 000001ffffffffff; \
+             CapEff 0000000000000000; \
              CapBnd 000001ffffffffff; NoNewPrivs 0; Seccomp 2; uid_map 0 0 4294967295; \
              setgroups deny"
         );
