@@ -116,7 +116,9 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         // container in AWS Lambda's microVMs) older kernels make root the
         // effective user again but leave it no effective capabilities,
         // so `run-as` couldn't become the user. Taking back the real user
-        // needs none, and gives back the effective capabilities.
+        // needs none, and gives back the effective capabilities. (The
+        // standard library tries `setgroups(0, NULL)` first, and ignores
+        // the EPERM it gets here: `run-as` sets the user's groups.)
         cmd.uid(0);
         for key in ["HOME", "USER", "LOGNAME"] {
             if let Some(v) = var(key) {
