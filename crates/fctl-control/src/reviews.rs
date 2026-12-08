@@ -1428,60 +1428,19 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
     ) else {
         return (row, false);
     };
-    // Any of the instance's apps may have created it; the GitHub App's
-    // token reads the checks of both.
-    let Ok(gh) = github::from_config(cfg, now_ms()) else {
+    // Either of the instance's apps may have created it, and either's token
+    // reads both's checks, where it may read checks: the review app's first,
+    // as the review starts with it where it can.
+    let now = now_ms();
+    let Ok(gh) = github::from_config(cfg, now) else {
         return (row, false);
     };
-    let unsure = |what: &str, status: u16, why: &str| {
-        worker::console_error!("finding review {}'s check: {what}: {why}", row.session_id);
-        !fctl_domain::review_app::gone(status, why) && fctl_domain::review_app::passes(status, why)
-    };
-    let token = match gh.try_review_token(inst, &repo).await {
-        Ok(Ok((token, _))) => token,
-        Ok(Err((status, why))) => {
-            let unsure = unsure("a token", status, &why);
-            return (row, unsure);
-        }
-        Err(e) => {
-            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
-            return (row, true);
-        }
-    };
     let apps = apps(cfg);
-    let found = gh
-        .find_check(
-            &token,
-            &repo,
-            &row.head_sha,
-            rv::CHECK_NAME,
-            &row.session_id,
-            &apps,
-        )
-        .await;
-    gh.revoke_installation_token(&token).await;
-    let (check, app) = match found {
-        Ok(Ok(Some(found))) => found,
-        Ok(Ok(None)) => return (row, false),
-        Ok(Err((status, why))) => {
-            let unsure = unsure("the commit's checks", status, &why);
-            return (row, unsure);
-        }
-        Err(e) => {
-            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
-            return (row, true);
-        }
-    };
-    // The review app's installation that created it, which alone may
-    // change it; one that no longer reaches the repository leaves it to the
-    // GitHub App, which can't (`Writer::of`).
-    let review_at = if app.eq_ignore_ascii_case(gh.slug()) {
-        None
-    } else {
-        let Some(review) = github::review_app(cfg, now_ms()) else {
-            return (row, false);
-        };
-        match review_installation(&gh, &review, &repo).await {
+    let mut unsure = false;
+    let mut found = None;
+    let review = github::review_app(cfg, now);
+    let review_at = match &review {
+        Some(review) => match review_installation(&gh, review, &repo).await {
             Ok(at) => at,
             Err(e) => {
                 worker::console_error!(
@@ -1491,9 +1450,37 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
                     row.session_id,
                     e.0.message
                 );
-                return (row, true);
+                unsure = true;
+                None
             }
+        },
+        None => None,
+    };
+    if let (Some(review), Some(at)) = (&review, review_at) {
+        match look_for_check(review, at, &repo, &row, &apps).await {
+            Ok(f) => found = f,
+            Err(u) => unsure |= u,
         }
+    }
+    if found.is_none() {
+        match look_for_check(&gh, inst, &repo, &row, &apps).await {
+            Ok(f) => found = f,
+            Err(u) => unsure |= u,
+        }
+    }
+    let Some((check, app)) = found else {
+        return (row, unsure);
+    };
+    // The review app's installation that created it, which alone may
+    // change it: where it no longer reaches the repository, nothing can
+    // (the GitHub App can't, `Writer::of`), and where fctl couldn't tell
+    // for now, the check stays owed.
+    let review_at = if app.eq_ignore_ascii_case(gh.slug()) {
+        None
+    } else if review_at.is_some() {
+        review_at
+    } else {
+        return (row, unsure);
     };
     worker::console_log!(
         "review {}: found its check {check}, by {app}, whose id fctl hadn't kept",
@@ -1521,6 +1508,60 @@ async fn found_check(cfg: &Config, db: &D1Database, row: ReviewRow) -> (ReviewRo
         Err(e) => {
             worker::console_error!("keeping review {}'s check: {}", row.session_id, e.0.message);
             (row, true)
+        }
+    }
+}
+
+/// Review `row`'s check among its commit's, as app `gh`'s installation
+/// `at` reads them: the one one of `apps` created for its session, and
+/// which. `Err` where it couldn't tell, with whether that may pass (no
+/// answer, a failure or a rate limit) rather than last (an installation
+/// gone, or one that may not read checks).
+async fn look_for_check<'b>(
+    gh: &Github<'_>,
+    at: u64,
+    repo: &RepoRef,
+    row: &ReviewRow,
+    apps: &[&'b str],
+) -> Result<Option<(u64, &'b str)>, bool> {
+    let passes = |what: &str, status: u16, why: &str| {
+        worker::console_error!(
+            "finding review {}'s check as {}: {what}: {why}",
+            row.session_id,
+            gh.slug()
+        );
+        !fctl_domain::review_app::gone(status, why) && fctl_domain::review_app::passes(status, why)
+    };
+    let token = match gh.try_review_token(at, repo).await {
+        Ok(Ok((token, None))) => token,
+        // It may not read checks.
+        Ok(Ok((token, Some(_)))) => {
+            gh.revoke_installation_token(&token).await;
+            return Err(false);
+        }
+        Ok(Err((status, why))) => return Err(passes("a token", status, &why)),
+        Err(e) => {
+            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            return Err(true);
+        }
+    };
+    let found = gh
+        .find_check(
+            &token,
+            repo,
+            &row.head_sha,
+            rv::CHECK_NAME,
+            &row.session_id,
+            apps,
+        )
+        .await;
+    gh.revoke_installation_token(&token).await;
+    match found {
+        Ok(Ok(found)) => Ok(found),
+        Ok(Err((status, why))) => Err(passes("the commit's checks", status, &why)),
+        Err(e) => {
+            worker::console_error!("finding review {}'s check: {}", row.session_id, e.0.message);
+            Err(true)
         }
     }
 }
