@@ -1167,7 +1167,8 @@ choice:
 
 Sessions of every kind run there, review agents' and schedules' too,
 and take warm microVMs as they start. A review agent's microVM never
-suspends: its session stops once its review is posted. `cargo xtask dev
+suspends: its session stops once its review is posted, and its microVM
+goes then, as nothing runs a review again. `cargo xtask dev
 --microvms` runs all of it locally, against a stand-in for Lambda
 ([Development](development.md#aws-lambda-microvms)), and
 [Architecture](architecture.md#aws-lambda-microvms) has the details.
