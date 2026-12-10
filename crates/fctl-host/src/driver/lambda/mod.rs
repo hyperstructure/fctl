@@ -11,7 +11,9 @@
 //! vsock. The session's host suspends the microVM once the session has
 //! waited with nothing running for the settings' `suspend_after_secs`
 //! (crate::session), resumes it for whatever comes for the agent, and lets
-//! it go once it has been suspended for `terminate_after_minutes`.
+//! it go once it has been suspended for `terminate_after_minutes`. A
+//! review agent's microVM never suspends, and goes as its run ends
+//! (crate::session's `lets_go`).
 //!
 //! In the background ([`LambdaDriver::upkeep`]) the driver keeps the image
 //! ready ([`image`]), keeps `warm` microVMs started and suspended for new

@@ -6393,7 +6393,10 @@ starts there only once its runner has settings and its image is ready.
   first. A microVM that won't resume goes too, and the session's next
   run, which the waiting message starts, carries on in a new one. Review
   agents' sessions, which save no snapshots and stop once their review
-  is posted, never suspend. A microVM whose session's run ended while it
+  is posted, never suspend, and their microVM goes as their run ends, or
+  as they stop before it started: nothing runs a review again (its agent
+  takes no messages, and a new commit starts a new review), so it doesn't
+  wait suspended for `terminate_after_minutes`. A microVM whose session's run ended while it
   wasn't suspended (it was starting or resuming, or its suspend failed)
   suspends a minute later, or goes at once if it can't.
 - **Warm microVMs.** The host keeps `warm` microVMs of the current image

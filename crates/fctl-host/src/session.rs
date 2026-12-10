@@ -978,6 +978,17 @@ fn snapshot_limit(spec: Option<&SessionSpec>) -> Option<u64> {
     }
 }
 
+/// Whether a run's sandbox goes as the run ends rather than stops: a review
+/// agent's, with a driver that would keep it suspended for the session's
+/// next run (AWS Lambda's microVMs, which wait so for the runner's
+/// `terminate_after_minutes`). Nothing runs a review again: its agent
+/// takes no messages, and a new commit starts a new review. Other drivers'
+/// stopped sandboxes cost no compute, and the host's expiry removes them; a
+/// run the host recovered after a restart has no spec here, and is kept.
+fn lets_go(suspends: bool, spec: Option<&SessionSpec>) -> bool {
+    suspends && spec.is_some_and(|s| s.review.is_some())
+}
+
 /// Whether this run's spec asks its agent to save a snapshot as it stops:
 /// not known, so not said, for a run the host recovered after a restart.
 fn saves_by_spec(spec: Option<&SessionSpec>) -> bool {
@@ -1394,6 +1405,10 @@ async fn run(
         .driver
         .lambda()
         .filter(|_| spec.as_ref().is_none_or(|s| s.review.is_none()));
+    // Whether the sandbox goes as the run ends, whatever the stop asked: a
+    // review agent's microVM, which would otherwise wait suspended for a
+    // run that never comes ([`lets_go`]).
+    let lets_go = lets_go(ctx.driver.suspends(), spec.as_deref());
     // The sandbox, while the host holds it suspended.
     let mut suspended: Option<SandboxSuspended> = None;
     // Where the agent finds the project's package caches.
@@ -1464,7 +1479,8 @@ async fn run(
                     // keep its share of the machine. Should it come back
                     // here, it starts again.
                     let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
-                    if let Err(e) = ctx.driver.stop(&sb).await {
+                    let (stopped, removed) = ctx.driver.finish(&sb, lets_go).await;
+                    if let Err(e) = stopped.and(removed) {
                         tracing::debug!("stopping {}: {e:#}", sb.name);
                     }
                     let back = match unready {
@@ -1503,7 +1519,7 @@ async fn run(
                 }
                 Err(destroy) => {
                     let sb = ctx.driver.handle(&sandbox_name(session_id.as_str()));
-                    let (stopped, removed) = ctx.driver.finish(&sb, destroy).await;
+                    let (stopped, removed) = ctx.driver.finish(&sb, destroy || lets_go).await;
                     if let Err(e) = stopped {
                         tracing::warn!("stopping {}: {e:#}", sb.name);
                     }
@@ -2538,7 +2554,7 @@ async fn run(
             ),
         });
     }
-    let destroy = stop.map(|(d, _)| d).unwrap_or(false);
+    let destroy = stop.map(|(d, _)| d).unwrap_or(false) || lets_go;
     // Stopped for its microVM: the host's reason is the session's.
     let outcome = match (ending_reason, outcome) {
         (Some(why), (SessionStatus::Stopped, _)) => (SessionStatus::Stopped, Some(why)),
@@ -2799,6 +2815,25 @@ mod tests {
         assert!(saves_by_spec(Some(&saves)));
         assert!(!saves_by_spec(Some(&restores)));
         assert!(!saves_by_spec(None));
+        Ok(())
+    }
+
+    /// A review agent's microVM goes as its run ends; any other session's,
+    /// and other drivers' sandboxes, are kept for the next run.
+    #[test]
+    fn only_a_review_agents_suspended_sandbox_goes_as_its_run_ends() -> Result<()> {
+        let session = spec("ses_1")?;
+        let mut review = spec("ses_2")?;
+        review.review = Some(serde_json::from_value(serde_json::json!({
+            "repo": { "owner": "acme", "name": "app" }, "number": 7,
+            "url": "https://github.com/acme/app/pull/7", "title": "T",
+            "head_sha": "abc", "head_ref": "feature", "base_ref": "main",
+            "instructions": "Review it.",
+        }))?);
+        assert!(lets_go(true, Some(&review)));
+        assert!(!lets_go(true, Some(&session)));
+        assert!(!lets_go(true, None));
+        assert!(!lets_go(false, Some(&review)));
         Ok(())
     }
 
