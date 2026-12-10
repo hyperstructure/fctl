@@ -241,6 +241,10 @@ pub(crate) fn build(root: &Path, local: bool, no_vite: bool, persist: Option<&Pa
     })
 }
 
+/// The made-up Claude token the dev owner's first connection has, shaped
+/// as one from `claude setup-token` is.
+const FAKE_CLAUDE_TOKEN: &str = "sk-ant-oat01-fctl-dev-fake-claude-000000000000000000000000000000000000000000000000000000000000000000000000000";
+
 /// The Worker, as `wrangler dev` builds it as it starts (`worker-build
 /// --dev`, wrangler.toml), in the target directory it builds in: wrangler
 /// then only has to bind it again.
@@ -1035,9 +1039,7 @@ fn ensure_basics(token: &str) -> Result<()> {
                 "POST",
                 "/me/claude/token",
                 Some(&auth),
-                Some(
-                    json!({ "token": "sk-ant-oat01-fctl-dev-fake-claude-0000000000", "label": "fake-claude" }),
-                ),
+                Some(json!({ "token": FAKE_CLAUDE_TOKEN, "label": "fake-claude" })),
             )?,
         )?;
     }
@@ -1137,4 +1139,17 @@ pub(crate) fn write_private(path: &Path, value: &str) -> Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FAKE_CLAUDE_TOKEN;
+
+    #[test]
+    fn the_fake_claude_token_is_one_fctl_takes() {
+        assert_eq!(
+            fctl_domain::claude::setup_token_problem(FAKE_CLAUDE_TOKEN),
+            None
+        );
+    }
 }

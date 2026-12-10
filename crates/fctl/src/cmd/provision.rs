@@ -505,12 +505,10 @@ pub async fn users(api: &fctl_client::Api, cmd: UsersCmd, json: bool) -> Result<
                 None => None,
                 Some("none") => Some(None),
                 Some("-") => {
-                    let token = secret("Their Claude token (input hidden): ")?
-                        .trim()
-                        .to_owned();
-                    if let Some(problem) = fctl_domain::claude::setup_token_problem(&token) {
-                        bail!("{problem}");
-                    }
+                    let token =
+                        crate::prompt::read_setup_token("Their Claude token (input hidden): ")?;
+                    let token = fctl_domain::claude::setup_token(&token)
+                        .map_err(|problem| anyhow!("{problem}"))?;
                     Some(Some(token))
                 }
                 Some(_) => bail!(

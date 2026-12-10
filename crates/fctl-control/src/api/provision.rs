@@ -511,10 +511,8 @@ pub async fn set_claude(ctx: &mut Ctx, req: &mut Request, who: &str) -> AppResul
     let maker = maker(ctx)?;
     let user = target(ctx, &maker, who).await?;
     active(&user)?;
-    let token = body.token.trim().to_owned();
-    if let Some(problem) = fctl_domain::claude::setup_token_problem(&token) {
-        return Err(validation("token", problem));
-    }
+    let token =
+        fctl_domain::claude::setup_token(&body.token).map_err(|p| validation("token", p))?;
     let label = body
         .label
         .as_deref()

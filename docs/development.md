@@ -84,7 +84,7 @@ tells the control plane, and sessions on it then run there with that
 token:
 
 ```sh
-echo sk-ant-oat01-fctl-dev-kept-on-the-runner-0000000000 \
+echo sk-ant-oat01-fctl-dev-kept-on-the-runner-00000000000000000000000000000000000000000000000000000000000000000000 \
   | FCTL_CONFIG_DIR=.fctl-dev/host cargo run -p fctl -- host claude set-token
 cargo run -p fctl -- claude connect --on-runners
 ```
@@ -187,7 +187,8 @@ continues half a minute after the reset; a message that also says
 Claude and the People tab show it), and so does every message after it
 until the session starts again, as with a real token that expired: the
 session page says the connection most likely expired, and connecting
-another (a made-up `sk-ant-oat01-` token will do) and continuing the
+another (a made-up token will do: `sk-ant-oat01-` and 87 to 107 more
+letters, digits, `-` or `_`) and continuing the
 session on it starts fake-claude again (`not logged in` does the same as
 Claude Code without a credential, and `/login` answers that it isn't
 available, as Claude Code does in a session),

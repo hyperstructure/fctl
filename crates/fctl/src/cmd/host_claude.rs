@@ -8,7 +8,7 @@ use fctl_domain::claude::masked;
 use fctl_host::claude_token::{self, Kept};
 use fctl_host::{HostConfig, service};
 use fctl_proto::runner::RunnerClaudeToken;
-use std::io::{BufRead, IsTerminal};
+use std::io::{IsTerminal, Read};
 use std::path::Path;
 
 #[derive(Subcommand)]
@@ -60,14 +60,15 @@ fn set_token(cfg: &HostConfig, path: &Path, name: &str, json: bool) -> Result<()
         println!();
         println!("    {}", style::accent("claude setup-token"));
         println!();
-        crate::prompt::read_secret("Paste the token (input hidden): ")?
+        crate::prompt::read_setup_token("Paste the token (input hidden): ")?
     } else {
-        // `fctl host claude set-token < file`, or from a secret manager.
-        let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line)?;
-        line.trim().to_owned()
+        // `fctl host claude set-token < file`, or from a secret manager:
+        // all of it, so that a token wrapped onto lines comes whole.
+        let mut text = String::new();
+        std::io::stdin().lock().read_to_string(&mut text)?;
+        text
     };
-    if token.is_empty() {
+    if token.trim().is_empty() {
         bail!("No token given: paste the one `claude setup-token` printed");
     }
     claude_token::save(path, &token)?;
@@ -260,7 +261,7 @@ mod tests {
 
     fn kept(saved_at: i64) -> Kept {
         Kept {
-            token: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ-Xy3Q".into(),
+            token: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz0-Xy3Q".into(),
             saved_at,
         }
     }

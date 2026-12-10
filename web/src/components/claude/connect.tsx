@@ -22,6 +22,7 @@ import type * as G from "@/gen";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { keys, queryClient } from "@/lib/queries";
+import { setupToken } from "@/lib/setup-token";
 import { Mono, Step } from "./guide";
 import { OnRunnersSteps, SETUP_TOKEN } from "./on-runners";
 
@@ -337,6 +338,10 @@ function madeHint(made: Made, day: number | undefined, now: number): string {
 /** Making a long-lived token and giving it to fctl, and when it was made, which says when it runs out. */
 function PasteSteps({ others, onConnected }: { others: boolean; onConnected: () => void }) {
   const [token, setToken] = useState("");
+  // What is sent: the token without the whitespace a paste or a terminal's wrapping put in it.
+  const pasted = setupToken(token);
+  const problem = pasted.token ? pasted.problem : undefined;
+  const problemId = useId();
   const [made, setMade] = useState<Made>("now");
   const [day, setDay] = useState("");
   const [label, setLabel] = useState("");
@@ -347,7 +352,7 @@ function PasteSteps({ others, onConnected }: { others: boolean; onConnected: () 
   const add = useMutation({
     mutationFn: () =>
       api.claudeToken({
-        token: token.trim(),
+        token: pasted.token,
         made_at: made === "now" ? Date.now() : madeAt,
         label: (others && label.trim()) || undefined,
       }),
@@ -385,17 +390,24 @@ function PasteSteps({ others, onConnected }: { others: boolean; onConnected: () 
             onChange={(e) => setToken(e.target.value)}
             placeholder="sk-ant-oat01-…"
             className="min-w-0 flex-1 font-mono"
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? problemId : undefined}
           />
           <Button
             type="submit"
             variant="primary"
             size="field"
             loading={add.isPending}
-            disabled={!token.trim() || (made === "earlier" && madeAt === undefined)}
+            disabled={!pasted.token || !!problem || (made === "earlier" && madeAt === undefined)}
           >
             Connect
           </Button>
         </form>
+        {problem && (
+          <p id={problemId} className="text-[12.5px] text-danger">
+            {problem}
+          </p>
+        )}
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-[12.5px] text-ink-2">When did claude setup-token make it?</legend>
           <div className="flex flex-wrap items-center gap-2">

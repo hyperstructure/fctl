@@ -1174,6 +1174,13 @@ fctl claude rename "Romanesco seat" --clear # …or take its name away: it goes 
 fctl claude status               # your connections, their ids, when Claude last answered each, when a token runs out, how much of each plan is used, and which runners keep your token
 ```
 
+fctl takes a token only as `claude setup-token` prints it: it starts with
+`sk-ant-oat01-` and has 100 to 120 characters. Whitespace in a pasted one
+goes, so a token a terminal wrapped onto several lines comes whole: the
+prompt reads on until it has enough, or an empty line. Anything else, such
+as part of a token, is refused with what is wrong, in the CLI, the web app
+and `fctl host claude set-token` alike.
+
 A long-lived token runs out a year after `claude setup-token` made it.
 fctl can't read that day from the token: without `--made-at` it counts the
 year from when you connect it, and says the token runs out *around* then.

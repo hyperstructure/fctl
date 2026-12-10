@@ -150,6 +150,13 @@ pub fn made_up_sha(of: &str) -> String {
         .collect()
 }
 
+/// A made-up token from `claude setup-token` for `person`'s `i`th
+/// connection: 108 characters, as real ones are, so that fctl takes it.
+fn demo_token(person: &str, i: usize) -> String {
+    let token = format!("sk-ant-oat01-demo-{person}-{i}-");
+    format!("{token:0<108}")
+}
+
 impl<'a> World<'a> {
     pub fn new(
         cast: &'a Cast,
@@ -286,7 +293,7 @@ impl<'a> World<'a> {
                     &p.id,
                     "POST",
                     "/me/claude/token",
-                    Some(json!({ "token": format!("sk-ant-oat01-demo-{}-{i}-{}", p.id, "0".repeat(40)), "label": c.label })),
+                    Some(json!({ "token": demo_token(&p.id, i), "label": c.label })),
                 )?;
                 // It answers with the person's account, their connections in it.
                 let cred = made["claude"]
@@ -1590,7 +1597,15 @@ fn ascii(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ascii, made_up_sha, slug};
+    use super::{ascii, demo_token, made_up_sha, slug};
+
+    #[test]
+    fn demo_tokens_are_ones_fctl_takes() {
+        assert_eq!(
+            fctl_domain::claude::setup_token_problem(&demo_token("noor", 0)),
+            None
+        );
+    }
 
     #[test]
     fn branches_are_named_as_fctl_names_them() {
