@@ -7,6 +7,11 @@ use fctl_proto::session::SessionStatus;
 /// What every token from `claude setup-token` starts with.
 pub const SETUP_TOKEN_PREFIX: &str = "sk-ant-oat01-";
 
+/// What `claude setup-token` prints when it runs in a sandbox that keeps
+/// the real token out of it and puts it into Claude's requests itself
+/// (sbx or similar): a placeholder that is worth nothing outside it.
+pub const PROXY_MANAGED_TOKEN: &str = "sk-ant-oat01-proxy-managed";
+
 /// How long a token from `claude setup-token` is, in characters.
 pub const SETUP_TOKEN_LENGTH: std::ops::RangeInclusive<usize> = 100..=120;
 
@@ -29,7 +34,9 @@ pub fn setup_token(pasted: &str) -> Result<String, &'static str> {
 /// breaks, and a prompt reads one line at a time.
 pub fn setup_token_goes_on(so_far: &str) -> bool {
     let token: String = so_far.chars().filter(|c| !c.is_whitespace()).collect();
-    token.starts_with(SETUP_TOKEN_PREFIX) && token.len() < *SETUP_TOKEN_LENGTH.start()
+    token.starts_with(SETUP_TOKEN_PREFIX)
+        && token.len() < *SETUP_TOKEN_LENGTH.start()
+        && token != PROXY_MANAGED_TOKEN
 }
 
 /// What is wrong with `token` as a token from `claude setup-token`, or
@@ -42,6 +49,11 @@ pub fn setup_token_problem(token: &str) -> Option<&'static str> {
     if token.starts_with("sk-ant-api") {
         return Some(
             "That is an API key, which bills per token. fctl only runs on subscriptions: run `claude setup-token` and paste its output.",
+        );
+    }
+    if token == PROXY_MANAGED_TOKEN {
+        return Some(
+            "That is the placeholder a sandbox such as sbx gives Claude Code in place of a real token. Run `claude setup-token` directly on your machine, outside the sandbox (if Claude Code isn't installed there, install it with `curl -fsSL https://claude.ai/install.sh | bash`), and paste the token it prints.",
         );
     }
     if !token.starts_with(SETUP_TOKEN_PREFIX)
@@ -173,6 +185,12 @@ mod tests {
         assert_eq!(setup_token(&format!("{TOKEN} ")).as_deref(), Ok(TOKEN));
         assert_eq!(setup_token("   \n"), Err(NOT_ONE));
         assert_eq!(setup_token(&TOKEN[..80]), Err(NOT_WHOLE));
+        // The placeholder from a sandbox that keeps the real token: made
+        // there, not on the machine.
+        assert!(
+            setup_token(" sk-ant-oat01-proxy-managed\n")
+                .is_err_and(|e| e.contains("outside the sandbox") && e.contains("install.sh"))
+        );
         assert!(
             setup_token("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")
                 .is_err_and(|e| e.contains("API key"))
@@ -189,6 +207,8 @@ mod tests {
         assert!(!setup_token_goes_on(""));
         assert!(!setup_token_goes_on("hunter2\n"));
         assert!(!setup_token_goes_on("sk-ant-api03-abc\n"));
+        // A sandbox's placeholder is all there is.
+        assert!(!setup_token_goes_on("sk-ant-oat01-proxy-managed\n"));
     }
 
     #[test]

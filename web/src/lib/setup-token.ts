@@ -4,6 +4,9 @@
 /** What every token from `claude setup-token` starts with. */
 export const SETUP_TOKEN_PREFIX = "sk-ant-oat01-";
 
+/** What `claude setup-token` prints in a sandbox that puts the real token in Claude's requests itself. */
+export const PROXY_MANAGED_TOKEN = "sk-ant-oat01-proxy-managed";
+
 /** How long one is, in characters. */
 export const SETUP_TOKEN_LENGTH = { min: 100, max: 120 } as const;
 
@@ -18,6 +21,13 @@ export function setupToken(pasted: string): { token: string; problem?: string } 
       token,
       problem:
         "That is an API key, which bills per token. fctl only runs on subscriptions: paste the token claude setup-token printed.",
+    };
+  // `claude setup-token` in a sandbox that keeps the real token out of it (sbx or similar) prints this.
+  if (token === PROXY_MANAGED_TOKEN)
+    return {
+      token,
+      problem:
+        "That is the placeholder a sandbox such as sbx gives Claude Code in place of a real token. Run claude setup-token directly on your machine, outside the sandbox (if Claude Code isn't installed there, install it with curl -fsSL https://claude.ai/install.sh | bash), and paste the token it prints.",
     };
   if (!token.startsWith(SETUP_TOKEN_PREFIX) || !/^[A-Za-z0-9_-]*$/.test(token))
     return {

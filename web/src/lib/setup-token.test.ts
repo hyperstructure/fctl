@@ -23,6 +23,9 @@ describe("setupToken", () => {
         "Paste the token claude setup-token printed: it starts with sk-ant-oat01-.",
       );
     expect(setupToken("sk-ant-api03-abc").problem).toContain("API key");
+    expect(setupToken(" sk-ant-oat01-proxy-managed\n").problem).toBe(
+      "That is the placeholder a sandbox such as sbx gives Claude Code in place of a real token. Run claude setup-token directly on your machine, outside the sandbox (if Claude Code isn't installed there, install it with curl -fsSL https://claude.ai/install.sh | bash), and paste the token it prints.",
+    );
   });
 
   it("says when it isn't all of one", () => {

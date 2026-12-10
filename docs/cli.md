@@ -1179,7 +1179,10 @@ fctl takes a token only as `claude setup-token` prints it: it starts with
 goes, so a token a terminal wrapped onto several lines comes whole: the
 prompt reads on until it has enough, or an empty line. Anything else, such
 as part of a token, is refused with what is wrong, in the CLI, the web app
-and `fctl host claude set-token` alike.
+and `fctl host claude set-token` alike. `sk-ant-oat01-proxy-managed` is
+what `claude setup-token` prints inside a sandbox such as sbx, which keeps
+the real token to itself: run it directly on your machine instead
+(`curl -fsSL https://claude.ai/install.sh | bash` installs Claude Code).
 
 A long-lived token runs out a year after `claude setup-token` made it.
 fctl can't read that day from the token: without `--made-at` it counts the
