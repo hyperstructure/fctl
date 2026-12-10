@@ -2,7 +2,7 @@
 
 use crate::config;
 use crate::style;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use fctl_domain::usage::{self as plan, Standing};
 use fctl_proto::api::{
@@ -534,9 +534,13 @@ pub async fn run(server: Option<&str>, cmd: ClaudeCmd, json: bool) -> Result<()>
                     println!();
                     println!("    {}", style::accent("claude setup-token"));
                     println!();
-                    crate::prompt::read_secret("Paste the token (input hidden): ")?
+                    crate::prompt::read_setup_token("Paste the token (input hidden): ")?
                 }
             };
+            // The control plane checks it too; this says what is wrong
+            // before anything is sent.
+            let token =
+                fctl_domain::claude::setup_token(&token).map_err(|problem| anyhow!("{problem}"))?;
             let me = api.add_claude_token(&token, label, made_at).await?;
             if json {
                 return style::print_json(&me);

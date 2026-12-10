@@ -2741,7 +2741,7 @@ mod tests {
         }))?)
     }
 
-    const CLAUDE_TOKEN: &str = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ-Xy3Q";
+    const CLAUDE_TOKEN: &str = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz0-Xy3Q";
 
     /// A spec whose Claude connection keeps its token on its owner's
     /// runners: the control plane sends it without one.

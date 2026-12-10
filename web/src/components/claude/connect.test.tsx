@@ -124,6 +124,9 @@ function type(input: HTMLInputElement | null, value: string) {
   });
 }
 
+/** 108 characters, as `claude setup-token`'s are. */
+const TOKEN = `sk-ant-oat01-${"aB3_-".repeat(19)}`;
+
 describe("connecting Claude", () => {
   it("recommends the long-lived token first, and says what each way gives and lacks", () => {
     const { view } = render([]);
@@ -161,22 +164,40 @@ describe("connecting Claude", () => {
     const input = view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]');
     expect(button(view, "Connect")?.disabled).toBe(true);
     expect(view.querySelectorAll('[aria-label="Done"]')).toHaveLength(0);
-    type(input, "  sk-ant-oat01-abc  ");
+    type(input, `  ${TOKEN.slice(0, 50)}\n  ${TOKEN.slice(50)}  `);
     // Having a token to paste means step 1 is done.
     expect(view.querySelectorAll('[aria-label="Done"]')).toHaveLength(1);
     const before = Date.now();
     await act(async () => button(view, "Connect")?.click());
     // Just made, as the steps above have people do: it runs out a year from now, exactly.
     const sent = claudeToken.mock.calls.at(-1)?.[0] as G.AddClaudeTokenRequest;
-    expect(sent.token).toBe("sk-ant-oat01-abc");
+    expect(sent.token).toBe(TOKEN);
     expect(sent.made_at).toBeGreaterThanOrEqual(before);
     expect(queryClient.getQueryData(keys.me)).toBe(connected);
     expect(ways.at(-1)).toBeNull();
   });
 
+  it("says what is wrong with something that isn't a whole token, and connects none", () => {
+    const { view } = render([], "token");
+    const input = view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]');
+    type(input, TOKEN.slice(0, 80));
+    expect(view.textContent).toContain(
+      "A token from claude setup-token has 100 to 120 characters, and this has 80",
+    );
+    expect(input?.getAttribute("aria-invalid")).toBe("true");
+    expect(button(view, "Connect")?.disabled).toBe(true);
+    type(input, "sk-ant-api03-abc");
+    expect(view.textContent).toContain("That is an API key");
+    expect(button(view, "Connect")?.disabled).toBe(true);
+    type(input, TOKEN);
+    expect(view.textContent).not.toContain("characters");
+    expect(input?.getAttribute("aria-invalid")).toBeNull();
+    expect(button(view, "Connect")?.disabled).toBe(false);
+  });
+
   it("asks when the token was made, and says when it runs out, or that fctl can only say around", async () => {
     const { view } = render([], "token");
-    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), "sk-ant-oat01-abc");
+    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), TOKEN);
     expect(view.textContent).toContain("When did claude setup-token make it?");
     expect(view.textContent).toMatch(
       /It runs out on .+, a year on\. fctl tells you a month and a week before\./,
@@ -192,32 +213,30 @@ describe("connecting Claude", () => {
     expect(view.textContent).toContain("It runs out on Mar 2, 2027, a year on.");
     await act(async () => button(view, "Connect")?.click());
     expect(claudeToken).toHaveBeenLastCalledWith({
-      token: "sk-ant-oat01-abc",
+      token: TOKEN,
       made_at: new Date(2026, 2, 2).getTime(),
     });
   });
 
   it("sends no date for a token nobody knows the age of, and says fctl counts a year from today", async () => {
     const { view } = render([], "token");
-    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), "sk-ant-oat01-abc");
+    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), TOKEN);
     act(() => radio(view, "unknown")?.click());
     expect(view.textContent).toMatch(
       /fctl counts a year from today and says it runs out around .+: it may be sooner\./,
     );
     await act(async () => button(view, "Connect")?.click());
-    expect(claudeToken).toHaveBeenLastCalledWith({ token: "sk-ant-oat01-abc", made_at: undefined });
+    expect(claudeToken).toHaveBeenLastCalledWith({ token: TOKEN, made_at: undefined });
   });
 
   it("keeps a pasted token, and who keeps it, while you look at the other way", () => {
     const { view } = render([], "token");
-    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), "sk-ant-oat01-abc");
+    type(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]'), TOKEN);
     act(() => radio(view, "runners")?.click());
     act(() => radio(view, "fctl")?.click());
     act(() => radio(view, "login")?.click());
     act(() => radio(view, "token")?.click());
-    expect(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]')?.value).toBe(
-      "sk-ant-oat01-abc",
-    );
+    expect(view.querySelector<HTMLInputElement>('input[aria-label="Token to paste"]')?.value).toBe(TOKEN);
     act(() => radio(view, "runners")?.click());
     act(() => radio(view, "login")?.click());
     act(() => radio(view, "token")?.click());

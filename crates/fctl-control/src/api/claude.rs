@@ -22,10 +22,8 @@ pub async fn list(ctx: &Ctx) -> AppResult<Response> {
 pub async fn add_token(ctx: &mut Ctx, req: &mut Request) -> AppResult<Response> {
     let body: AddClaudeTokenRequest = http::body(req).await?;
     let user = ctx.user()?.clone();
-    let token = body.token.trim().to_owned();
-    if let Some(problem) = fctl_domain::claude::setup_token_problem(&token) {
-        return Err(validation("token", problem));
-    }
+    let token =
+        fctl_domain::claude::setup_token(&body.token).map_err(|p| validation("token", p))?;
     let label = body
         .label
         .as_deref()

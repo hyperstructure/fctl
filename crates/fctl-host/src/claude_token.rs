@@ -11,7 +11,7 @@
 //! control plane goes through [`redact`] first, so that a token an agent
 //! prints (`printenv`, say) doesn't reach the transcript.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow};
 use fctl_proto::Millis;
 use fctl_proto::runner::{CLAUDE_STAND_IN, ClaudeCredential, RunnerClaudeToken};
 use serde_json::Value;
@@ -137,34 +137,27 @@ pub fn load(path: &Path) -> Result<Option<Kept>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
-    let token = text.trim();
-    if token.is_empty() {
+    if text.trim().is_empty() {
         return Ok(None);
     }
-    if let Some(problem) = fctl_domain::claude::setup_token_problem(token) {
-        bail!(
+    let token = fctl_domain::claude::setup_token(&text).map_err(|problem| {
+        anyhow!(
             "{} doesn't hold a token from `claude setup-token`: {problem}",
             path.display()
-        );
-    }
+        )
+    })?;
     let saved_at = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    Ok(Some(Kept {
-        token: token.to_owned(),
-        saved_at,
-    }))
+    Ok(Some(Kept { token, saved_at }))
 }
 
 /// Keeps `token` at `path`, readable only by its owner, in place of the
 /// one kept there before.
 pub fn save(path: &Path, token: &str) -> Result<()> {
-    let token = token.trim();
-    if let Some(problem) = fctl_domain::claude::setup_token_problem(token) {
-        bail!("{problem}");
-    }
+    let token = fctl_domain::claude::setup_token(token).map_err(|problem| anyhow!("{problem}"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -527,7 +520,7 @@ mod tests {
     use fctl_proto::CredentialId;
     use fctl_proto::runner::ClaudeCredentialKind;
 
-    const TOKEN: &str = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ-Xy3Q";
+    const TOKEN: &str = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz0-Xy3Q";
 
     fn credential(on_runners: bool) -> ClaudeCredential {
         ClaudeCredential {
@@ -584,6 +577,12 @@ mod tests {
         let refused = save(&path, key).err().map(|e| e.to_string());
         assert!(refused.is_some_and(|e| e.contains("API key")));
         assert!(!path.exists());
+        let cut = save(&path, &TOKEN[..60]).err().map(|e| e.to_string());
+        assert!(cut.is_some_and(|e| e.contains("100 to 120 characters")));
+        assert!(!path.exists());
+        // One a terminal wrapped onto lines is kept whole, on one line.
+        save(&path, &format!("{}\n  {}\n", &TOKEN[..50], &TOKEN[50..]))?;
+        assert_eq!(std::fs::read_to_string(&path)?, format!("{TOKEN}\n"));
         // Something else written there by hand isn't announced.
         std::fs::write(&path, "not a token\n")?;
         assert!(load(&path).is_err());
