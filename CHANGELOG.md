@@ -2,6 +2,20 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.7 (2026-12-10)
+
+### Features
+
+- Dismiss an agent's question without waking it ([#695](https://github.com/hyperstructure/fctl/pull/695))
+
+### Fixes
+
+- **web:** Move the caret with Home and End in text boxes on a Mac ([#694](https://github.com/hyperstructure/fctl/pull/694))
+- **web:** Name the autopilot in its copy rather than calling it "it" ([#693](https://github.com/hyperstructure/fctl/pull/693))
+- Let whoever turned review agents off turn them on again ([#696](https://github.com/hyperstructure/fctl/pull/696))
+- Take whitespace out of pasted Claude tokens and check their shape ([#699](https://github.com/hyperstructure/fctl/pull/699))
+- **host:** Let a review agent's microVM go as its run ends ([#700](https://github.com/hyperstructure/fctl/pull/700))
+
 ## 0.40.6 (2026-12-08)
 
 ### Fixes
