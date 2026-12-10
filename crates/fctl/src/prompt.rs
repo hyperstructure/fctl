@@ -24,12 +24,14 @@ pub fn read_secret(prompt: &str) -> Result<String> {
 /// Asks for a token from `claude setup-token` without showing what is
 /// typed, or reads it from stdin. A token pasted onto several lines (a
 /// terminal that wrapped it copies it so) is read whole, up to an empty
-/// line: one line alone would leave the rest for the shell to run.
+/// line: one line alone would leave the rest for the shell to run. The
+/// prompt shows only in a terminal, so that what a script pipes in leaves
+/// the output (`--json`) as it is.
 pub fn read_setup_token(prompt: &str) -> Result<String> {
-    print!("{prompt}");
-    std::io::stdout().flush()?;
     let tty = std::io::stdin().is_terminal();
     if tty {
+        print!("{prompt}");
+        std::io::stdout().flush()?;
         let _ = std::process::Command::new("stty").arg("-echo").status();
     }
     let r = setup_token_lines(&mut std::io::stdin().lock());
