@@ -978,8 +978,6 @@ fn snapshot_limit(spec: Option<&SessionSpec>) -> Option<u64> {
     }
 }
 
-/// Whether this run's spec asks its agent to save a snapshot as it stops:
-/// not known, so not said, for a run the host recovered after a restart.
 /// Whether a run's sandbox goes as the run ends rather than stops: a review
 /// agent's, with a driver that would keep it suspended for the session's
 /// next run (AWS Lambda's microVMs, which wait so for the runner's
@@ -991,6 +989,8 @@ fn lets_go(suspends: bool, spec: Option<&SessionSpec>) -> bool {
     suspends && spec.is_some_and(|s| s.review.is_some())
 }
 
+/// Whether this run's spec asks its agent to save a snapshot as it stops:
+/// not known, so not said, for a run the host recovered after a restart.
 fn saves_by_spec(spec: Option<&SessionSpec>) -> bool {
     spec.and_then(|s| s.snapshot.as_ref())
         .is_some_and(|s| s.save)
