@@ -4568,8 +4568,20 @@ a model that takes no effort level. fctl-agent reports it in the session
 state, and SessionDO writes it through to D1's `claude_effort`. `effort`
 stays the level the session asked for, which its runs pass to Claude, so a
 resumed session still follows its project's setting. Claude Code before
-`get_settings`, and agents before this, report none, and the session shows
-no effort level.
+`get_settings`, and agents before this, report none, and the session keeps
+showing the level it started at.
+
+Until Claude reports them, a session shows the model and effort level it
+will start on, as fctl-agent picks them for Claude: the ones it asked for,
+else its project's (`fctl_domain::settings::starts_on`, which
+`SessionRow::to_session` applies with the project's settings as
+`SESSION_SELECT` reads them). SessionDO's summary starts with them, so the
+page shows them from the moment the session is queued, while its sandbox
+is still being made. D1 keeps the summary's model and effort level only
+once the session has started (`kept_of`): before, `model` and `effort`
+hold what it asked for and `claude_effort` nothing, so a session queued
+before its project's settings change starts on the new ones. The project's
+effort level shows even for a model that takes none, until Claude says so.
 
 A session's owner changes both while it runs, with the lists beside the
 session page's message box or `fctl edit --model … --effort …`
