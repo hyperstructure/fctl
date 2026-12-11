@@ -1,6 +1,6 @@
 //! What a project's settings mean for its sessions.
 
-use fctl_proto::session::{DEFAULT_PULL_REQUEST_INSTRUCTIONS, ProjectSettings};
+use fctl_proto::session::{DEFAULT_PULL_REQUEST_INSTRUCTIONS, ProjectSettings, Session};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -40,17 +40,37 @@ pub fn session_env(settings: &ProjectSettings) -> BTreeMap<String, String> {
 }
 
 /// The model, or the effort level, a session shows before its Claude says
-/// which it works on: the one the session asked for, else its project's.
-/// Its agent passes Claude the same (`fctl-agent`'s launch spec), so the
-/// session shows what it will start on while its sandbox is still being
+/// which it works on: the one the session asked for, else its project's,
+/// as its agent passes them to Claude (`fctl-agent`'s launch spec), so
+/// that it shows what it will start on while its sandbox is still being
 /// made. `None`: Claude's own default, which only Claude can tell.
 pub fn starts_on(asked: Option<&str>, project: Option<&str>) -> Option<String> {
-    [asked, project]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|v| !v.is_empty())
-        .map(str::to_owned)
+    asked.or(project).map(str::to_owned)
+}
+
+/// The model and the effort level D1 keeps of a session's summary
+/// (`sessions.model`, `sessions.claude_effort`): Claude's, once it has
+/// started. Before, none: what it shows then comes from its project's
+/// settings ([`starts_on`]), which D1 would otherwise keep as its own, so
+/// that it started on them even after its project changed.
+pub fn kept_of(session: &Session) -> (Option<&str>, Option<&str>) {
+    kept(
+        session.started_at.is_some(),
+        session.model.as_deref(),
+        session.effort.as_deref(),
+    )
+}
+
+fn kept<'a>(
+    started: bool,
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    if started {
+        (model, effort)
+    } else {
+        (None, None)
+    }
 }
 
 /// A new project starts with claude.ai connectors off, so that people opt
@@ -218,9 +238,20 @@ mod tests {
             Some("opus")
         );
         assert_eq!(starts_on(None, Some("sonnet")).as_deref(), Some("sonnet"));
-        assert_eq!(starts_on(Some(" "), Some("high")).as_deref(), Some("high"));
-        assert_eq!(starts_on(None, Some("")), None);
+        // As its agent passes it to Claude.
+        assert_eq!(starts_on(Some(""), Some("sonnet")).as_deref(), Some(""));
         assert_eq!(starts_on(None, None), None);
+    }
+
+    #[test]
+    fn d1_keeps_a_sessions_model_and_effort_only_once_it_started() {
+        assert_eq!(kept(false, Some("sonnet"), Some("high")), (None, None));
+        assert_eq!(
+            kept(true, Some("sonnet"), Some("high")),
+            (Some("sonnet"), Some("high"))
+        );
+        // Its model takes no effort level.
+        assert_eq!(kept(true, Some("haiku"), None), (Some("haiku"), None));
     }
 
     fn settings(connectors: bool, env: &[(&str, &str)]) -> ProjectSettings {

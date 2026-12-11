@@ -1010,10 +1010,11 @@ impl SessionRow {
     }
 
     /// The effort level it works at: as Claude last reported it (none when
-    /// its model takes none), and until Claude has, the one it will start
-    /// at, or the one someone switched it to since.
+    /// its model takes none), which its SessionObject keeps in
+    /// `claude_effort` once it started; until then the one it will start
+    /// at.
     pub fn effort(&self) -> Option<String> {
-        if self.started_at.is_some() || self.claude_effort.is_some() {
+        if self.started_at.is_some() {
             return self.claude_effort.clone();
         }
         fctl_domain::settings::starts_on(self.effort.as_deref(), self.project_effort.as_deref())
@@ -1764,9 +1765,6 @@ mod tests {
     async fn a_queued_session_shows_what_it_asked_for() -> AppResult<()> {
         let got = shown(Some("opus"), Some("low"), None, None).await?;
         assert_eq!(got, (Some("opus".into()), Some("low".into())));
-        // Its owner switched the effort level before it started.
-        let got = shown(Some("opus"), Some("low"), Some("max"), None).await?;
-        assert_eq!(got, (Some("opus".into()), Some("max".into())));
         Ok(())
     }
 

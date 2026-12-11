@@ -6017,6 +6017,8 @@ impl SessionObject {
         let said = self.meta(SAID);
         let heard = self.meta(HEARD);
         let silence = self.meta(SILENCE);
+        // Before it starts, its project's show and D1 keeps what it asked for.
+        let (model, effort) = fctl_domain::settings::kept_of(s);
         // `requested_at` stays D1's while the summary has none: sessions from
         // before it took their `messaged_at` there (migration 0056).
         let res = crate::db::q(
@@ -6030,8 +6032,8 @@ impl SessionObject {
                 crate::db::s(s.status.as_str()),
                 crate::db::os(s.status_reason.as_deref()),
                 crate::db::on(s.resume_at),
-                crate::db::os(s.model.as_deref()),
-                crate::db::os(s.effort.as_deref()),
+                crate::db::os(model),
+                crate::db::os(effort),
                 crate::db::os(s.branch.as_deref()),
                 crate::db::os(rc.as_deref()),
                 crate::db::s(&stats),
