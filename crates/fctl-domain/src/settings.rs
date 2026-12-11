@@ -39,6 +39,20 @@ pub fn session_env(settings: &ProjectSettings) -> BTreeMap<String, String> {
     env
 }
 
+/// The model, or the effort level, a session shows before its Claude says
+/// which it works on: the one the session asked for, else its project's.
+/// Its agent passes Claude the same (`fctl-agent`'s launch spec), so the
+/// session shows what it will start on while its sandbox is still being
+/// made. `None`: Claude's own default, which only Claude can tell.
+pub fn starts_on(asked: Option<&str>, project: Option<&str>) -> Option<String> {
+    [asked, project]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
 /// A new project starts with claude.ai connectors off, so that people opt
 /// in: a create request that leaves `claude_ai_connectors` out (or sends no
 /// settings at all) gets `false`, though a `ProjectSettings` read without
@@ -196,6 +210,18 @@ pub fn pull_request_instructions(sent: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_session_starts_on_what_it_asked_for_else_its_projects() {
+        assert_eq!(
+            starts_on(Some("opus"), Some("sonnet")).as_deref(),
+            Some("opus")
+        );
+        assert_eq!(starts_on(None, Some("sonnet")).as_deref(), Some("sonnet"));
+        assert_eq!(starts_on(Some(" "), Some("high")).as_deref(), Some("high"));
+        assert_eq!(starts_on(None, Some("")), None);
+        assert_eq!(starts_on(None, None), None);
+    }
 
     fn settings(connectors: bool, env: &[(&str, &str)]) -> ProjectSettings {
         ProjectSettings {

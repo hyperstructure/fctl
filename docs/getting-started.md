@@ -449,12 +449,15 @@ for it: ○ low, ◐ medium, ● high, ◉ extra high, ◈ max. In the terminal:
 
 The same two lists sit beside the message box of a session you own, to
 change them as it runs: plan at extra high effort, say, then build at
-medium (`fctl edit my-app#12 --effort medium`). Claude works on the new
-ones from its next step, and the session resumes on them. Claude's prompt
-cache spares it reading the whole conversation again at each step: a new
-effort level keeps it on the models Claude sends the level to with each
-turn, Opus 5.5 among them, but a new model can't use it, so the page asks
-before it switches (and before an effort change that would lose it too).
+medium (`fctl edit my-app#12 --effort medium`). From the moment it is
+queued they show the ones it will start on, the project's where it asked
+for none (as a session from Slack does), until Claude says which it works
+on. Claude works on the new ones from its next step, and the session
+resumes on them. Claude's prompt cache spares it reading the whole
+conversation again at each step: a new effort level keeps it on the models
+Claude sends the level to with each turn, Opus 5.5 among them, but a new
+model can't use it, so the page asks before it switches (and before an
+effort change that would lose it too).
 
 To show the agent what you mean, attach screenshots and files: with the
 paperclip, by pasting them into the message box, or by dropping them on the
