@@ -895,6 +895,12 @@ pub struct SessionRow {
     /// What its project's settings let agents do on GitHub now.
     #[serde(default)]
     pub project_github_access: Option<String>,
+    /// The model and effort level its project's settings give sessions
+    /// that ask for none, which it shows until it starts.
+    #[serde(default)]
+    pub project_model: Option<String>,
+    #[serde(default)]
+    pub project_effort: Option<String>,
     /// Its agent reaches the GitHub issues of the repositories it writes
     /// to, whatever its project's tracker says
     /// (`fctl_domain::tickets::session_issues`).
@@ -992,6 +998,26 @@ impl SessionRow {
             id: ScheduleId(self.schedule_id.clone()?),
             name: self.schedule_name.clone(),
         })
+    }
+
+    /// The model it works on: Claude's since it started, which its
+    /// SessionObject keeps in `model`; until then the one it will start on.
+    pub fn model(&self) -> Option<String> {
+        if self.started_at.is_some() {
+            return self.model.clone();
+        }
+        fctl_domain::settings::starts_on(self.model.as_deref(), self.project_model.as_deref())
+    }
+
+    /// The effort level it works at: as Claude last reported it (none when
+    /// its model takes none), which its SessionObject keeps in
+    /// `claude_effort` once it started; until then the one it will start
+    /// at.
+    pub fn effort(&self) -> Option<String> {
+        if self.started_at.is_some() {
+            return self.claude_effort.clone();
+        }
+        fctl_domain::settings::starts_on(self.effort.as_deref(), self.project_effort.as_deref())
     }
 
     /// What its agent may do on GitHub now, as its tokens are minted and
@@ -1092,8 +1118,8 @@ impl SessionRow {
                     }),
                     _ => None,
                 },
-                model: self.model.clone(),
-                effort: self.claude_effort.clone(),
+                model: self.model(),
+                effort: self.effort(),
                 github_access: Some(self.github_access()),
                 github_issues: self.github_issues.then_some(true),
                 remote_control: self
@@ -1143,7 +1169,7 @@ pub const SESSION_SELECT: &str = concat!(
     s.credential_id, CASE WHEN cc.user_id = ?1 THEN s.credential_id END AS my_credential_id, cc.user_id AS claude_user_id, ccu.name AS claude_user_name, ccu.avatar_url AS claude_user_avatar, \
     s.runner_id, r.name AS runner_name, s.branch, s.base_branch, s.model, s.effort, \
     s.claude_effort, s.claude_session_id, s.pr_number, s.pr_url, s.pr_title, s.pr_state, s.pull_requests, s.remote_control, s.stats, s.archived, \
-    s.github_access, json_extract(p.settings, '$.github_access') AS project_github_access, s.github_issues, \
+    s.github_access, json_extract(p.settings, '$.github_access') AS project_github_access, json_extract(p.settings, '$.model') AS project_model, json_extract(p.settings, '$.effort') AS project_effort, s.github_issues, \
     s.created_at, s.updated_at, s.started_at, s.ended_at, s.last_activity_at, s.messaged_at, s.requested_at, \
     m.role AS member_role, sh.role AS share_role, f.user_id IS NOT NULL AS following, \
     rv.repo AS review_repo, rv.number AS review_number, rv.url AS review_pr_url, rv.title AS review_title, \
@@ -1685,4 +1711,68 @@ pub struct CredentialSecret {
     pub refresh_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use crate::db::{os, q};
+    use crate::error::AppResult;
+    use crate::error::internal;
+    use crate::testing;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    /// A session of a project whose agents work on Sonnet at high effort,
+    /// as `SessionObject` and the API see it.
+    async fn shown(
+        model: Option<&str>,
+        effort: Option<&str>,
+        claude_effort: Option<&str>,
+        started_at: Option<i64>,
+    ) -> AppResult<(Option<String>, Option<String>)> {
+        let db = testing::database();
+        for sql in [
+            "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('usr_ada', 'ada@example.com', 'Ada', 0, 0)",
+            "INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('wsp_acme', 'acme', 'Acme', 0, 0)",
+            "INSERT INTO projects (id, slug, name, repo_owner, repo_name, created_by, created_at, updated_at, workspace_id, settings) \
+             VALUES ('prj_web', 'web', 'Web', 'acme', 'web', 'usr_ada', 0, 0, 'wsp_acme', '{\"model\":\"sonnet\",\"effort\":\"high\"}')",
+        ] {
+            q(&db, sql, &[])?.run().await?;
+        }
+        q(
+            &db,
+            "INSERT INTO sessions (id, project_id, number, title, prompt, status, created_by, claude_session_id, \
+             model, effort, claude_effort, started_at, created_at, updated_at) \
+             VALUES ('ses_1', 'prj_web', 1, 'Fix it', 'Fix it', 'queued', 'usr_ada', 'c', ?, ?, ?, ?, 0, 0)",
+            &[os(model), os(effort), os(claude_effort), crate::db::on(started_at)],
+        )?
+        .run()
+        .await?;
+        let row = crate::spec::session_row(&db, "ses_1")
+            .await?
+            .ok_or_else(|| internal("no session"))?;
+        let session = row.to_session(None);
+        Ok((session.model, session.effort))
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_queued_session_shows_its_projects_model_and_effort() -> AppResult<()> {
+        let got = shown(None, None, None, None).await?;
+        assert_eq!(got, (Some("sonnet".into()), Some("high".into())));
+        Ok(())
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_queued_session_shows_what_it_asked_for() -> AppResult<()> {
+        let got = shown(Some("opus"), Some("low"), None, None).await?;
+        assert_eq!(got, (Some("opus".into()), Some("low".into())));
+        Ok(())
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_started_session_shows_what_claude_said() -> AppResult<()> {
+        // Its model takes no effort level.
+        let got = shown(Some("claude-haiku-5-5"), None, None, Some(1)).await?;
+        assert_eq!(got, (Some("claude-haiku-5-5".into()), None));
+        Ok(())
+    }
 }

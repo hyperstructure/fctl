@@ -1474,14 +1474,19 @@ pub struct Session {
     pub runner: Option<RunnerRef>,
     /// The model Claude works on, as its agent last reported it, or the one
     /// its owner switched it to since (`UpdateSessionRequest::model`), until
-    /// it does. Before Claude starts, the one the session asked for. By the
-    /// name it was asked for (`opus`) while Claude works on the model that
-    /// name took it to; by the model's ID on Claude's default.
+    /// it does. Before Claude starts, the one it will start on: the one the
+    /// session asked for, else its project's (absent on Claude's default,
+    /// and from control planes before that, which say only the one it
+    /// asked for). By the name it was asked for (`opus`) while Claude works
+    /// on the model that name took it to; by the model's ID on Claude's
+    /// default.
     pub model: Option<String>,
     /// The effort level Claude works at (`low` … `max`), as its agent last
     /// reported it, or the one its owner asked for since, until it does.
-    /// Absent until Claude starts, when its model takes no effort level,
-    /// and from agents and control planes before it.
+    /// Before Claude reports one, the one it will start at: the one the
+    /// session asked for, else its project's. Absent on Claude's default,
+    /// when its model takes no effort level, and from agents before it;
+    /// from control planes before that, until Claude starts.
     pub effort: Option<String>,
     /// What its agent may do on GitHub, within its project's
     /// `github_access` as it is now. Absent: push, as from control planes
