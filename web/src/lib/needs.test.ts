@@ -167,6 +167,27 @@ describe("what needs you", () => {
     expect(needsOf("usr_noor", [asking], NOW, new Set()).map((x) => x.kind)).toEqual(["asking"]);
   });
 
+  it("leaves out an autopilot's own session, which rests between wakes, unless its agent asks something", () => {
+    const autopilot = { role: "pilot", project_id: "prj_shop", project_slug: "shop" } as const;
+    const resting = session({
+      status: "idle",
+      status_reason: "Waiting for a message",
+      autopilot,
+      following: true,
+    });
+    const failed = session({ status: "failed", ended_at: NOW - 60_000, autopilot, following: true });
+    const paused = session({ status: "paused", autopilot, following: true });
+    const asking = session({
+      status: "idle",
+      autopilot,
+      following: true,
+      question: { text: "Which domain?", asked_at: NOW },
+    });
+    const all = [resting, failed, paused, asking];
+    for (const piloted of [undefined, new Set(["prj_shop"]), new Set<string>()])
+      expect(needsOf("usr_noor", all, NOW, piloted).map((x) => x.s.id)).toEqual([asking.id]);
+  });
+
   it("is nothing until it is known who you are, since the lists hold other people's sessions", () => {
     const asking = session({ status: "idle", question: { text: "Keep øre?", asked_at: NOW } });
     expect(needsOf(undefined, [asking], NOW)).toEqual([]);

@@ -32,6 +32,9 @@ export const FAILED_FOR = 24 * 3_600_000;
  * Nothing until it is known who `me` is: the lists hold other people's sessions too. An autopilot
  * that is on looks after the sessions it started (`piloted`: the ids of its home projects; while
  * they aren't known, every autopilot is taken to be on); those of one paused or off are anyone's.
+ * An autopilot's own session is the autopilot's whatever its state, as its notifications are
+ * (`fctl_domain::notify::Audience`): it rests between wakes, which is no reply it waits for, and
+ * asks people through its tab, so only a question its agent asks there counts.
  */
 export function needsOf(
   me: string | undefined,
@@ -53,6 +56,8 @@ export function needsOf(
     // for them, and those of an autopilot that is paused or off for whoever started them.
     if (s.autopilot && !s.following && (!piloted || piloted.has(s.autopilot.project_id))) continue;
     if (s.created_by?.id !== me && !s.following) continue;
+    // Its own session: its owner follows it, to hear what it asks.
+    if (s.autopilot?.role === "pilot" && !s.question) continue;
     const need = needOf(s, now);
     if (need) out.push(need);
   }
