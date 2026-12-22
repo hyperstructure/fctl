@@ -26,7 +26,7 @@ import {
   UserRoundCog,
   X,
 } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconPicker } from "@/components/project/icon-picker";
 import { ProjectIcon, ProjectMark } from "@/components/project/project-icon";
 import { AgentFloorIcon, AutopilotIcon, Logo, PullRequestIcon, StatusDot, toast } from "@/components/ui";
@@ -54,11 +54,12 @@ import {
   useWorkspaces,
   useYourSessions,
 } from "@/lib/queries";
+import { followFade, revealBy, shows } from "@/lib/scroll-fade";
 import { type Ask, asksOf } from "@/lib/service-accounts";
 import { useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type SidebarProject, type SidebarWorkspace, useSidebarLists } from "@/lib/sidebar";
 import { foldKeys } from "@/lib/sidebar-layout";
-import { type Sortable, useSortable } from "@/lib/sortable";
+import { type Sortable, scrollParent, useSortable } from "@/lib/sortable";
 import {
   createsAnother,
   createsProjects,
@@ -325,10 +326,13 @@ function Tree({
       <div className="px-3">
         <SearchButton onPalette={onPalette} />
       </div>
-      {/* On phones the views scroll with the workspaces, as Needs you open can fill much of the
-          drawer; wider, they stay put above the workspaces, which scroll on their own. */}
-      <div className="flex min-h-0 flex-1 flex-col max-md:overflow-y-auto max-md:overscroll-contain">
-        <nav aria-label="Views" className="mt-3 flex shrink-0 flex-col gap-px px-3">
+      {/* On phones, and in a window too low to divide, the views scroll with the workspaces, as Needs
+          you open can fill much of the drawer. Otherwise the views stay put, and Needs you's list and
+          the workspaces each scroll on their own once they don't both fit. A grid's rows grow alike
+          until one has all it holds: past the views' own three rows (6.875rem), which come first, the
+          list and the workspaces get half of what is left each, or what the other doesn't need. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain roomy:grid roomy:grid-cols-1 roomy:grid-rows-[minmax(6.875rem,max-content)_minmax(0,auto)] roomy:overflow-visible">
+        <nav aria-label="Views" className="mt-3 flex min-h-0 shrink-0 flex-col gap-px px-3">
           <FloorLink active={path === "/"} working={data.working} onClick={onNavigate} />
           <NeedsYou
             needs={data.needs}
@@ -352,7 +356,7 @@ function Tree({
                 : `${data.pulls.length} open`
             }${data.mine ? " from your sessions" : ""}`}
             className={cn(
-              "group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors duration-150",
+              "group flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors duration-150",
               allPulls ? HERE : "text-ink-3 hover:bg-hover hover:text-ink",
             )}
           >
@@ -372,7 +376,7 @@ function Tree({
         </nav>
         <nav
           aria-label="Workspaces"
-          className="mt-4 flex flex-1 flex-col gap-4 px-3 pb-4 md:min-h-0 md:overflow-y-auto"
+          className="mt-4 flex flex-1 flex-col gap-4 px-3 pb-4 roomy:min-h-0 roomy:overflow-y-auto"
         >
           {data.workspaces?.invitations.map((i) => (
             <Link
@@ -455,7 +459,10 @@ function useNeedsOpen(): [boolean, (open: boolean) => void] {
   ];
 }
 
-/** What needs you, which opens into its list in place: each with what it needs, where, and since when. */
+/**
+ * What needs you, which opens into its list in place: each with what it needs, where, and since when.
+ * Its row keeps its height, and the list takes what the sidebar has for it (Tree), scrolling past that.
+ */
 function NeedsYou({
   needs,
   asks: autopilotAsks,
@@ -482,14 +489,14 @@ function NeedsYou({
   const n = needs.length + autopilotAsks.length + accounts.length;
   const asks = needs.filter((x) => x.kind === "asking").length + autopilotAsks.length + accounts.length;
   return (
-    <div>
+    <div className="flex min-h-0 flex-col">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open && n > 0}
         disabled={n === 0}
         className={cn(
-          "group flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] transition-colors duration-150",
+          "group flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] transition-colors duration-150",
           n === 0 ? "text-ink-4" : "text-ink-3 hover:bg-hover hover:text-ink",
         )}
       >
@@ -512,20 +519,19 @@ function NeedsYou({
           />
         )}
       </button>
-      {/* Closed, its links are out of the way of Tab and screen readers too. */}
+      {/* Closed, its links are out of the way of Tab and screen readers too. The list spans both rows:
+          only the first makes room for it, and where that is less than the list is tall, the second
+          takes what the first leaves, so that the list fills the room it has at every step. */}
       <div
         inert={!(open && n > 0)}
         className={cn(
-          "grid transition-[grid-template-rows] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
-          open && n > 0 ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+          "grid min-h-0 transition-[grid-template-rows] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
+          open && n > 0 ? "grid-rows-[1fr_auto]" : "grid-rows-[0fr_auto]",
         )}
       >
-        <div className="min-h-0 overflow-hidden">
+        <div className="row-span-2 flex min-h-0 flex-col overflow-hidden">
           {n > 0 && (
-            <ul
-              aria-label="What needs you"
-              className="mt-0.5 mb-1 flex flex-col gap-px rounded-lg bg-sunken/50 p-1 shadow-[inset_0_0_0_1px_var(--c-line)]"
-            >
+            <NeedsBox session={session}>
               {autopilotAsks.map((x) => (
                 <li key={x.ask.id}>
                   <AutopilotAskLink
@@ -552,9 +558,58 @@ function NeedsYou({
                   />
                 </li>
               ))}
-            </ul>
+            </NeedsBox>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The inset box Needs you's list is in. Where the list is taller than its room it scrolls, fading at the
+ * edges with more past them. Going to another `session` it lists, from anywhere, brings that one into
+ * view, so that G then N goes on through those below the fold; otherwise it stays where the reader
+ * left it.
+ */
+function NeedsBox({ session, children }: { session?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (box.current ? followFade(box.current) : undefined), []);
+  const last = useRef(session);
+  useLayoutEffect(() => {
+    if (last.current === session) return;
+    last.current = session;
+    const el = box.current;
+    // Not by aria-current, which the router gives the asks of an autopilot whose tab is open too.
+    const rows = [...(el?.querySelectorAll<HTMLElement>("[data-session]") ?? [])];
+    const row = rows.find((r) => r.dataset.session === session);
+    if (!row) return;
+    // The box, or in a low window the column that it and the workspaces are in. That one stays put
+    // while the list is closed, and where it shows the session already, under its project: the link
+    // just followed there would scroll away.
+    const scroller = scrollParent(row);
+    if (scroller !== el) {
+      const others = [...scroller.querySelectorAll("a")].filter(
+        (a) => a !== row && a.getAttribute("href") === row.getAttribute("href"),
+      );
+      const seen = scroller.getBoundingClientRect();
+      if (row.closest("[inert]") || others.some((a) => shows(seen, a.getBoundingClientRect()))) return;
+    }
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const by = revealBy(scroller.getBoundingClientRect(), row.getBoundingClientRect());
+    if (by) scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+  }, [session]);
+  return (
+    <div className="mt-0.5 mb-1 flex min-h-0 flex-col rounded-lg bg-sunken/50 shadow-[inset_0_0_0_1px_var(--c-line)]">
+      {/* Tab goes to its rows, not to the box itself, as it would in Firefox. */}
+      <div
+        ref={box}
+        tabIndex={-1}
+        className="scroll-fade min-h-0 roomy:scroll-py-7 roomy:overflow-y-auto roomy:overscroll-contain"
+      >
+        <ul aria-label="What needs you" className="flex flex-col gap-px p-1">
+          {children}
+        </ul>
       </div>
     </div>
   );
@@ -594,6 +649,7 @@ function NeedLink({
       to="/s/$id"
       params={{ id: s.id }}
       onClick={onNavigate}
+      data-session={s.id}
       title={`${s.title}\n${says}`}
       className={cn(
         "group flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-150",

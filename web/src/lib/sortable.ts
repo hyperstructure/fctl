@@ -98,7 +98,7 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** The nearest ancestor that scrolls vertically. */
-function scrollParent(el: HTMLElement): HTMLElement {
+export function scrollParent(el: HTMLElement): HTMLElement {
   for (let p = el.parentElement; p; p = p.parentElement) {
     const { overflowY } = getComputedStyle(p);
     if (overflowY === "auto" || overflowY === "scroll") return p;

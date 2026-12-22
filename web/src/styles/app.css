@@ -49,6 +49,21 @@
   }
 }
 
+/* Beside the page (md, 768 px and wider), in a window high enough that the sidebar's parts can each
+   have a share of it. In a lower one, as on a phone, they scroll as one column. */
+@custom-variant roomy (@media (width >= 48rem) and (height >= 600px));
+
+/* A box that scrolls, fading out at the edges with more past them (lib/scroll-fade.ts says how far). */
+@utility scroll-fade {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-above, 0px),
+    #000 calc(100% - var(--fade-below, 0px)),
+    transparent
+  );
+}
+
 /* Words laid on a scene (the Agent Floor's greeting, the sign-in pages): a halo of the page's
    color around each letter lifts them off the scene's threads and planet, in both themes,
    without a box around them. text-halo-lg is for display text. */
