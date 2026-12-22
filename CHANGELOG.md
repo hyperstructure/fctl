@@ -2,6 +2,19 @@
 
 What changed in each fctl release, from its Conventional Commits (`cargo xtask release` writes this file).
 
+## 0.40.8 (2026-12-22)
+
+### Fixes
+
+- **control:** Show a session's model and effort before Claude starts ([#701](https://github.com/hyperstructure/fctl/pull/701))
+- **web:** Keep an autopilot's resting session out of Needs you ([#704](https://github.com/hyperstructure/fctl/pull/704))
+- **web:** Keep a long Needs you list inside the sidebar ([#705](https://github.com/hyperstructure/fctl/pull/705))
+
+### Other changes
+
+- **deps:** Bump vite from 8.3.4 to 8.4.4 ([#703](https://github.com/hyperstructure/fctl/pull/703))
+- Update Rust to 1.100.1 ([#702](https://github.com/hyperstructure/fctl/pull/702))
+
 ## 0.40.7 (2026-12-10)
 
 ### Features
