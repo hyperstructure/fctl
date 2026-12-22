@@ -3247,7 +3247,10 @@ sessions to do it, and sets up what the work needs, as far as they let it
    notifies only of what it asks, and of its own sessions failing four
    times in a row, and each day they go on failing, while fctl goes on
    trying
-   ([Notifications](#notifications)).
+   ([Notifications](#notifications)). *Needs you* likewise shows its own
+   session only while its agent asks something (`fctl ask`): its rests
+   between wakes wait for no reply, and what it asks people with
+   `fctl autopilot ask` comes through the asks' own list.
 3. **Waking** (`crate::autopilots`). ScheduleObject's alarm, which starts
    schedules' runs, wakes autopilots too: at the earliest of the two, each
    wake claimed in D1 (`autopilots.wake_at`) as a run is. It wakes at its
