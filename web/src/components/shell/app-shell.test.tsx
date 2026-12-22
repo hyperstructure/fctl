@@ -669,7 +669,7 @@ describe("what needs you", () => {
     // Room for 100 px of its 300, 100 for each.
     const list = sidebar.container.querySelector('ul[aria-label="What needs you"]');
     const box = list?.parentElement as HTMLElement;
-    Object.defineProperties(box, { clientHeight: { value: 100 }, scrollHeight: { value: 300 } });
+    box.style.overflowY = "auto";
     box.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect;
     const rows = [...box.querySelectorAll("a")];
     rows.forEach((row, i) => {

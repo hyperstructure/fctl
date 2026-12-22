@@ -59,7 +59,7 @@ import { type Ask, asksOf } from "@/lib/service-accounts";
 import { useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type SidebarProject, type SidebarWorkspace, useSidebarLists } from "@/lib/sidebar";
 import { foldKeys } from "@/lib/sidebar-layout";
-import { type Sortable, useSortable } from "@/lib/sortable";
+import { type Sortable, scrollParent, useSortable } from "@/lib/sortable";
 import {
   createsAnother,
   createsProjects,
@@ -519,15 +519,17 @@ function NeedsYou({
           />
         )}
       </button>
-      {/* Closed, its links are out of the way of Tab and screen readers too. */}
+      {/* Closed, its links are out of the way of Tab and screen readers too. The list spans both rows:
+          only the first makes room for it, and where that is less than the list is tall, the second
+          takes what the first leaves, so that the list fills the room it has at every step. */}
       <div
         inert={!(open && n > 0)}
         className={cn(
           "grid min-h-0 transition-[grid-template-rows] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
-          open && n > 0 ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+          open && n > 0 ? "grid-rows-[1fr_auto]" : "grid-rows-[0fr_auto]",
         )}
       >
-        <div className="flex min-h-0 flex-col overflow-hidden">
+        <div className="row-span-2 flex min-h-0 flex-col overflow-hidden">
           {n > 0 && (
             <NeedsBox session={session}>
               {autopilotAsks.map((x) => (
@@ -581,15 +583,20 @@ function NeedsBox({ session, children }: { session?: string; children: ReactNode
     // Not by aria-current, which the router gives the asks of an autopilot whose tab is open too.
     const rows = [...(el?.querySelectorAll<HTMLElement>("[data-session]") ?? [])];
     const row = rows.find((r) => r.dataset.session === session);
-    if (!el || !row || el.scrollHeight <= el.clientHeight) return;
+    if (!row) return;
+    // The box, or in a low window the column it is in, which a closed list has no row to show in.
+    const scroller = scrollParent(row);
+    if (scroller !== el && row.closest("[inert]")) return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const by = revealBy(el.getBoundingClientRect(), row.getBoundingClientRect());
-    if (by) el.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+    const by = revealBy(scroller.getBoundingClientRect(), row.getBoundingClientRect());
+    if (by) scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
   }, [session]);
   return (
     <div className="mt-0.5 mb-1 flex min-h-0 flex-col rounded-lg bg-sunken/50 shadow-[inset_0_0_0_1px_var(--c-line)]">
+      {/* Tab goes to its rows, not to the box itself, as it would in Firefox. */}
       <div
         ref={box}
+        tabIndex={-1}
         className="scroll-fade min-h-0 roomy:scroll-py-7 roomy:overflow-y-auto roomy:overscroll-contain"
       >
         <ul aria-label="What needs you" className="flex flex-col gap-px p-1">
