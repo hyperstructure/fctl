@@ -20,3 +20,7 @@ tar = "0.4.46"
 toml.workspace = true
 # Plain HTTP to the local dev stack only.
 ureq = { version = "3.4.2", default-features = false, features = ["json"] }
+
+# Development automation, not shipped: it unwraps freely, so it keeps out of
+# the workspace's lints.
+[lints]
