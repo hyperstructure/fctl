@@ -102,7 +102,7 @@ export function FloorLink({
       onPointerLeave={leave}
       data-lit={lit || undefined}
       className={cn(
-        "group relative isolate flex h-8 items-center gap-2.5 overflow-hidden rounded-md px-2.5 text-[13.5px] transition-colors duration-150",
+        "group relative isolate flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-md px-2.5 text-[13.5px] transition-colors duration-150",
         active
           ? "bg-raised text-ink shadow-[inset_0_0_0_1px_var(--c-line)]"
           : "text-ink-3 hover:bg-hover/60 hover:text-ink",

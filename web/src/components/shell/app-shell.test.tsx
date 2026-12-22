@@ -651,6 +651,23 @@ describe("what needs you", () => {
     expect(list()?.closest("[inert]")).not.toBeNull();
   });
 
+  it("marks the session the page shows", async () => {
+    const waits = (n: number) =>
+      session(n, `Session ${n}`, "idle", "prj_web", {
+        created_by: ada,
+        updated_at: n,
+        last_activity_at: n,
+        status_reason: "Waiting for a message",
+      });
+    const sidebar = reload("/s/ses_8");
+    await sidebar.come({ workspaces, projects, sessions: [working, [waits(9), waits(8)]] });
+    const list = sidebar.container.querySelector('ul[aria-label="What needs you"]');
+    expect([...(list?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("aria-current"))).toEqual([
+      null,
+      "page",
+    ]);
+  });
+
   it("folds into a rail of the projects' icons, and unfolds from it", async () => {
     const onFold = vi.fn();
     const sidebar = reload("/", () => {}, { folded: true, onFold });
