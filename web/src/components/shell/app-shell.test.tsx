@@ -686,6 +686,34 @@ describe("what needs you", () => {
     expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
+  it("in a low window, scrolls its column only to a session the column doesn't show already", async () => {
+    const waits = session(9, "Fix the build", "idle", "prj_web", {
+      created_by: ada,
+      updated_at: 9,
+      status_reason: "Waiting for a message",
+    });
+    const sidebar = reload("/");
+    await sidebar.come({ workspaces, projects, sessions: [recent, [waits]] });
+    // The list and the workspaces scroll as one, here past the list: its row is above what shows.
+    const column = sidebar.container.querySelector('nav[aria-label="Views"]')?.parentElement as HTMLElement;
+    column.style.overflowY = "auto";
+    column.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+    const scrolled = vi.fn();
+    column.scrollBy = scrolled;
+    const [need, line] = sidebar.container.querySelectorAll<HTMLElement>('a[href="/s/ses_9"]');
+    if (!need || !line) throw new Error("it is in Needs you and under its project");
+    need.getBoundingClientRect = () => ({ top: -200, bottom: -150 }) as DOMRect;
+    // Followed under its project, its link stays under the pointer.
+    line.getBoundingClientRect = () => ({ top: 100, bottom: 128 }) as DOMRect;
+    sidebar.go("/s/ses_9");
+    expect(scrolled).not.toHaveBeenCalled();
+    // G then N, with that link past the end.
+    sidebar.go("/");
+    line.getBoundingClientRect = () => ({ top: 400, bottom: 428 }) as DOMRect;
+    sidebar.go("/s/ses_9");
+    expect(scrolled.mock.calls.map(([to]) => to.top)).toEqual([-200 - FADE]);
+  });
+
   it("folds into a rail of the projects' icons, and unfolds from it", async () => {
     const onFold = vi.fn();
     const sidebar = reload("/", () => {}, { folded: true, onFold });

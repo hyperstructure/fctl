@@ -538,8 +538,8 @@ started.
   you, a failure, failed checks, a pull request an agent finished, a reply
   it waits for (unless its pull requests are all merged or closed and
   nobody wrote to it since but to answer what it asked: its work is
-  done). A long list scrolls in its own box, so your workspaces keep
-  their room below it. Its count shows in the
+  done). Beside the page, in a window high enough, a long list scrolls in
+  its own box, so your workspaces keep their room below it. Its count shows in the
   browser's tab, and on fctl's icon where you installed it. **Pull requests** opens the pull requests agents
   opened in the sessions you started, sorted by what each needs next; turn
   **Mine** off there for everyone's, and the sidebar counts them too. The

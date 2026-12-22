@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FADE, fadeOf, followFade, revealBy } from "./scroll-fade";
+import { FADE, fadeOf, followFade, revealBy, shows } from "./scroll-fade";
 
 /** A box 300 px high that holds 700 px, scrolled to `scrollTop`. */
 const at = (scrollTop: number) => ({ scrollTop, clientHeight: 300, scrollHeight: 700 });
@@ -46,6 +46,12 @@ describe("bringing a row of it into view", () => {
     expect(revealBy(box, { top: 200, bottom: 260 })).toBe(0);
     expect(revealBy(box, { top: 380, bottom: 440 })).toBe(40 + FADE);
     expect(revealBy(box, { top: 80, bottom: 140 })).toBe(-20 - FADE);
+  });
+
+  it("tells a row that shows, if only in part, from one past an edge", () => {
+    expect(shows(box, { top: 390, bottom: 450 })).toBe(true);
+    expect(shows(box, { top: 400, bottom: 460 })).toBe(false);
+    expect(shows(box, { top: 40, bottom: 100 })).toBe(false);
   });
 
   it("shows the top of one taller than the box", () => {

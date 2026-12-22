@@ -54,7 +54,7 @@ import {
   useWorkspaces,
   useYourSessions,
 } from "@/lib/queries";
-import { followFade, revealBy } from "@/lib/scroll-fade";
+import { followFade, revealBy, shows } from "@/lib/scroll-fade";
 import { type Ask, asksOf } from "@/lib/service-accounts";
 import { useShortcut, withShortcut } from "@/lib/shortcuts";
 import { type SidebarProject, type SidebarWorkspace, useSidebarLists } from "@/lib/sidebar";
@@ -584,9 +584,17 @@ function NeedsBox({ session, children }: { session?: string; children: ReactNode
     const rows = [...(el?.querySelectorAll<HTMLElement>("[data-session]") ?? [])];
     const row = rows.find((r) => r.dataset.session === session);
     if (!row) return;
-    // The box, or in a low window the column it is in, which a closed list has no row to show in.
+    // The box, or in a low window the column that it and the workspaces are in. That one stays put
+    // while the list is closed, and where it shows the session already, under its project: the link
+    // just followed there would scroll away.
     const scroller = scrollParent(row);
-    if (scroller !== el && row.closest("[inert]")) return;
+    if (scroller !== el) {
+      const others = [...scroller.querySelectorAll("a")].filter(
+        (a) => a !== row && a.getAttribute("href") === row.getAttribute("href"),
+      );
+      const seen = scroller.getBoundingClientRect();
+      if (row.closest("[inert]") || others.some((a) => shows(seen, a.getBoundingClientRect()))) return;
+    }
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const by = revealBy(scroller.getBoundingClientRect(), row.getBoundingClientRect());
     if (by) scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });

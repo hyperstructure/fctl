@@ -33,6 +33,11 @@ export function followFade(el: HTMLElement): () => void {
   };
 }
 
+/** Whether any of `row` shows in a box. */
+export function shows(box: Pick<DOMRect, "top" | "bottom">, row: Pick<DOMRect, "top" | "bottom">): boolean {
+  return row.bottom > box.top && row.top < box.bottom;
+}
+
 /**
  * How far to scroll a box so that `row` in it shows whole, clear of the edges that fade: 0 when it
  * does already.
