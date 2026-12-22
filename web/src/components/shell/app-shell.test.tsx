@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as G from "@/gen";
 import { PULLS_QUERY } from "@/lib/pull-list";
 import { keys } from "@/lib/queries";
+import { FADE } from "@/lib/scroll-fade";
 import { forgetSidebar, keepSidebar } from "@/lib/sidebar";
 import { AppShell, Sidebar } from "./app-shell";
 
@@ -113,18 +114,22 @@ function reload(
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  act(() =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <Sidebar onPalette={() => {}} onNavigate={() => {}} onClose={() => {}} path={path} {...more} />
-      </QueryClientProvider>,
-    ),
-  );
+  const go = (path: string) =>
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Sidebar onPalette={() => {}} onNavigate={() => {}} onClose={() => {}} path={path} {...more} />
+        </QueryClientProvider>,
+      ),
+    );
+  go(path);
   cleanups.push(() => {
     act(() => root.unmount());
     container.remove();
   });
   return {
+    /** Shows the page at `path`, as following a link does. */
+    go,
     /** Each workspace's projects, with their counts of active sessions, and the offer to create one. */
     shown: () =>
       Object.fromEntries(
@@ -651,7 +656,7 @@ describe("what needs you", () => {
     expect(list()?.closest("[inert]")).not.toBeNull();
   });
 
-  it("marks the session the page shows", async () => {
+  it("scrolls to a session it lists as its page opens, and stays put for other pages", async () => {
     const waits = (n: number) =>
       session(n, `Session ${n}`, "idle", "prj_web", {
         created_by: ada,
@@ -659,13 +664,26 @@ describe("what needs you", () => {
         last_activity_at: n,
         status_reason: "Waiting for a message",
       });
-    const sidebar = reload("/s/ses_8");
-    await sidebar.come({ workspaces, projects, sessions: [working, [waits(9), waits(8)]] });
+    const sidebar = reload("/");
+    await sidebar.come({ workspaces, projects, sessions: [working, [waits(9), waits(8), waits(7)]] });
+    // Room for 100 px of its 300, 100 for each.
     const list = sidebar.container.querySelector('ul[aria-label="What needs you"]');
-    expect([...(list?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("aria-current"))).toEqual([
-      null,
-      "page",
-    ]);
+    const box = list?.parentElement as HTMLElement;
+    Object.defineProperties(box, { clientHeight: { value: 100 }, scrollHeight: { value: 300 } });
+    box.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect;
+    const rows = [...box.querySelectorAll("a")];
+    rows.forEach((row, i) => {
+      row.getBoundingClientRect = () => ({ top: i * 100, bottom: i * 100 + 100 }) as DOMRect;
+      // As the router marks every link to the page open.
+      row.setAttribute("aria-current", "page");
+    });
+    const scrolled = vi.fn();
+    box.scrollBy = scrolled;
+    sidebar.go("/s/ses_7");
+    expect(scrolled.mock.calls.map(([to]) => to.top)).toEqual([200 - FADE]);
+    sidebar.go("/p/web");
+    sidebar.go("/s/ses_42");
+    expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
   it("folds into a rail of the projects' icons, and unfolds from it", async () => {

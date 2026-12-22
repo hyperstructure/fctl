@@ -566,8 +566,9 @@ function NeedsYou({
 
 /**
  * The inset box Needs you's list is in. Where the list is taller than its room it scrolls, fading at the
- * edges with more past them. Going to another `session` it lists brings that one into view, so that G
- * then N goes on through those below the fold; otherwise it stays where the reader left it.
+ * edges with more past them. Going to another `session` it lists, from anywhere, brings that one into
+ * view, so that G then N goes on through those below the fold; otherwise it stays where the reader
+ * left it.
  */
 function NeedsBox({ session, children }: { session?: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -577,7 +578,9 @@ function NeedsBox({ session, children }: { session?: string; children: ReactNode
     if (last.current === session) return;
     last.current = session;
     const el = box.current;
-    const row = el?.querySelector('[aria-current="page"]');
+    // Not by aria-current, which the router gives the asks of an autopilot whose tab is open too.
+    const rows = [...(el?.querySelectorAll<HTMLElement>("[data-session]") ?? [])];
+    const row = rows.find((r) => r.dataset.session === session);
     if (!el || !row || el.scrollHeight <= el.clientHeight) return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const by = revealBy(el.getBoundingClientRect(), row.getBoundingClientRect());
@@ -631,7 +634,7 @@ function NeedLink({
       to="/s/$id"
       params={{ id: s.id }}
       onClick={onNavigate}
-      aria-current={here ? "page" : undefined}
+      data-session={s.id}
       title={`${s.title}\n${says}`}
       className={cn(
         "group flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-150",
